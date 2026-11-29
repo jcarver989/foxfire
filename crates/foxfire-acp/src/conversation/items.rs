@@ -1,4 +1,4 @@
-use crate::artifact::Artifact;
+use crate::artifact::ArtifactSet;
 use crate::content::{display_content_blocks, map_content_blocks_to_text};
 use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
@@ -44,7 +44,7 @@ pub enum ConversationContent {
     Tool(ToolCall),
     /// Information from the host rather than the agent.
     Notice(Notice),
-    Artifact(Artifact),
+    Artifact(ArtifactSet),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]

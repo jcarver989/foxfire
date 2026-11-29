@@ -5,6 +5,7 @@ use crate::composer::attachment::AttachmentOutcome;
 use crate::composer::submission::Submission;
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::aether::PromptSearchParams;
+use foxfire_acp::artifact::comment::ArtifactComment;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedPrompt {
@@ -84,7 +85,8 @@ impl SessionCore {
         let text = (!submission.text.trim().is_empty()).then(|| acp::ContentBlock::from(submission.text.clone()));
         let sources = submission.sources.clone();
         let quoted = self.chat.as_ref().and_then(|chat| chat.quote(&sources));
-        let content = text.into_iter().chain(quoted).chain(attachments).collect();
+        let comments = submission.comments.iter().map(ArtifactComment::to_block);
+        let content = text.into_iter().chain(quoted).chain(comments).chain(attachments).collect();
         self.queued_prompts.push(QueuedPrompt { request_id, submission });
         self.dispatch(AgentCommand::Prompt { request_id, session_id: self.session_id().clone(), content, sources });
     }

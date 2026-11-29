@@ -1,3 +1,4 @@
+mod annotation;
 mod artifact;
 mod code;
 mod groups;
@@ -11,6 +12,7 @@ mod tools;
 pub use message::reconnect_banner;
 
 use super::attachment::Attachment;
+use super::composer::{CommentDrafts, Composer};
 use super::room::{ChatRoom, ask_summary};
 use super::status::Doing;
 use crate::platform::ChatPlatform;
@@ -26,6 +28,7 @@ use agent_client_protocol::v2::schema as acp;
 use artifact::ArtifactPages;
 use clankerdiff_core::DiffDocument;
 use clankerdiff_rouge::{DiffViewerEvent, DiffViewerOptions, ReviewController, ReviewHandle, ReviewOutput};
+use foxfire_acp::artifact::ArtifactSlot;
 use foxfire_acp::chat::ChatChannelAnchor;
 use foxfire_acp::content::{first_text, prompt_title};
 use foxfire_acp::conversation::{
@@ -57,14 +60,14 @@ pub struct Transcript {
     thread: Thread,
     list: VirtualListHandle,
     following: Signal<bool>,
-    on_type: Callback<(String,)>,
+    composer: Composer,
     dock: Signal<Rect>,
     header_inset: f32,
     gutter: Memo<f32>,
     reading: Memo<u16>,
     unfolded: Signal<HashSet<Fold>>,
-    /// An item to bring into view once its row is laid out.
-    sought: Signal<Option<usize>>,
+    /// An item to bring into view once its row is laid out, and where to put it.
+    sought: Signal<Option<(usize, Align)>>,
     preview: Signal<Option<Arc<[u8]>>>,
     full_diff: Signal<Option<ReviewHandle>>,
     pages: ArtifactPages,
@@ -83,14 +86,15 @@ pub struct Transcript {
 type ItemAttachments = Vec<(usize, Attachment)>;
 
 impl Transcript {
+    /// A transcript whose quick replies and artifact comments go to `composer`.
     pub fn new(
         thread: Thread,
         platform: Rc<dyn ChatPlatform>,
         room: ChatRoom,
+        composer: Composer,
         dock: Signal<Rect>,
         stage: Signal<Rect>,
         on_location: impl Fn(acp::ToolCallLocation) + 'static,
-        on_type: impl Fn(String) + 'static,
     ) -> Self {
         let summary = memo(move || thread.with_core(|core| Summary::new(core.conversation())).unwrap_or_default());
         let unfolded: Signal<HashSet<Fold>> = signal(HashSet::new());
@@ -106,7 +110,7 @@ impl Transcript {
             thread,
             list,
             following: signal(true),
-            on_type: Callback::from(on_type),
+            composer,
             dock,
             header_inset: HEADER_HEIGHT,
             gutter,
@@ -147,15 +151,30 @@ impl Transcript {
         });
         let list = self.list;
         effect(move || {
-            let sought = self.sought.get();
-            let row = sought.and_then(|index| {
-                self.projection.with(|rows| rows.iter().position(|row| row.is_item() && row.index == index))
-            });
+            let Some((index, align)) = self.sought.get() else { return };
+            let row = self.projection.with(|rows| rows.iter().position(|row| row.is_item() && row.index == index));
             let laid_out = list.scroll_state().with(|scroll| scroll.content.height);
             // Scrolling past what is laid out would pass for reaching the end, and follow it.
             if let Some(row) = row.filter(|&row| list.row_top(row) < laid_out) {
                 self.sought.set(None);
-                list.scroll_to_row(row, Align::Center);
+                match align {
+                    Align::Visible => list.reveal_row(row, self.header_inset),
+                    align => list.scroll_to_row(row, align),
+                }
+            }
+        });
+        let drafts = self.composer.drafts();
+        effect(move || {
+            if let Some((slot, number)) = drafts.opened.get() {
+                untrack(|| {
+                    self.show_artifact(&slot);
+                    self.pages.open(&slot, number);
+                });
+            }
+        });
+        effect(move || {
+            if let Some(slot) = drafts.annotating.get() {
+                untrack(|| self.show_artifact(&slot));
             }
         });
         let previous: Cell<(Option<ConversationId>, usize)> = Cell::new((None, 0));
@@ -185,7 +204,20 @@ impl Transcript {
             return;
         };
         self.fold(FoldAction::Reveal(index));
-        self.sought.set(Some(index));
+        self.sought.set(Some((index, Align::Center)));
+    }
+
+    fn show_artifact(self, slot: &ArtifactSlot) {
+        self.composer.drafts().selected.set_if_changed(Some(slot.clone()));
+        let found = self.thread.with_core(|core| {
+            let shown = |item: &ConversationItem| {
+                matches!(item.content(), ConversationContent::Artifact(shown) if shown.contains(slot))
+            };
+            core.conversation().items().iter().rposition(shown)
+        });
+        if let Some(index) = found.flatten() {
+            self.sought.set(Some((index, Align::Visible)));
+        }
     }
 
     /// The columns the reading column spans, for whatever shares the transcript's grid.
@@ -289,7 +321,7 @@ impl Transcript {
             return;
         };
         event.stop_propagation();
-        self.on_type.call(typed.clone());
+        self.composer.type_text(typed);
     }
 
     fn expanded(self, fold: Fold) -> bool {
@@ -315,7 +347,11 @@ impl Transcript {
                         tools::details_text(tool, self.expanded(Fold::Full(id)))
                     }
                     ConversationContent::Notice(Notice { text, .. }) => text.clone(),
-                    ConversationContent::Artifact(artifact) => format!("{} (v{})", artifact.title, artifact.version),
+                    ConversationContent::Artifact(artifact) => artifact
+                        .members()
+                        .map(|a| format!("{} (v{})", a.title, a.version))
+                        .collect::<Vec<_>>()
+                        .join(", "),
                     ConversationContent::Thought(_) | ConversationContent::Tool(_) => String::new(),
                 })
             })
@@ -526,14 +562,15 @@ impl Transcript {
     }
 
     fn user(self, index: usize, hovered: Signal<bool>) -> AnyView {
-        let Some((id, message_id, text, blocks)) = self
+        let Some((id, message_id, text, comments, blocks)) = self
             .thread
             .with_core(|core| {
                 let item = core.conversation().items().get(index)?;
                 let ConversationContent::User(blocks) = item.content() else {
                     return None;
                 };
-                Some((item.id(), item.message_id().cloned(), prompt_text(blocks), blocks.clone()))
+                let comments = CommentDrafts::extract_sent(blocks, core.conversation());
+                Some((item.id(), item.message_id().cloned(), prompt_text(blocks), comments, blocks.clone()))
             })
             .flatten()
         else {
@@ -575,7 +612,7 @@ impl Transcript {
         view! {
             <div flex col items_end>
                 {author}
-                {prompt(index, text.clone(), &attachments, open)}
+                {prompt(index, text.clone(), self.composer.drafts().sent(index, comments), &attachments, open)}
                 {message_actions(index, text, hovered, self.window)}
             </div>
         }

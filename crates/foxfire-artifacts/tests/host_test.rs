@@ -1,13 +1,17 @@
 use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
-    NewSessionRequest, ReplayFrom, ReplayFromStart, ResumeSessionRequest, SessionId,
+    ContentBlock, NewSessionRequest, PromptRequest, ReplayFrom, ReplayFromStart, ResumeSessionRequest, SessionId,
+    StopReason,
 };
+use foxfire_acp::artifact::comment::{ArtifactComment, Author, CommentStatus, CommentThread, ResolveCommentParams};
 use foxfire_acp::artifact::{
     Artifact, ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse, ArtifactId, ArtifactKind, ArtifactPayload,
-    ImageFormat,
+    ArtifactSet, ArtifactSlot, ImageFormat,
 };
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client};
-use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, SessionTools, initialize_request, run_local};
+use foxfire_acp::testing::{
+    FakeAgent, FakeAgentRequests, SessionTools, initialize_request, pricing_comment, run_local,
+};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_artifacts::store::InMemory;
 use serde_json::{Value, json};
@@ -15,6 +19,67 @@ use std::fs;
 use std::io;
 use tempfile::TempDir;
 use thiserror::Error as ThisError;
+
+#[test]
+fn variations_keep_their_order_versions_and_threads_through_replay() -> Result<(), TestError> {
+    run_local(async {
+        let mut hosted = Hosted::open(FakeAgent::new(SESSION).mcp_acp()).await?;
+        let a = hosted.write("a.html", "same")?;
+        let b = hosted.write("b.html", "same")?;
+        let c = hosted.write("c.html", "third")?;
+        let files = json!({"artifacts": [{"url": a}, {"url": b, "title": "Compact"}, {"url": c}]});
+        assert_eq!(hosted.tools.call("submit_artifact", files).await?, json!({"versions": [1, 1, 1]}));
+        let (_, first) = hosted.announced_set().await?;
+        let second = &first.related[0];
+        assert_ne!(first.first.slot, second.slot);
+        assert_eq!(first.first.id, second.id);
+        hosted.prompt(&[&comment(second, 1, "Change this variant")]).await?;
+        let (_, commented) = hosted.announced_set().await?;
+        assert_eq!(commented.related[0].comments.len(), 1, "the thread is on the variant it is about");
+        hosted.write("b.html", "revised")?;
+        hosted.reply(&b, json!([{"comment": 1, "status": "addressed"}])).await?;
+        let (_, revised) = hosted.announced_set().await?;
+        assert_eq!(revised.first, first.first);
+        assert_eq!(revised.related[1], first.related[1]);
+        assert_eq!(revised.related[0].title, "Compact");
+        assert_eq!((&revised.related[0].slot, revised.related[0].version), (&second.slot, 2));
+        let reply = revised.related[0].comments[0].entries.last();
+        assert_eq!(reply.map(|e| (e.author, e.version)), Some((Author::Agent, 2)));
+        hosted.replay(SESSION).await?;
+        assert_eq!(hosted.announced_set().await?.1, revised);
+        Ok(())
+    })
+}
+
+#[test]
+fn a_set_can_grow_but_an_invalid_submission_never_changes_it() -> Result<(), TestError> {
+    run_local(async {
+        let mut hosted = Hosted::open(FakeAgent::new(SESSION).mcp_acp()).await?;
+        let a = hosted.write("a.html", "first")?;
+        let b = hosted.write("b.html", "independent")?;
+        let c = hosted.write("c.html", "new")?;
+        hosted.submit(&a, None).await?;
+        let first = hosted.announced().await?.1;
+        hosted.submit(&b, None).await?;
+        hosted.announced().await?;
+        hosted.write("a.html", "changed")?;
+        for files in [
+            json!([]),
+            json!([{"url": a},{"url": format!("file://{a}")}]),
+            json!([{"url": a},{"url": c},{"url": b}]),
+            json!([{"url": a},{"url": c},{"url": "/missing"}]),
+        ] {
+            assert!(hosted.tools.call("submit_artifact", json!({"artifacts": files})).await.is_err());
+        }
+        assert!(hosted.fetch(SESSION, html("changed").id()).await.is_err());
+        assert!(hosted.fetch(SESSION, html("new").id()).await.is_err());
+        hosted.tools.call("submit_artifact", json!({"artifacts": [{"url": c},{"url": a}]})).await?;
+        let (_, grown) = hosted.announced_set().await?;
+        assert_eq!((grown.first.slot, grown.first.version), (first.slot, 2));
+        assert_eq!(grown.related[0].name, "c.html");
+        Ok(())
+    })
+}
 
 #[test]
 fn a_changed_file_is_announced_as_the_next_version_of_its_artifact() -> Result<(), TestError> {
@@ -32,7 +97,7 @@ fn a_changed_file_is_announced_as_the_next_version_of_its_artifact() -> Result<(
         assert_eq!(hosted.fetch(SESSION, one.id).await?, html("<h1>v1</h1>"), "submitting it unchanged keeps it");
         hosted.write("pricing.html", "<h1>v2</h1>")?;
         let second = hosted.submit(&format!("file://{page}"), None).await?;
-        assert_eq!((&first["version"], &same, &second["version"]), (&json!(1), &first, &json!(2)));
+        assert_eq!((&first["versions"], &same, &second["versions"]), (&json!([1]), &first, &json!([2])));
         let (_, two) = hosted.announced().await?;
         assert_eq!((&two.slot, two.version), (&one.slot, 2));
         assert_eq!(hosted.fetch(SESSION, two.id).await?, html("<h1>v2</h1>"));
@@ -92,6 +157,8 @@ fn what_cannot_be_shown_is_refused() -> Result<(), TestError> {
         for refused in refused {
             assert!(hosted.submit(&refused, None).await.is_err(), "{refused}");
         }
+        let page = hosted.write("pricing.html", "<h1>v1</h1>")?;
+        assert!(hosted.tools.call("submit_artifact", json!({ "url": page })).await.is_err(), "files go in artifacts");
         Ok(())
     })
 }
@@ -161,8 +228,74 @@ fn a_session_can_only_fetch_what_it_shows() -> Result<(), TestError> {
         hosted.submit(&page, None).await?;
         let (_, second) = hosted.announced().await?;
 
-        assert!(hosted.fetch(SESSION, first.id).await.is_err(), "a replaced version is gone");
         assert!(hosted.fetch("other", second.id).await.is_err(), "another session never showed it");
+        assert_eq!(second.versions, vec![first.id, second.id]);
+        assert_eq!(hosted.fetch(SESSION, first.id).await?, html("<h1>v1</h1>"), "earlier versions stay");
+        Ok(())
+    })
+}
+
+#[test]
+fn comment_threads_track_replies_unanswered_and_resolution() -> Result<(), TestError> {
+    run_local(async {
+        let mut hosted = Hosted::open(FakeAgent::new(SESSION).mcp_acp()).await?;
+        let page = hosted.write("pricing.html", "<h1>v1</h1>")?;
+        hosted.submit(&page, None).await?;
+        let (_, shown) = hosted.announced().await?;
+        hosted.prompt(&[&comment(&shown, 1, "Title"), &comment(&shown, 2, "Footer")]).await?;
+        assert_eq!(statuses(&hosted.commented().await?), [(1, CommentStatus::Sent), (2, CommentStatus::Sent)]);
+
+        let refused = hosted
+            .reply(&page, json!([{ "comment": 7, "status": "addressed" }]))
+            .await
+            .err()
+            .map_or_default(|e| e.to_string());
+        assert!(refused.contains("no comment 7") && refused.contains("1, 2"), "{refused}");
+        let receipt = hosted.reply(&page, json!([{ "comment": 2, "status": "question", "note": "Which?" }])).await?;
+        assert_eq!(receipt, json!({ "versions": [1], "unanswered": [1] }));
+        assert_eq!(statuses(&hosted.commented().await?), [(1, CommentStatus::Sent), (2, CommentStatus::Question)]);
+
+        hosted.write("pricing.html", "<h1>Plans for every crew</h1>")?;
+        let receipt =
+            hosted.reply(&page, json!([{ "comment": 1, "status": "addressed", "note": "Retitled it." }])).await?;
+        assert_eq!(receipt, json!({ "versions": [2] }));
+        let (_, newer) = hosted.announced().await?;
+        let reply = newer.comments[0].entries.last().map(|e| (e.author, e.version, e.note.as_str()));
+        assert_eq!(
+            (newer.version, statuses(&newer.comments), reply),
+            (
+                2,
+                vec![(1, CommentStatus::Addressed), (2, CommentStatus::Question)],
+                Some((Author::Agent, 2, "Retitled it."))
+            )
+        );
+
+        hosted.resolve(1, true).await?;
+        assert_eq!(statuses(&hosted.commented().await?), [(1, CommentStatus::Resolved), (2, CommentStatus::Question)]);
+        hosted.resolve(1, false).await?;
+        assert_eq!(statuses(&hosted.commented().await?), [(1, CommentStatus::Question), (2, CommentStatus::Question)]);
+        assert!(hosted.resolve(9, true).await.is_err());
+        Ok(())
+    })
+}
+
+#[test]
+fn comment_numbering_skips_taken_numbers_and_ignores_unknown_slots() -> Result<(), TestError> {
+    run_local(async {
+        let mut hosted = Hosted::open(FakeAgent::new(SESSION).mcp_acp()).await?;
+        hosted.submit(&hosted.write("pricing.html", "<h1>v1</h1>")?, None).await?;
+        let (_, shown) = hosted.announced().await?;
+        hosted.prompt(&[&comment(&shown, 1, "First")]).await?;
+        hosted.commented().await?;
+        hosted.agent.prompt.recv().await.ok_or(TestError::Closed)?;
+
+        let mut foreign = shown.clone();
+        foreign.slot = ArtifactSlot::new("elsewhere");
+        hosted.prompt(&[&comment(&shown, 1, "Second"), &comment(&foreign, 4, "Hm")]).await?;
+        assert_eq!(statuses(&hosted.commented().await?), [(1, CommentStatus::Sent), (2, CommentStatus::Sent)]);
+        let told = hosted.agent.prompt.recv().await.ok_or(TestError::Closed)?.prompt;
+        let carried: Vec<u32> = told.iter().filter_map(ArtifactComment::from_block).map(|c| c.number).collect();
+        assert_eq!((text_of(&told), carried), ("See".to_owned(), vec![2, 4]));
         Ok(())
     })
 }
@@ -215,7 +348,7 @@ impl Hosted {
     }
 
     async fn submit(&self, url: &str, title: Option<&str>) -> Result<Value, TestError> {
-        Ok(self.tools.call("submit_artifact", json!({ "url": url, "title": title })).await?)
+        Ok(self.tools.call("submit_artifact", json!({ "artifacts": [{ "url": url, "title": title }] })).await?)
     }
 
     async fn fetch(&self, session: &str, id: ArtifactId) -> Result<ArtifactContent, TestError> {
@@ -239,13 +372,66 @@ impl Hosted {
     }
 
     async fn announced(&mut self) -> Result<(String, Artifact), TestError> {
+        let (session, set) = self.announced_set().await?;
+        assert_eq!(set.members().count(), 1);
+        Ok((session, set.first))
+    }
+
+    async fn announced_set(&mut self) -> Result<(String, ArtifactSet), TestError> {
         while let Some(event) = self.client.event_rx.recv().await {
-            if let AcpEvent::Artifact(ArtifactPayload { session_id, artifact }) = event {
-                return Ok((SessionId::to_string(&session_id), artifact));
+            if let AcpEvent::Artifact(ArtifactPayload { session_id, set }) = event {
+                return Ok((SessionId::to_string(&session_id), set));
             }
         }
         Err(TestError::Closed)
     }
+
+    /// The threads on the next set announced.
+    async fn commented(&mut self) -> Result<Vec<CommentThread>, TestError> {
+        let (_, set) = self.announced_set().await?;
+        Ok(set.members().flat_map(|artifact| artifact.comments.clone()).collect())
+    }
+
+    /// Sends a prompt that carries each comment after its text.
+    async fn prompt(&self, comments: &[&ArtifactComment]) -> Result<(), TestError> {
+        let blocks = std::iter::once(ContentBlock::from("See")).chain(comments.iter().map(|c| c.to_block()));
+        self.client.handle.request(PromptRequest::new(SESSION, blocks.collect())).await?;
+        self.agent.turns.end(StopReason::EndTurn);
+        Ok(())
+    }
+
+    async fn reply(&self, url: &str, replies: Value) -> Result<Value, TestError> {
+        Ok(self.tools.call("submit_artifact", json!({ "artifacts": [{ "url": url }], "replies": replies })).await?)
+    }
+
+    async fn resolve(&self, number: u32, resolved: bool) -> Result<(), TestError> {
+        self.client
+            .handle
+            .request(ResolveCommentParams { session_id: SessionId::new(SESSION), number, resolved })
+            .await?;
+        Ok(())
+    }
+}
+
+fn comment(artifact: &Artifact, number: u32, note: &str) -> ArtifactComment {
+    ArtifactComment {
+        slot: artifact.slot.clone(),
+        name: artifact.name.clone(),
+        version: artifact.version,
+        ..pricing_comment(number, note)
+    }
+}
+
+fn statuses(threads: &[CommentThread]) -> Vec<(u32, CommentStatus)> {
+    threads.iter().map(|thread| (thread.number, thread.status)).collect()
+}
+
+fn text_of(prompt: &[ContentBlock]) -> String {
+    let texts = prompt.iter().filter_map(|block| match block {
+        ContentBlock::Text(text) => Some(text.text.as_str()),
+        _ => None,
+    });
+    texts.collect()
 }
 
 fn html(page: &str) -> ArtifactContent {

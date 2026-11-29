@@ -8,7 +8,8 @@ use agent_client_protocol::{Error, RawJsonRpcId};
 use chrono::Utc;
 use clankerdiff_client::{ClientState, ConnectionState};
 use clankerdiff_core::{DiffDocument, ReviewCapabilities};
-use foxfire_acp::artifact::{Artifact, ArtifactContent, ArtifactId, ArtifactPayload};
+use foxfire_acp::artifact::comment::{CommentStatus, Threads};
+use foxfire_acp::artifact::{Artifact, ArtifactContent, ArtifactId, ArtifactPayload, ArtifactSet, ArtifactSlot};
 use foxfire_acp::chat::{ChatChannelJoinParams, ChatChannelPostParams, FoxfireCapabilities, FoxfireMeta, Participant};
 use foxfire_acp::client::{AcpClientError, AcpEvent};
 use foxfire_acp::content::first_text;
@@ -64,6 +65,8 @@ struct Session {
     stopped: watch::Sender<bool>,
     chat: Option<ChatChannels<usize>>,
     artifacts: HashMap<ArtifactId, ArtifactContent>,
+    sets: Vec<ArtifactSet>,
+    comments: Threads,
 }
 
 struct Attachment {
@@ -193,12 +196,46 @@ impl MemoryBackend {
         artifact: &Artifact,
         content: ArtifactContent,
     ) -> Result<(), BackendError> {
+        self.submit_artifact_set(thread, artifact.clone().into(), [content])
+    }
+
+    pub fn submit_artifact_set(
+        &self,
+        thread: &ThreadId,
+        set: ArtifactSet,
+        contents: impl IntoIterator<Item = ArtifactContent>,
+    ) -> Result<(), BackendError> {
         let session = self.session(thread)?;
         let mut session = session.borrow_mut();
-        session.artifacts.insert(content.id(), content);
-        for link in session.clients.values() {
-            let payload = ArtifactPayload { session_id: session.session_id(), artifact: artifact.clone() };
-            let _ = link.send(SessionEvent::Input(Input::Event(AcpEvent::Artifact(payload))));
+        for content in contents {
+            session.artifacts.insert(content.id(), content);
+        }
+        let first = set.first.slot.clone();
+        match session.sets.iter_mut().find(|shown| shown.first.slot == first) {
+            Some(shown) => *shown = set,
+            None => session.sets.push(set),
+        }
+        session.announce(&first);
+        Ok(())
+    }
+
+    /// Answers a comment the way an agent does when it resubmits an artifact.
+    pub fn answer_comment(
+        &self,
+        thread: &ThreadId,
+        number: u32,
+        status: CommentStatus,
+        note: &str,
+    ) -> Result<(), BackendError> {
+        let session = self.session(thread)?;
+        let mut session = session.borrow_mut();
+        let Session { comments, sets, .. } = &mut *session;
+        let version = |slot: &ArtifactSlot| {
+            let shown = sets.iter().flat_map(ArtifactSet::members).find(|artifact| artifact.slot == *slot);
+            shown.map_or(0, |artifact| artifact.version)
+        };
+        for slot in comments.answer([(number, status, note.to_owned())], version) {
+            session.announce(&slot);
         }
         Ok(())
     }
@@ -286,6 +323,8 @@ impl HostedBackend for MemoryBackend {
                 stopped: watch::Sender::new(false),
                 chat: self.people.is_some().then(ChatChannels::in_memory),
                 artifacts: HashMap::new(),
+                sets: Vec::new(),
+                comments: Threads::default(),
             };
             if let Some(people) = &self.people {
                 session.seed_people(people).map_err(|error| BackendError::Unavailable(error.to_string()))?;
@@ -423,7 +462,7 @@ async fn run(
         };
         let mut state = session.borrow_mut();
         match command {
-            Command::Agent(AgentCommand::Prompt { request_id, content, sources, .. }) => {
+            Command::Agent(AgentCommand::Prompt { request_id, mut content, sources, .. }) => {
                 if state.turn.is_some() {
                     answer(
                         &sender,
@@ -434,6 +473,11 @@ async fn run(
                 }
                 state.next += 1;
                 let number = state.next;
+                let Session { comments, sets, .. } = &mut *state;
+                let slots = comments.record(&mut content, |s| sets.iter().any(|set| set.contains(s)));
+                for slot in slots {
+                    state.announce(&slot);
+                }
                 let echo = first_text(&content).unwrap_or_default().trim().to_owned();
                 let id = format!("user-{number}");
                 state.update(acp::SessionUpdate::UserMessage(acp::UserMessage::new(id.clone()).content(content)));
@@ -457,6 +501,18 @@ async fn run(
             }
             Command::Agent(AgentCommand::Cancel { .. }) => state.finish(acp::StopReason::Cancelled),
             Command::Agent(AgentCommand::Chat(command)) => state.request_chat(attachment.client, command),
+            Command::Agent(AgentCommand::ResolveComment(params)) => {
+                let result = match state.comments.resolve(params.number, params.resolved) {
+                    Some(slot) => {
+                        state.announce(&slot);
+                        Ok(())
+                    }
+                    None => Err(AcpClientError::Protocol(
+                        Error::invalid_params().data(format!("no comment {}", params.number)),
+                    )),
+                };
+                let _ = sender.send(SessionEvent::Input(Input::Result(CommandResult::Notified(result))));
+            }
             Command::GitReview(GitReviewCommand::Open(_)) => {
                 if let Some(changes) = &backend.changes {
                     let result = CommandResult::GitReview(changes.clone());
@@ -482,6 +538,16 @@ async fn run(
 }
 
 impl Session {
+    /// Shows clients the set holding `slot`, with its threads.
+    fn announce(&self, slot: &ArtifactSlot) {
+        let Some(mut set) = self.sets.iter().find(|set| set.contains(slot)).cloned() else { return };
+        self.comments.attach(&mut set);
+        let payload = ArtifactPayload { session_id: self.session_id(), set };
+        for link in self.clients.values() {
+            let _ = link.send(SessionEvent::Input(Input::Event(AcpEvent::Artifact(payload.clone()))));
+        }
+    }
+
     fn seed_people(&mut self, people: &[(String, String)]) -> Result<(), ChatError> {
         let params = ChatChannelJoinParams { session_id: self.session_id(), after: None };
         for (client, (who, said)) in people.iter().enumerate() {

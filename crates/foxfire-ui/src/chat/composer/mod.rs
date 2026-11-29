@@ -1,5 +1,8 @@
 mod completion;
+mod drafts;
 mod queued;
+
+pub(crate) use drafts::CommentDrafts;
 
 use super::attachment::{chip, chip_icon, preview};
 use super::room::ChatRoom;
@@ -47,6 +50,7 @@ pub struct Composer {
     popup: Signal<Popup>,
     search_status: Signal<Option<String>>,
     focus: FocusHandle,
+    drafts: CommentDrafts,
     platform: Stored<Rc<dyn ChatPlatform>>,
     scope: Scope,
 }
@@ -61,6 +65,7 @@ enum Popup {
 
 impl Composer {
     pub fn new(thread: Thread, platform: Rc<dyn ChatPlatform>, room: ChatRoom) -> Self {
+        let focus = focus_handle();
         let composer = Self {
             thread,
             text: signal(String::new()),
@@ -72,7 +77,8 @@ impl Composer {
             recalled: stored(false),
             popup: signal(Popup::Closed),
             search_status: signal(None),
-            focus: focus_handle(),
+            focus,
+            drafts: CommentDrafts::new(thread, focus),
             platform: stored(platform),
             scope: Scope::new(),
         };
@@ -113,6 +119,11 @@ impl Composer {
 
     pub fn focus(self) {
         self.focus.focus();
+    }
+
+    /// The comments on artifacts waiting in the composer.
+    pub(crate) fn drafts(self) -> CommentDrafts {
+        self.drafts
     }
 
     /// Types `typed` at the caret, replacing any selection, and focuses the composer.
@@ -156,6 +167,7 @@ impl Composer {
                  test_id="composer-panel" floating_panel={move || self.focus.is_focused() || self.room.is_shared()}>
                 <dynamic>{self.sources()}</dynamic>
                 <dynamic>{self.attachments()}</dynamic>
+                <dynamic>{self.drafts.chips()}</dynamic>
                 {self.input()}
                 {self.actions()}
             </div>
@@ -185,7 +197,16 @@ impl Composer {
             .text_size(READING.size)
             .line_height(READING.line_height)
             .color(Role::Text)
-            .placeholder(Wording::current().placeholder, Role::TextMuted)
+            .placeholder(
+                {
+                    let (wording, annotating) = (Wording::current(), self.drafts.annotating);
+                    move || {
+                        let commenting = annotating.with(Option::is_some);
+                        (if commenting { wording.placeholder_commenting } else { wording.placeholder }).to_owned()
+                    }
+                },
+                Role::TextMuted,
+            )
             .w_full()
             .on_key_down(move |event| {
                 if self.intercept(event) {
@@ -214,6 +235,7 @@ impl Composer {
             self.text.with(|text| text.trim().is_empty())
                 && self.media.with(Vec::is_empty)
                 && self.room.attached.with(Vec::is_empty)
+                && self.drafts.is_empty()
         });
         let running = memo(move || running(thread.status()));
         let stopping = memo(move || running.get() && empty.get());
@@ -245,6 +267,7 @@ impl Composer {
                     <icon_button test_id="attach-files" icon=IconName::Paperclip label="Attach files"
                                  on_click={move || self.pick_files()}/>
                 </show>
+                {self.drafts.comment_button()}
                 <div flex_1/>
                 <div flex_none relative size=side preserve_focus>
                     {presence(move || stopping.get(), stop)}
@@ -341,11 +364,12 @@ impl Composer {
         let text = self.text.get_untracked();
         let media = self.media.get_untracked();
         let sources = self.room.attached.get_untracked();
-        if text.trim().is_empty() && media.is_empty() && sources.is_empty() {
+        if text.trim().is_empty() && media.is_empty() && sources.is_empty() && self.drafts.is_empty() {
             return;
         }
         let mentions = mentioned(&text, &self.mentions.get_untracked());
-        let submission = Submission { text: text.clone(), mentions, media, sources };
+        let comments = self.drafts.take();
+        let submission = Submission { text: text.clone(), mentions, media, sources, comments };
         self.history.update(|history| history.push(&text));
         batch(|| {
             self.close_completion();
@@ -354,6 +378,7 @@ impl Composer {
             self.media.set(Vec::new());
             self.mentions.set(Vec::new());
             self.room.attached.set(Vec::new());
+            self.drafts.annotating.set(None);
         });
         self.thread.send(submission);
     }
@@ -603,6 +628,7 @@ impl Composer {
         if !submission.sources.is_empty() {
             self.room.attached.set(submission.sources.clone());
         }
+        self.drafts.restore(&submission.comments);
     }
 }
 

@@ -11,10 +11,10 @@ pub(crate) struct ArtifactFile {
     kind: ArtifactKind,
 }
 
-pub(crate) struct Snapshot {
+pub(crate) struct Snapshot<T = ArtifactContent> {
     pub(crate) file: ArtifactFile,
-    pub(crate) title: String,
-    pub(crate) content: ArtifactContent,
+    pub(crate) title: Option<String>,
+    pub(crate) content: T,
 }
 
 impl ArtifactFile {
@@ -50,7 +50,7 @@ impl ArtifactFile {
             fs::read(&self.path).await.map_err(|source| ArtifactError::Read { path: self.path.clone(), source })?;
         let content = ArtifactContent::decode(self.kind, Bytes::from(bytes))
             .map_err(|source| ArtifactError::Content { path: self.path.clone(), source })?;
-        let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| self.name());
+        let title = title.filter(|t| !t.trim().is_empty());
         Ok(Snapshot { file: self, title, content })
     }
 }

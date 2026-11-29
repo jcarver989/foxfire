@@ -1,14 +1,15 @@
 use crate::support::{RelayBuilder, SESSION, TestError, live_session, prompt, resume, transcript, until};
 use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
-    CloseSessionRequest, CloseSessionResponse, NewSessionRequest, NewSessionResponse, ResumeSessionRequest,
-    ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionUpdate, SetSessionConfigOptionRequest,
-    StopReason, UpdateSessionNotification,
+    CloseSessionRequest, CloseSessionResponse, ContentBlock, NewSessionRequest, NewSessionResponse, PromptRequest,
+    ResumeSessionRequest, ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionUpdate,
+    SetSessionConfigOptionRequest, StopReason, UpdateSessionNotification,
 };
 use foxfire_acp::aether::RemoteServerInfo;
-use foxfire_acp::artifact::{Artifact, ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse};
+use foxfire_acp::artifact::comment::{ArtifactComment, CommentStatus, ResolveCommentParams};
+use foxfire_acp::artifact::{ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse, ArtifactSet};
 use foxfire_acp::client::{AcpClient, AcpEvent};
-use foxfire_acp::testing::{FakeAgent, idle_notification, message_chunk, model_select, run_local};
+use foxfire_acp::testing::{FakeAgent, idle_notification, message_chunk, model_select, pricing_comment, run_local};
 use serde_json::json;
 use std::fs;
 use tokio::task::spawn_local;
@@ -39,21 +40,30 @@ fn a_client_joining_is_replayed_the_session_then_sees_it_live() -> Result<(), Te
 }
 
 #[test]
-fn a_client_joining_is_shown_the_artifacts_submitted_before_and_can_fetch_them() -> Result<(), TestError> {
+fn a_client_joining_is_shown_artifacts_and_comment_threads_and_can_fetch_or_resolve() -> Result<(), TestError> {
     run_local(async {
         let mut relay = RelayBuilder::new(FakeAgent::new(SESSION).mcp_acp()).build().await?;
         let mut first = relay.creator().await?;
         let tools = relay.agent.opened_tools().await.ok_or(TestError::Closed)?;
-        let page = relay.cwd().join("pricing.html");
+        let (page, compact) = (relay.cwd().join("pricing.html"), relay.cwd().join("compact.html"));
         fs::write(&page, "<h1>Pricing</h1>")?;
-        tools.call("submit_artifact", json!({ "url": page })).await?;
+        fs::write(&compact, "Compact")?;
+        tools.call("submit_artifact", json!({ "artifacts": [{ "url": page }, { "url": compact }] })).await?;
         let submitted = artifact(&mut first).await?;
+        let comment = ArtifactComment { slot: submitted.first.slot.clone(), ..pricing_comment(1, "Friendlier") };
+        first.handle.request(PromptRequest::new(SESSION, vec![ContentBlock::from("Look"), comment.to_block()])).await?;
+        let commented = artifact(&mut first).await?;
 
         let mut second = relay.joiner(true).await?;
         assert_eq!(artifact(&mut second).await?, submitted);
-        let fetch = ArtifactFetchParams { session_id: SESSION.into(), id: submitted.id };
+        assert_eq!(artifact(&mut second).await?, commented);
+        let fetch = ArtifactFetchParams { session_id: SESSION.into(), id: submitted.related[0].id };
         let ArtifactFetchResponse { content } = second.handle.request(fetch).await?;
-        assert_eq!(content, ArtifactContent::Html("<h1>Pricing</h1>".to_owned()));
+        assert_eq!(content, ArtifactContent::Html("Compact".to_owned()));
+
+        second.handle.request(ResolveCommentParams { session_id: SESSION.into(), number: 1, resolved: true }).await?;
+        let resolved: Vec<_> = artifact(&mut first).await?.first.comments.into_iter().map(|t| t.status).collect();
+        assert_eq!(resolved, [CommentStatus::Resolved]);
         Ok(())
     })
 }
@@ -381,9 +391,9 @@ fn current_values(options: &[SessionConfigOption]) -> Vec<String> {
         .collect()
 }
 
-async fn artifact(client: &mut AcpClient) -> Result<Artifact, TestError> {
+async fn artifact(client: &mut AcpClient) -> Result<ArtifactSet, TestError> {
     until(client, |event| match event {
-        AcpEvent::Artifact(payload) => Some(payload.artifact),
+        AcpEvent::Artifact(payload) => Some(payload.set),
         _ => None,
     })
     .await

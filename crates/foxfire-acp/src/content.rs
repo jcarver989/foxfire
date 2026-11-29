@@ -1,3 +1,4 @@
+use crate::artifact::comment::comment_number;
 use agent_client_protocol::v2::schema as acp;
 use std::borrow::Cow;
 
@@ -7,6 +8,9 @@ pub fn display_content_blocks(blocks: &[acp::ContentBlock]) -> Vec<acp::ContentB
         .map(|block| match block {
             acp::ContentBlock::Resource(resource) => {
                 let uri = match &resource.resource {
+                    acp::EmbeddedResourceResource::TextResourceContents(text) if comment_number(block).is_some() => {
+                        return acp::ContentBlock::from(text.text.clone());
+                    }
                     acp::EmbeddedResourceResource::TextResourceContents(text) => &text.uri,
                     acp::EmbeddedResourceResource::BlobResourceContents(blob) => &blob.uri,
                     _ => return acp::ContentBlock::from("[Unknown resource type]"),

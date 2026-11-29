@@ -116,6 +116,9 @@ pub(super) fn execute(
             });
         }
         AgentCommand::Chat(ChatCommand::Read(params)) => return Some(CommandResult::Notified(handle.notify(params))),
+        AgentCommand::ResolveComment(params) => {
+            submit_request(handle, requests, params, |result| CommandResult::Notified(result.map(|_| ())));
+        }
     }
     None
 }

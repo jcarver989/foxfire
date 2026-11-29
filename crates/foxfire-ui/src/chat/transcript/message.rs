@@ -16,6 +16,7 @@ use std::sync::Arc;
 pub(crate) fn prompt(
     row: usize,
     body: String,
+    comments: Option<AnyView>,
     attachments: &[(usize, Attachment)],
     on_open: Callback<(Arc<[u8]>,)>,
 ) -> Div {
@@ -45,6 +46,7 @@ pub(crate) fn prompt(
         <div test_id={format!("prompt-{row}")} px={Space::X4.px() - HAIRLINE} py={Space::X2.px() - HAIRLINE} flex col gap=Space::X2
              material=Material::Surface>
             {body}
+            {comments}
             {files}
         </div>
     }

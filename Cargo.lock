@@ -3067,6 +3067,7 @@ dependencies = [
  "indexmap 2.14.2",
  "rouge",
  "rouge-widgets",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

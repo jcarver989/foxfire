@@ -19,6 +19,7 @@ Utilities for the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP
 - **`aether`** -- The `_aether/*` requests and notifications, `AetherCapabilities`, and the `_meta` Aether reads and writes
 - **`chat`** -- The `_foxfire/channel_*` requests and notifications that `foxfire-relay` answers so people can chat around a session, and their `_meta`
 - **`artifact`** -- The `_foxfire/artifact` announcement and `_foxfire/artifact_fetch` request for what an agent shows inline, and the content they name; `foxfire-artifacts` serves, fetches and keeps it
+- **`artifact::comment`** -- Comments pinned to an artifact's page as prompts carry them, the threads `_foxfire/artifact` carries on each artifact, and `_foxfire/artifact_comment_resolve`
 - **`display_meta`**, **`mcp_status`**, **`artifact_review`**, **`ReasoningEffort`** -- Wire types carried in tool, MCP status, elicitation, and config option metadata
 - **`McpNotification` / `McpRequest`** -- MCP message tunneling over ACP
 - Agent subprocesses -- use upstream `agent_client_protocol::{AcpAgent, AcpAgentConfig, Stdio}`

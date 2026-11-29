@@ -4,6 +4,7 @@ use crate::ui::{Icon, IconName, UiStyles};
 use agent_client_protocol::v2::schema as acp;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use foxfire_acp::artifact::comment::comment_number;
 use foxfire_acp::chat::CHAT_MESSAGES_URI;
 use foxfire_core::composer::attachment::{AttachmentKind, PromptAttachment, classify_attachment};
 use rouge::core::{AnyView, Div, Fit, ImageSource, Role, Styled, View, div, image, text, view};
@@ -25,6 +26,7 @@ impl Attachment {
             }
             acp::ContentBlock::Audio(_) => file(IconName::AudioLines, "Audio"),
             acp::ContentBlock::ResourceLink(link) => file(IconName::File, &link.name),
+            block if comment_number(block).is_some() => None,
             acp::ContentBlock::Resource(resource) => match resource_uri(resource) {
                 CHAT_MESSAGES_URI => file(IconName::MessageCircle, "Channel messages"),
                 uri => file(IconName::File, file_name(uri)),

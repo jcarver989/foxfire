@@ -7,8 +7,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::iter::once;
 use std::str::FromStr;
 use thiserror::Error;
+
+pub mod comment;
+
+use comment::CommentThread;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -21,9 +26,16 @@ pub struct Artifact {
     pub kind: ArtifactKind,
     #[schemars(with = "String")]
     pub id: ArtifactId,
+    /// Every version's content, oldest first, so `versions[0]` is version 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(with = "Vec<String>")]
+    pub versions: Vec<ArtifactId>,
+    /// The threads on this artifact, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comments: Vec<CommentThread>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(transparent)]
 pub struct ArtifactSlot(String);
 
@@ -70,12 +82,42 @@ pub enum ContentError {
 #[error("`{0}` is not an artifact id")]
 pub struct InvalidArtifactId(String);
 
+/// One transcript item. Its first slot is its stable identity; new members are appended.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
+pub struct ArtifactSet {
+    #[serde(rename = "artifact")]
+    pub first: Artifact,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Artifact>,
+}
+
+impl ArtifactSet {
+    pub fn members(&self) -> impl DoubleEndedIterator<Item = &Artifact> {
+        once(&self.first).chain(&self.related)
+    }
+
+    pub fn members_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Artifact> {
+        once(&mut self.first).chain(&mut self.related)
+    }
+
+    pub fn contains(&self, slot: &ArtifactSlot) -> bool {
+        self.members().any(|artifact| &artifact.slot == slot)
+    }
+}
+
+impl From<Artifact> for ArtifactSet {
+    fn from(first: Artifact) -> Self {
+        Self { first, related: Vec::new() }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonRpcNotification)]
 #[notification(method = "_foxfire/artifact")]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactPayload {
     pub session_id: SessionId,
-    pub artifact: Artifact,
+    #[serde(flatten)]
+    pub set: ArtifactSet,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonRpcRequest)]
@@ -110,6 +152,10 @@ const KINDS: [ArtifactKind; 5] = [
 impl ArtifactSlot {
     pub fn new(unique: impl Into<String>) -> Self {
         Self(unique.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 

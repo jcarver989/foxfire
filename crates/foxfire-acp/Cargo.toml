@@ -23,6 +23,11 @@ client = ["protocol", "dep:futures", "dep:tokio", "dep:tokio-util", "dep:tracing
 testing = ["client", "agent-client-protocol/unstable_mcp_over_acp"]
 websocket = ["client", "dep:gloo-net", "dep:tokio-tungstenite"]
 
+[[test]]
+name = "comment_test"
+path = "tests/artifact/comment_test.rs"
+required-features = ["testing"]
+
 [[example]]
 name = "fake_agent_server"
 required-features = ["testing", "websocket"]

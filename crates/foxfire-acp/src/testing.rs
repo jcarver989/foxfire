@@ -8,6 +8,7 @@ use crate::aether::{
     SessionPreviewRole, SessionPreviewTurn, SubAgentMeta,
 };
 use crate::aether::{ConfigOptionMeta, SelectOptionMeta};
+use crate::artifact::comment::{Anchor, ArtifactComment, Target};
 use crate::artifact::{Artifact, ArtifactContent, ArtifactPayload, ArtifactSlot};
 use crate::client::AcpEvent;
 pub use agent_client_protocol::Channel;
@@ -366,7 +367,22 @@ pub fn pricing_artifact(version: u32) -> Artifact {
         name: "pricing.html".to_owned(),
         kind: content.kind(),
         id: content.id(),
+        versions: (1..=version).map(|version| pricing_content(version).id()).collect(),
+        comments: Vec::new(),
     }
+}
+
+/// A comment on the heading of [`pricing_artifact`]'s first version.
+pub fn pricing_comment(number: u32, note: &str) -> ArtifactComment {
+    let anchor = Anchor {
+        selector: "body > h1".to_owned(),
+        element: "<h1>".to_owned(),
+        label: "Heading “Pricing v1”".to_owned(),
+        quote: "Pricing v1".to_owned(),
+        target: Target::Element,
+    };
+    let (slot, name) = (ArtifactSlot::new("pricing"), "pricing.html".to_owned());
+    ArtifactComment { number, slot, name, version: 1, anchor, note: note.to_owned(), follow_up: false }
 }
 
 pub fn pricing_content(version: u32) -> ArtifactContent {
@@ -374,7 +390,10 @@ pub fn pricing_content(version: u32) -> ArtifactContent {
 }
 
 pub fn artifact_submitted(session_id: &str, version: u32) -> AcpEvent {
-    AcpEvent::Artifact(ArtifactPayload { session_id: SessionId::new(session_id), artifact: pricing_artifact(version) })
+    AcpEvent::Artifact(ArtifactPayload {
+        session_id: SessionId::new(session_id),
+        set: pricing_artifact(version).into(),
+    })
 }
 
 pub fn on_session(session_id: impl Into<SessionId>, update: SessionUpdate) -> AcpEvent {

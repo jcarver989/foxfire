@@ -1,4 +1,5 @@
 use crate::composer::attachment::PromptAttachment;
+use foxfire_acp::artifact::comment::ArtifactComment;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Submission {
@@ -7,6 +8,8 @@ pub struct Submission {
     pub media: Vec<PromptAttachment>,
     /// The channel messages the prompt is sent with, by `seq`.
     pub sources: Vec<i64>,
+    /// Comments on artifacts, each sent as a block of its own after the text.
+    pub comments: Vec<ArtifactComment>,
 }
 
 impl Submission {

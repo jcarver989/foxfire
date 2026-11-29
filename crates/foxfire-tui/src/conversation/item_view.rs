@@ -35,9 +35,14 @@ pub(crate) fn item_lines(
         }
         ConversationContent::Thought(_) => return Vec::new(),
         ConversationContent::Notice(notice) => Cow::Owned(format!("{NOTICE_PREFIX} {}", notice.text)),
-        ConversationContent::Artifact(artifact) => {
-            Cow::Owned(format!("{NOTICE_PREFIX} Made {} (v{}): {}", artifact.name, artifact.version, artifact.title))
-        }
+        ConversationContent::Artifact(artifact) => Cow::Owned(format!(
+            "{NOTICE_PREFIX} Made {}",
+            artifact
+                .members()
+                .map(|a| format!("{} (v{}): {}", a.name, a.version, a.title))
+                .collect::<Vec<_>>()
+                .join("; ")
+        )),
         _ => item.text().unwrap_or_default(),
     };
     if text.is_empty() {

@@ -45,7 +45,7 @@ fn a_later_version_of_an_artifact_takes_the_place_of_the_one_shown() {
 
     let [artifact, message] = conversation.items() else { panic!("{:?}", conversation.items()) };
     let ConversationContent::Artifact(shown) = artifact.content() else { panic!("{artifact:?}") };
-    assert_eq!(shown, &testing::pricing_artifact(2));
+    assert_eq!(shown, &testing::pricing_artifact(2).into());
     assert_eq!((artifact.revision(), artifact.state()), (replaced, ItemState::Sealed));
     assert_eq!(conversation.revision(), replaced, "a version already shown changes nothing");
     assert!(message.revision() < replaced);

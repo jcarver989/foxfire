@@ -34,9 +34,7 @@ impl ChatPane {
         let (dock, stage) = (signal(Rect::ZERO), signal(Rect::ZERO));
         let room = ChatRoom::new(thread, platform.clone());
         let composer = Composer::new(thread, platform.clone(), room);
-        let transcript = Transcript::new(thread, platform.clone(), room, dock, stage, open_location, move |typed| {
-            composer.type_text(&typed);
-        });
+        let transcript = Transcript::new(thread, platform.clone(), room, composer, dock, stage, open_location);
         Self {
             thread,
             stage,

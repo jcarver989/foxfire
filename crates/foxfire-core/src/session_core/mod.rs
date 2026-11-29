@@ -15,6 +15,7 @@ use crate::session_model::{SessionModel, SessionSetting, WorkspaceAccess, Worksp
 use agent_client_protocol::v2::schema as acp;
 use clankerdiff_client::{ClientState, DiffReviewEvent};
 use foxfire_acp::aether::WorkspaceEntry;
+use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::chat::{FoxfireCapabilities, Participant};
 use foxfire_acp::client::AcpEvent;
@@ -249,6 +250,12 @@ impl SessionCore {
     pub fn load_artifact(&mut self, id: ArtifactId) {
         let session_id = self.session_id().clone();
         self.effects.push(Effect::Dispatch(Command::LoadArtifact { session_id, id }));
+    }
+
+    /// Marks a comment's thread done, or reopens it.
+    pub fn resolve_comment(&mut self, number: u32, resolved: bool) {
+        let params = ResolveCommentParams { session_id: self.session_id().clone(), number, resolved };
+        self.effects.push(Effect::Dispatch(Command::Agent(AgentCommand::ResolveComment(params))));
     }
 
     pub fn refresh_workspace_status(&mut self) {

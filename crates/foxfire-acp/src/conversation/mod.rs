@@ -11,7 +11,8 @@ pub use tool_calls::{SubAgent, ToolCall, ToolStatus, diff_change_label};
 pub use turn::{TurnFinished, TurnPhase};
 
 use crate::aether::{AetherMeta, SubAgentMeta};
-use crate::artifact::Artifact;
+use crate::artifact::comment::CommentThread;
+use crate::artifact::{Artifact, ArtifactSet, ArtifactSlot};
 use crate::client::AcpEvent;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use items::MessageRole;
@@ -68,7 +69,7 @@ impl Conversation {
             AcpEvent::SessionUpdate(notification) => return self.apply_update(&notification.update),
             AcpEvent::ContextCleared(_) => self.clear(),
             AcpEvent::ConnectionClosed => self.unconfirm(),
-            AcpEvent::Artifact(payload) => self.show_artifact(&payload.artifact),
+            AcpEvent::Artifact(payload) => self.show_artifact(&payload.set),
             AcpEvent::AuthStatusUpdated(_)
             | AcpEvent::McpNotification(_)
             | AcpEvent::GitDiffEvent(_)
@@ -130,6 +131,19 @@ impl Conversation {
 
     pub fn plan(&self) -> Option<&acp::PlanItems> {
         self.plan.as_ref()
+    }
+
+    /// Every thread in the session, by number.
+    pub fn thread(&self, number: u32) -> Option<(&ArtifactSlot, &CommentThread)> {
+        self.artifacts().find_map(|artifact| {
+            artifact.comments.iter().find(|thread| thread.number == number).map(|thread| (&artifact.slot, thread))
+        })
+    }
+
+    /// The number the session's next comment takes.
+    pub fn next_comment(&self) -> u32 {
+        let numbers = self.artifacts().flat_map(|artifact| artifact.comments.iter().map(|thread| thread.number));
+        numbers.max().map_or(1, |last| last + 1)
     }
 
     pub fn context_usage(&self) -> Option<&acp::UsageUpdate> {
@@ -264,9 +278,19 @@ impl Conversation {
             })
     }
 
-    fn show_artifact(&mut self, artifact: &Artifact) {
+    fn artifacts(&self) -> impl Iterator<Item = &Artifact> {
+        self.items
+            .iter()
+            .filter_map(|item| match &item.content {
+                ConversationContent::Artifact(set) => Some(set.members()),
+                _ => None,
+            })
+            .flatten()
+    }
+
+    fn show_artifact(&mut self, artifact: &ArtifactSet) {
         let shown = self.items.iter().position(
-            |item| matches!(&item.content, ConversationContent::Artifact(shown) if shown.slot == artifact.slot),
+            |item| matches!(&item.content, ConversationContent::Artifact(shown) if shown.first.slot == artifact.first.slot),
         );
         let Some(index) = shown else {
             self.push(ItemState::Sealed, ConversationContent::Artifact(artifact.clone()));

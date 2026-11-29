@@ -10,6 +10,7 @@ use foxfire_acp::aether::{
     PromptSearchParams, PromptSearchResponse, SessionPreviewResponse, WorkspaceListResponse, WorkspaceMoveResponse,
     WorkspaceMoveTarget,
 };
+use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::chat::{
     ChatChannelHistoryParams, ChatChannelJoinParams, ChatChannelJoinResponse, ChatChannelPage, ChatChannelPostParams,
@@ -89,6 +90,7 @@ pub enum AgentCommand {
         cwd: PathBuf,
     },
     Chat(ChatCommand),
+    ResolveComment(ResolveCommentParams),
 }
 
 #[derive(Debug, Clone)]

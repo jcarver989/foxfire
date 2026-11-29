@@ -32,6 +32,7 @@ foxfire-core = { workspace = true }
 indexmap = { workspace = true }
 rouge = { workspace = true, features = ["markdown", "open-url", "persist", "webview"] }
 rouge-widgets = { workspace = true, features = ["webview"] }
+serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }

@@ -7,6 +7,7 @@ use agent_client_protocol::{
     RawJsonRpcRequest, RawJsonRpcResponse, TransportFrame,
 };
 use foxfire_acp::aether::{GitDiffCommandPayload, RemoteServerInfo};
+use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactFetchParams, ArtifactPayload};
 use foxfire_acp::chat::{FOXFIRE_METHOD_PREFIX, Participant};
 use foxfire_chat::{Ask, ChatChannels, Delivery};
@@ -197,7 +198,9 @@ impl Hub {
                 let kind = ask.map_or(ClientRequestKind::Other, ClientRequestKind::Prompt);
                 self.forward_client_request(client, request, kind);
             }
-            (method, Some(_)) if ArtifactFetchParams::matches_method(method) => {
+            (method, Some(_))
+                if ArtifactFetchParams::matches_method(method) || ResolveCommentParams::matches_method(method) =>
+            {
                 self.forward_client_request(client, request, ClientRequestKind::Other);
             }
             (method, session) if method.starts_with(FOXFIRE_METHOD_PREFIX) => {

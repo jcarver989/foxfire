@@ -18,6 +18,8 @@ pub struct Wording {
     pub disconnected_detail: &'static str,
     pub reconnect: &'static str,
     pub placeholder: &'static str,
+    /// The composer's placeholder while clicks on an artifact's page become comments.
+    pub placeholder_commenting: &'static str,
     pub files_waiting: &'static str,
     pub files_stopped: &'static str,
     pub files_stopped_detail: &'static str,
@@ -63,6 +65,7 @@ impl Default for Wording {
             disconnected_detail: "Reconnect to pick up where it left off",
             reconnect: "Reconnect",
             placeholder: "Message the agent…  / for commands, @ for files",
+            placeholder_commenting: "Click the page to comment, or message the agent…",
             files_waiting: "Waiting for the agent",
             files_stopped: "Agent not running",
             files_stopped_detail: "Start the thread again to browse its files",

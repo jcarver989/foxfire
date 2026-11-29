@@ -96,10 +96,10 @@ impl Shown {
     async fn submit(&mut self, name: &str, page: &str) -> Result<Artifact, TestError> {
         let path: PathBuf = self.workspace.path().join(name);
         fs::write(&path, page)?;
-        self.tools.call("submit_artifact", json!({ "url": path })).await?;
+        self.tools.call("submit_artifact", json!({ "artifacts": [{ "url": path }] })).await?;
         while let Some(event) = self.client.event_rx.recv().await {
-            if let AcpEvent::Artifact(ArtifactPayload { artifact, .. }) = event {
-                return Ok(artifact);
+            if let AcpEvent::Artifact(ArtifactPayload { set, .. }) = event {
+                return Ok(set.first);
             }
         }
         Err(TestError::Closed)

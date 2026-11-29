@@ -1,4 +1,4 @@
-use foxfire_acp::artifact::{Artifact, ArtifactContent, ArtifactId, ArtifactKind, ImageFormat};
+use foxfire_acp::artifact::{Artifact, ArtifactContent, ArtifactId, ArtifactKind, ArtifactPayload, ImageFormat};
 use foxfire_acp::testing;
 use serde_json::{Error, json};
 
@@ -38,5 +38,14 @@ fn an_announcement_names_its_content_by_kind_and_id() -> Result<(), Error> {
     for malformed in [json!("pricing"), json!("zz".repeat(32)), json!(1)] {
         assert!(serde_json::from_value::<ArtifactId>(malformed).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn singleton_sets_keep_the_original_wire_shape() -> Result<(), Error> {
+    let legacy = json!({ "sessionId": "s", "artifact": testing::pricing_artifact(1) });
+    let payload: ArtifactPayload = serde_json::from_value(legacy.clone())?;
+    assert_eq!(payload.set, testing::pricing_artifact(1).into());
+    assert_eq!(serde_json::to_value(payload)?, legacy);
     Ok(())
 }
