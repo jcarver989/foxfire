@@ -3,7 +3,19 @@ plugins { id 'com.android.application' version '9.5.1' }
 def env = { name, fallback -> System.getenv(name) ?: fallback }
 def uploadKey = System.getenv('ROUGE_KEYSTORE')
 
+def metadata = providers.exec {
+    workingDir '..'
+    commandLine 'cargo', 'metadata', '--locked', '--format-version', '1', '--filter-platform', 'aarch64-linux-android'
+}.standardOutput.asText.get()
+def webviews = new groovy.json.JsonSlurper().parseText(metadata).packages.findAll { it.name == 'rouge-webview' }
+if (webviews.size() > 1) {
+    throw new GradleException('Android requires one resolved rouge-webview version')
+}
+
 android {
+    if (!webviews.empty) {
+        sourceSets.main.java.srcDir(new File(new File(webviews[0].manifest_path).parentFile, 'android/src/main/java'))
+    }
     namespace 'dev.foxfire.app'
     compileSdk { version = release(37) }
     buildToolsVersion '36.0.0'

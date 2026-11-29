@@ -6360,8 +6360,6 @@ dependencies = [
 [[package]]
 name = "rouge"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "27ac87b359224c9b825d4bde377eb330aa4a84c69118cc955563fb91a4401559"
 dependencies = [
  "accesskit_android",
  "accesskit_winit",
@@ -6405,8 +6403,6 @@ dependencies = [
 [[package]]
 name = "rouge-core"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4bb38ff96d1df18f17e61adc4960037752a2fb0b756c80eebc2cbc88771176c"
 dependencies = [
  "accesskit",
  "accesskit_consumer",
@@ -6429,8 +6425,6 @@ dependencies = [
 [[package]]
 name = "rouge-macros"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8dd13bf9a33b5b63db11755af76601db0183d7862d88b73b597356d8f90147e9"
 dependencies = [
  "proc-macro-crate 3.5.0",
  "proc-macro2",
@@ -6441,8 +6435,6 @@ dependencies = [
 [[package]]
 name = "rouge-markdown"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "820c35f292044fc19e5ad3b88ebb1aa47ff386f5881455451c407a0a4d09b60c"
 dependencies = [
  "linkify",
  "pulldown-cmark",
@@ -6454,8 +6446,6 @@ dependencies = [
 [[package]]
 name = "rouge-reactive"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ce1de789f0014f8fbb7e61c4203b7ca668d299a3bd96fb490dcbb40d4d3f083"
 dependencies = [
  "crossbeam-channel",
  "gloo-timers",
@@ -6471,8 +6461,6 @@ dependencies = [
 [[package]]
 name = "rouge-render"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56b6dc273d4110e0c8dd7c9d3d986258adedcb1b826411cafcc8106915cc8685"
 dependencies = [
  "bytemuck",
  "image",
@@ -6493,8 +6481,6 @@ dependencies = [
 [[package]]
 name = "rouge-syntax"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d2ea9eaf6c315e2ae8f8f2a883e3be2b3f8292a14c6c1367b249f5aedd72ca08"
 dependencies = [
  "arborium-asm",
  "arborium-bash",
@@ -6568,8 +6554,6 @@ dependencies = [
 [[package]]
 name = "rouge-theme"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d3aa37e1f5bceb881bddf5fa170aac4916da7c924cef98e2d73f98768f27ac3"
 dependencies = [
  "serde",
 ]
@@ -6577,8 +6561,6 @@ dependencies = [
 [[package]]
 name = "rouge-webview"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "970943e45cb63f01a4b08a9c0724b61e3a8acec7cbf6873ae64ca367fcc665f0"
 dependencies = [
  "android-activity",
  "block2 0.6.2",
@@ -6608,8 +6590,6 @@ dependencies = [
 [[package]]
 name = "rouge-widgets"
 version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "929975b91bd427797a01c16d5ae66b1e67f0e9848db3bbf1163cd999a37bbf49"
 dependencies = [
  "nucleo-matcher",
  "rouge-core",
