@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Artifact annotation geometry</title>
+<h1 id="title">Original</h1>
+<canvas id="chart" width="240" height="100"></canvas>
+<output></output>
+<script>
+const messages = [];
+const rouge = { post: message => messages.push(JSON.parse(message)) };
+let overlay;
+customElements.define('foxfire-annotator', class extends HTMLElement {
+  constructor() { super(); overlay = this.attachInternals(); }
+});
+</script>
+<script src="../../src/chat/transcript/annotator.js"></script>
+<script>
+addEventListener('load', () => {
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  try {
+    const thread = (number, selector, quote, target) => ({number, version: 1, status: 'sent',
+      entries: [], anchor: { selector, label: selector, quote, target }});
+    const threads = [thread(1, '#title', 'Original', {kind: 'element'}),
+      thread(2, '#chart', '', {kind: 'point', at: [.5, .5]}),
+      thread(3, '#chart', '', {kind: 'region', region: [.25, .25, .75, .75]})];
+    const sync = () => rouge.onmessage(JSON.stringify({foxfire: 'sync', version: 2, latest: 2, threads}));
+    sync();
+    const root = overlay.shadowRoot;
+    const markers = [...root.querySelectorAll('.pin')];
+    const region = root.querySelector('.region');
+    const chart = document.querySelector('#chart').getBoundingClientRect();
+    check(markers.length === 3, 'missing element, point, or region pin');
+    check(parseFloat(markers[1].style.left) === chart.left + chart.width / 2, 'point is not at 50%');
+    check(parseFloat(region.style.width) === chart.width / 2 && parseFloat(region.style.top) === chart.top + chart.height / 4, 'incorrect region');
+    document.querySelector('#title').textContent = 'Changed';
+    sync();
+    check(messages.some(m => m.foxfire === 'ready'), 'readiness not reported');
+    check(messages.some(m => m.foxfire === 'counts' && String(m.counts) === '0,0,1,2'), 'changed quote not counted');
+    check(root.querySelector('.pin.outdated') === markers[0], 'changed pin lost its identity');
+    document.documentElement.dataset.result = 'passed';
+  } catch (err) { document.querySelector('output').textContent = err.stack; }
+});
+</script>

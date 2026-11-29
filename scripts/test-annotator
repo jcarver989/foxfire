@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+chrome=${CHROME_BIN:-$(command -v google-chrome || command -v chromium || command -v chromium-browser || echo '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+"$chrome" --headless --disable-gpu --user-data-dir="$tmp/profile" --dump-dom \
+    "file://$PWD/crates/foxfire-ui/tests/fixtures/annotator.html" > "$tmp/dom"
+if ! grep -q '<html data-result="passed">' "$tmp/dom"; then
+    cat "$tmp/dom" >&2
+    exit 1
+fi
