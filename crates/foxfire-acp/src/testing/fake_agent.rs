@@ -236,7 +236,7 @@ impl FakeAgent {
     }
 
     pub fn prompt_asks(self, message: &str, question: Question) -> Self {
-        self.script(Turn::Elicit { message: message.into(), question })
+        self.script(Turn::Elicit { message: message.into(), question: Box::new(question) })
     }
     pub fn compaction(mut self, session_id: &str, compaction_id: &str, status: CompactionStatus) -> Self {
         self.replay.push(UpdateSessionNotification::new(
@@ -444,17 +444,19 @@ impl QueuedTurns {
                 }
                 self.end(StopReason::EndTurn);
             }
-            Turn::Elicit { message, question: Question::Permission(options) } => {
-                let (session_id, cx) = self.running_session();
-                let request = RequestPermissionRequest::new(session_id, message.clone(), options.clone());
-                self.echo_answer(&cx, self.ask(request));
-            }
-            Turn::Elicit { message, question } => {
-                let (session_id, cx) = self.running_session();
-                let id = format!("elicitation-{}", self.0.lock().unwrap().taken);
-                let request = question.request(ElicitationSessionScope::new(session_id), id, message);
-                self.echo_answer(&cx, self.ask(request));
-            }
+            Turn::Elicit { message, question } => match question.as_ref() {
+                Question::Permission(options) => {
+                    let (session_id, cx) = self.running_session();
+                    let request = RequestPermissionRequest::new(session_id, message.clone(), options.clone());
+                    self.echo_answer(&cx, self.ask(request));
+                }
+                question => {
+                    let (session_id, cx) = self.running_session();
+                    let id = format!("elicitation-{}", self.0.lock().unwrap().taken);
+                    let request = question.request(ElicitationSessionScope::new(session_id), id, message);
+                    self.echo_answer(&cx, self.ask(request));
+                }
+            },
         }
     }
 }
@@ -753,7 +755,7 @@ type Answered<T> = Result<Handled<(T, Responder<<T as JsonRpcRequest>::Response>
 enum Turn {
     Reply(String),
     Updates(Vec<SessionUpdate>),
-    Elicit { message: String, question: Question },
+    Elicit { message: String, question: Box<Question> },
 }
 
 impl Question {

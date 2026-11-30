@@ -52,7 +52,7 @@ async fn accept_clients(listener: TcpListener) -> io::Result<()> {
     loop {
         let (stream, _) = listener.accept().await?;
         spawn_local(async move {
-            if let Err(error) = serve(stream).await {
+            if let Err(error) = Box::pin(serve(stream)).await {
                 eprintln!("fake agent: {error}");
             }
         });
@@ -78,14 +78,11 @@ async fn serve(stream: TcpStream) -> Result<(), Box<dyn Error>> {
     match path.as_str() {
         "/" | "/basic" | "/protocol" => {
             socket.send(Message::Ping(Bytes::new())).await?;
-            agent().prompt_reply(REPLY).agent().connect_to(WebSocketTransport::new(socket)).await?;
+            Box::pin(agent().prompt_reply(REPLY).agent().connect_to(WebSocketTransport::new(socket))).await?;
         }
         "/elicitation" => {
-            agent()
-                .prompt_asks("Continue?", Question::Form(ElicitationSchema::new()))
-                .agent()
-                .connect_to(WebSocketTransport::new(socket))
-                .await?;
+            let agent = agent().prompt_asks("Continue?", Question::Form(ElicitationSchema::new()));
+            Box::pin(agent.agent().connect_to(WebSocketTransport::new(socket))).await?;
         }
         "/attached" => close(&mut socket, ATTACHED_CODE, ATTACHED_REASON).await?,
         "/close" => {
@@ -98,7 +95,7 @@ async fn serve(stream: TcpStream) -> Result<(), Box<dyn Error>> {
         }
         "/binary" => {
             socket.send(Message::Binary(Bytes::from_static(b"binary"))).await?;
-            agent().agent().connect_to(WebSocketTransport::new(socket)).await?;
+            Box::pin(agent().agent().connect_to(WebSocketTransport::new(socket))).await?;
         }
         _ => return Err(format!("unknown scenario: {path}").into()),
     }

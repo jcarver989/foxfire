@@ -116,7 +116,7 @@ async fn websocket_server(agent: FakeAgent, stall_first: bool, refusals: usize, 
         })
         .await
         .unwrap();
-        let _ = agent.agent().connect_to(WebSocketTransport::new(socket)).await;
+        let _ = Box::pin(agent.agent().connect_to(WebSocketTransport::new(socket))).await;
     });
     WebSocketServer { url, headers }
 }

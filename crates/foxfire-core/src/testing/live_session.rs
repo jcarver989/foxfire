@@ -4,6 +4,7 @@ use crate::runtime::SessionRuntime;
 use crate::session_core::{Effect, SessionCore};
 use agent_client_protocol::v2::schema::{Implementation, SessionId};
 use foxfire_acp::testing::{Channel, FakeAgent};
+use std::future::Future;
 use std::path::PathBuf;
 
 /// A `SessionCore` driven by a real `SessionRuntime`, the way a frontend's
@@ -14,13 +15,16 @@ pub struct LiveSession {
 }
 
 impl LiveSession {
-    pub async fn connect(
+    pub fn connect(
         agent: FakeAgent,
         working_dir: impl Into<PathBuf>,
         session_id: Option<SessionId>,
-    ) -> Result<Self, ConnectionError> {
-        let connection = Connection::connect_to(Implementation::new("foxfire-test", "1"), agent.serve()).await?;
-        Ok(Self::start(connection.open(session_id, working_dir.into()).await?))
+    ) -> impl Future<Output = Result<Self, ConnectionError>> {
+        let (transport, working_dir) = (agent.serve(), working_dir.into());
+        async move {
+            let connection = Connection::connect_to(Implementation::new("foxfire-test", "1"), transport).await?;
+            Ok(Self::start(connection.open(session_id, working_dir).await?))
+        }
     }
 
     pub async fn reviewing(git: FakeGit) -> Result<Self, ConnectionError> {
