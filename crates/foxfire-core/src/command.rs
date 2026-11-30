@@ -2,8 +2,9 @@ use crate::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use crate::session_model::{WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::v2::schema::{
-    AuthStatusResponse, ContentBlock, IdempotencyKey, LoginAuthResponse, NewSessionResponse, ResumeSessionResponse,
-    SessionConfigOptionValue, SessionId, SessionInfo, SetSessionConfigOptionResponse,
+    AuthStatusResponse, ContentBlock, IdempotencyKey, InitialSessionConfigOption, LoginAuthResponse,
+    NewSessionResponse, ResumeSessionResponse, SessionConfigOptionValue, SessionId, SessionInfo,
+    SetSessionConfigOptionResponse,
 };
 use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
 use foxfire_acp::aether::{
@@ -74,6 +75,7 @@ pub enum AgentCommand {
     },
     NewSession {
         cwd: PathBuf,
+        config_options: Vec<InitialSessionConfigOption>,
     },
     SearchPrompts(PromptSearchParams),
     SessionPreview {
