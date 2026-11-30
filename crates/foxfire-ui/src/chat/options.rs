@@ -98,6 +98,7 @@ fn category_icon(option: &LocalConfigOption) -> Option<IconName> {
         acp::SessionConfigOptionCategory::Mode => Some(IconName::Bot),
         acp::SessionConfigOptionCategory::Model => Some(IconName::Cpu),
         acp::SessionConfigOptionCategory::ThoughtLevel => Some(IconName::Brain),
+        acp::SessionConfigOptionCategory::Speed => Some(IconName::Timer),
         _ => None,
     }
 }
