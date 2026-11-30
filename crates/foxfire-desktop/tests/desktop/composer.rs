@@ -148,7 +148,7 @@ fn only_options_of_a_known_category_are_led_by_an_icon() {
     ];
     let (mut harness, _) = DesktopHarness::alpha(offering(options));
 
-    for categorized in ["mode", "model", "reasoning_effort"] {
+    for categorized in ["mode", "model", "reasoning_effort", "speed"] {
         assert!(harness.bounds(&format!("config-{categorized}-icon")).is_some(), "{categorized} has an icon");
     }
     assert!(harness.bounds("config-verbosity").is_some());
@@ -168,6 +168,7 @@ fn the_sessions_options_sit_in_the_status_row_under_the_composer_in_the_chat_alo
     harness.run_until(|_| thread.status() == ThreadStatus::Idle);
 
     assert!(harness.bounds("new-thread-heading").is_none(), "the composer has docked");
+        option("speed").category(acp::SessionConfigOptionCategory::Speed),
     assert_options_lead_the_status_row(&mut harness);
     let [model, meter] = ["config-model", "context-meter"].map(|id| harness.bounds(id).expect("painted"));
     assert!(model.right() < meter.left(), "the options come before the context meter: {model:?} {meter:?}");
