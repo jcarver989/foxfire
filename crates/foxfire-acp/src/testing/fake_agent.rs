@@ -22,12 +22,14 @@ use agent_client_protocol::{
     self as acp, Agent, Client, ConnectionTo, Dispatch, HandleDispatchFrom, Handled, JsonRpcRequest, NullRun,
     RequestCancellationHandle, Responder, v2,
 };
+use futures::future::select;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, VecDeque};
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 pub struct FakeAgent {
     initialize: InitializeResponse,
@@ -48,6 +50,7 @@ pub struct FakeAgent {
     live: Vec<UpdateSessionNotification>,
     recorder: Recorder,
     requests: Option<FakeAgentRequests>,
+    hang_up: Arc<Notify>,
 }
 
 pub struct FakeAgentRequests {
@@ -65,6 +68,7 @@ pub struct FakeAgentRequests {
     pub extensions: mpsc::UnboundedReceiver<String>,
     pub turns: QueuedTurns,
     held: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    hang_up: Arc<Notify>,
 }
 
 enum AgentConnection {
@@ -92,7 +96,8 @@ pub struct QueuedTurns(Arc<Mutex<TurnQueue>>);
 impl Default for FakeAgent {
     fn default() -> Self {
         let queue = QueuedTurns::default();
-        let (recorder, requests) = Recorder::new(queue.clone());
+        let hang_up = Arc::new(Notify::new());
+        let (recorder, requests) = Recorder::new(queue.clone(), hang_up.clone());
         Self {
             initialize: initialize_response(),
             new_session: None,
@@ -112,6 +117,7 @@ impl Default for FakeAgent {
             live: Vec::new(),
             recorder,
             requests: Some(requests),
+            hang_up,
         }
     }
 }
@@ -257,7 +263,11 @@ impl FakeAgent {
 
     pub fn serve(self) -> super::Channel {
         let (agent, client) = super::Channel::duplex();
-        tokio::task::spawn_local(self.agent().connect_to(agent));
+        let hang_up = self.hang_up.clone();
+        let serve = self.agent().connect_to(agent);
+        tokio::task::spawn_local(async move {
+            select(pin!(serve), pin!(hang_up.notified())).await;
+        });
         client
     }
 
@@ -267,6 +277,10 @@ impl FakeAgent {
 }
 
 impl FakeAgentRequests {
+    pub fn hang_up(&self) {
+        self.hang_up.notify_one();
+    }
+
     pub fn held<T: JsonRpcRequest>(&mut self) -> &mut HeldRequests<T> {
         self.held
             .get_mut(&TypeId::of::<T>())
@@ -863,7 +877,7 @@ struct Recorder {
 }
 
 impl Recorder {
-    fn new(turns: QueuedTurns) -> (Self, FakeAgentRequests) {
+    fn new(turns: QueuedTurns, hang_up: Arc<Notify>) -> (Self, FakeAgentRequests) {
         let (connection, connection_rx) = mpsc::unbounded_channel();
         let (initialize, initialize_rx) = mpsc::unbounded_channel();
         let (new_session, new_session_rx) = mpsc::unbounded_channel();
@@ -905,6 +919,7 @@ impl Recorder {
             extensions: extensions_rx,
             turns,
             held: HashMap::new(),
+            hang_up,
         };
         (recorder, requests)
     }
