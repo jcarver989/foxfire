@@ -6,6 +6,7 @@ use crate::aether::{
 };
 use crate::artifact_review::{ArtifactReviewDecision, ArtifactReviewElicitationMeta};
 use crate::chat::{ChatChannelJoinParams, ChatChannelJoinResponse, FoxfireCapabilities, FoxfireMeta};
+use crate::client::replay_complete;
 use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
     AgentAuthCapabilities, AgentCapabilities, AuthStatusCapabilities, AuthStatusRequest, AuthStatusResponse,
@@ -755,7 +756,8 @@ impl FakeAgent {
         for notification in &self.replay {
             cx.send_notification(notification.clone())?;
         }
-        cx.send_notification(idle_notification(request.session_id, None))?;
+        cx.send_notification(idle_notification(request.session_id.clone(), None))?;
+        cx.send_notification(replay_complete(request.session_id))?;
         responder.respond(ResumeSessionResponse::new())?;
         for notification in &self.live {
             cx.send_notification(notification.clone())?;

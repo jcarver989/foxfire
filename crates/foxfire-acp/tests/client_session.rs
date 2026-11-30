@@ -8,7 +8,7 @@ use agent_client_protocol::v2::schema::{
 };
 use agent_client_protocol::{self as acp, Channel, Client, ConnectTo};
 use foxfire_acp::aether::{PromptSearchParams, SessionPreviewParams};
-use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client};
+use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client, replay_complete};
 use foxfire_acp::testing::FakeAgent;
 use std::path::PathBuf;
 use tokio::sync::mpsc::error::TryRecvError;
@@ -147,6 +147,10 @@ async fn replay_updates_precede_the_resume_response() -> Result<(), TestError> {
             assert!(matches!(&compaction.update, SessionUpdate::CompactionUpdate(update)
                 if update.status == MaybeUndefined::Value(CompactionStatus::Completed)));
             assert_eq!(idle.as_ref(), &foxfire_acp::testing::idle_notification("saved", None));
+            let AcpEvent::SessionUpdate(marker) = client.event_rx.try_recv()? else {
+                return Err(TestError::Unexpected("expected the replay to end with its marker"));
+            };
+            assert_eq!(marker.as_ref(), &replay_complete("saved"));
             let Some(AcpEvent::SessionUpdate(notification)) = client.event_rx.recv().await else {
                 return Err(TestError::Unexpected("expected live update after snapshot"));
             };
