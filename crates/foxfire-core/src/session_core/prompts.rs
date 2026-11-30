@@ -31,6 +31,15 @@ impl SessionCore {
         }
     }
 
+    pub fn send_suggestion(&mut self, index: usize) {
+        let Some(suggestion) = self.prompt_suggestions.get(index).filter(|_| self.foreground.is_idle()) else {
+            return;
+        };
+        let (submission, content) =
+            (Submission::from(prompt_suggestion_text(suggestion).as_str()), suggestion.prompt.clone());
+        self.send_prompt(submission, content, acp::IdempotencyKey::generate());
+    }
+
     pub fn submit_review(&mut self, prompt: &str) {
         if !self.foreground.is_idle() {
             self.notify("Cannot submit review while a prompt or session transition is in progress");
@@ -69,7 +78,7 @@ impl SessionCore {
 
     pub fn retry_prompts(&mut self, prompts: Vec<QueuedPrompt>) {
         for prompt in prompts {
-            self.send_prompt(QueuedPrompt { request_id: RequestId::next(), ..prompt });
+            self.send_prompt(prompt.submission, prompt.content, prompt.idempotency_key);
         }
     }
 
@@ -116,8 +125,7 @@ impl SessionCore {
         let quoted = self.chat.as_ref().and_then(|chat| chat.quote(&submission.sources));
         let comments = submission.comments.iter().map(ArtifactComment::to_block);
         let content = skill.into_iter().chain(text).chain(quoted).chain(comments).chain(attachments).collect();
-        let idempotency_key = acp::IdempotencyKey::generate();
-        self.send_prompt(QueuedPrompt { request_id: RequestId::next(), submission, content, idempotency_key });
+        self.send_prompt(submission, content, acp::IdempotencyKey::generate());
     }
 
     fn invoked_skill<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
@@ -127,14 +135,29 @@ impl SessionCore {
         (known && self.session.takes_skill_references()).then(|| (name, rest.trim_start()))
     }
 
-    fn send_prompt(&mut self, prompt: QueuedPrompt) {
+    fn send_prompt(
+        &mut self,
+        submission: Submission,
+        content: Vec<acp::ContentBlock>,
+        idempotency_key: acp::IdempotencyKey,
+    ) {
+        let request_id = RequestId::next();
         self.dispatch(AgentCommand::Prompt {
-            request_id: prompt.request_id,
+            request_id,
             session_id: self.session_id().clone(),
-            content: prompt.content.clone(),
-            sources: prompt.submission.sources.clone(),
-            idempotency_key: prompt.idempotency_key.clone(),
+            content: content.clone(),
+            sources: submission.sources.clone(),
+            idempotency_key: idempotency_key.clone(),
         });
-        self.queued_prompts.push(prompt);
+        self.queued_prompts.push(QueuedPrompt { request_id, submission, content, idempotency_key });
     }
+}
+
+pub fn prompt_suggestion_text(suggestion: &acp::PromptSuggestion) -> String {
+    let parts = suggestion.prompt.iter().filter_map(|block| match block {
+        acp::ContentBlock::Text(text) => Some(text.text.trim()),
+        acp::ContentBlock::ResourceLink(link) => Some(link.name.as_str()),
+        _ => None,
+    });
+    parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }

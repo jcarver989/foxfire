@@ -19,7 +19,7 @@ use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{Elicitation, ElicitationAnswer};
 use foxfire_core::session_config_view::LocalConfigOption;
-use foxfire_core::session_core::{Effect, ForegroundOperation, QueuedPrompt, SessionCore};
+use foxfire_core::session_core::{Effect, ForegroundOperation, QueuedPrompt, SessionCore, prompt_suggestion_text};
 use foxfire_core::session_model::{SessionSetting, WorkspaceAccess, WorkspaceStatus};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
@@ -139,6 +139,20 @@ fn skills_complete_like_commands_that_take_the_rest_of_the_prompt() {
     let [entry] = core.available_commands() else { panic!("one entry per skill") };
 
     assert_eq!((entry.name.as_str(), entry.has_input), ("review", true));
+}
+
+#[test]
+fn the_latest_prompt_suggestions_are_offered_and_one_is_sent_exactly_as_the_agent_wrote_it() {
+    let mut core = core();
+    receive(&mut core, suggestions(&["Run the tests", "Explain the diff"]));
+    receive(&mut core, suggestions(&["Commit the fix"]));
+    let offered: Vec<_> = core.prompt_suggestions().iter().map(prompt_suggestion_text).collect();
+    assert_eq!(offered, ["Commit the fix"], "each update replaces the list");
+
+    core.send_suggestion(0);
+
+    assert_eq!(sent_prompts(&mut core), [vec![ContentBlock::from("Commit the fix")]]);
+    assert_eq!(texts_of(core.queued_prompts()), ["Commit the fix"]);
 }
 
 #[test]
@@ -820,6 +834,12 @@ fn reply(core: &mut SessionCore, request_id: RequestId, replies: impl IntoIterat
 
 fn commands(commands: Vec<acp::AvailableCommand>) -> acp::UpdateSessionNotification {
     let update = SessionUpdate::AvailableCommandsUpdate(acp::AvailableCommandsUpdate::new(commands));
+    acp::UpdateSessionNotification::new("test-session", update)
+}
+
+fn suggestions(texts: &[&str]) -> acp::UpdateSessionNotification {
+    let suggestions = texts.iter().map(|text| acp::PromptSuggestion::new(vec![(*text).into()])).collect();
+    let update = SessionUpdate::PromptSuggestionsUpdate(acp::PromptSuggestionsUpdate::new(suggestions));
     acp::UpdateSessionNotification::new("test-session", update)
 }
 

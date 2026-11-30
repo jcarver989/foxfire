@@ -93,6 +93,9 @@ impl SessionCore {
             SessionUpdate::AvailableCommandsUpdate(update) => {
                 self.available_commands = update.available_commands.iter().map(command_entry).collect();
             }
+            SessionUpdate::PromptSuggestionsUpdate(update) => {
+                self.prompt_suggestions.clone_from(&update.suggestions);
+            }
             SessionUpdate::ConfigOptionUpdate(update) => {
                 self.session.update_config_options(update.config_options.clone());
                 self.settings_changed(SessionSetting::ConfigOptions);

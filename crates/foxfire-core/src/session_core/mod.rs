@@ -4,7 +4,7 @@ mod prompts;
 mod transitions;
 
 pub use chat::{ChatChannel, Earlier, PendingPost};
-pub use prompts::QueuedPrompt;
+pub use prompts::{QueuedPrompt, prompt_suggestion_text};
 
 use crate::command::{AgentCommand, Command, CommandResult, GitReviewCommand, Reply, ReviewSource};
 use crate::composer::file_listing::FileListing;
@@ -33,6 +33,7 @@ pub struct SessionCore {
     session: SessionModel,
     conversation: Conversation,
     available_commands: Vec<CommandEntry>,
+    prompt_suggestions: Vec<acp::PromptSuggestion>,
     foreground: ForegroundOperation,
     queued_prompts: Vec<QueuedPrompt>,
     interrupted_prompts: Vec<QueuedPrompt>,
@@ -108,6 +109,7 @@ impl SessionCore {
             session: SessionModel::from_config(config),
             conversation,
             available_commands: Vec::new(),
+            prompt_suggestions: Vec::new(),
             foreground: ForegroundOperation::Idle,
             queued_prompts: Vec::new(),
             interrupted_prompts: Vec::new(),
@@ -137,6 +139,10 @@ impl SessionCore {
 
     pub fn available_commands(&self) -> &[CommandEntry] {
         &self.available_commands
+    }
+
+    pub fn prompt_suggestions(&self) -> &[acp::PromptSuggestion] {
+        &self.prompt_suggestions
     }
 
     pub fn foreground(&self) -> &ForegroundOperation {
