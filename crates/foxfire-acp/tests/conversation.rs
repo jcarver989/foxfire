@@ -286,14 +286,14 @@ fn sub_agent_tool_calls_merge_upserts_like_top_level_tools() {
 }
 
 #[test]
-fn sub_agent_sessions_are_tracked_once_announced_under_a_known_tool() {
+fn sub_agent_sessions_are_tracked_once_a_tool_call_refers_to_them() {
     let mut conversation = conversation();
     conversation.apply_event(&running());
-    conversation.apply_event(&sub_agent_started("spawn", "orphan"));
-    assert!(!tracks(&conversation, "orphan"), "a sub-agent of an unknown tool is not tracked");
-
     conversation.apply_event(&tool_update(spawn()));
-    conversation.apply_event(&sub_agent_started("spawn", "child"));
+    conversation.apply_event(&announce(acp::SubagentUpdate::new("child").state(running_state())));
+    assert!(!tracks(&conversation, "child"), "a sub-agent no tool call refers to is not shown");
+
+    conversation.apply_event(&testing::session_reference("session", "spawn", "child").into());
     assert!(tracks(&conversation, "child"));
     assert_eq!(sub_agent(&conversation).title(), Some("explorer"));
 
@@ -301,6 +301,34 @@ fn sub_agent_sessions_are_tracked_once_announced_under_a_known_tool() {
     assert_eq!(finished, None, "a sub-agent going idle does not finish the parent's turn");
     assert_eq!(conversation.turn(), TurnPhase::Running);
     assert_eq!(sub_agent(&conversation).status(), Some(ToolStatus::Success));
+}
+
+#[test]
+fn a_sub_agent_keeps_what_it_did_before_a_tool_call_referred_to_it() {
+    let mut conversation = conversation();
+    conversation.apply_event(&running());
+    conversation.apply_event(&tool_update(spawn()));
+    conversation.apply_event(&announce(acp::SubagentUpdate::new("child").state(running_state())));
+    conversation.apply_event(&sub_agent_tool_call("child", "early"));
+
+    conversation.apply_event(&testing::session_reference("session", "spawn", "child").into());
+
+    assert_eq!(sub_agent(&conversation).title(), Some("explorer"));
+    assert_eq!(first_tool_call(sub_agent(&conversation)).id(), "early");
+}
+
+#[test]
+fn a_reference_that_arrives_before_its_announcement_still_links_the_sub_agent() {
+    let mut conversation = conversation();
+    conversation.apply_event(&running());
+    conversation.apply_event(&tool_update(spawn()));
+    conversation.apply_event(&testing::session_reference("session", "spawn", "child").into());
+    assert!(!tracks(&conversation, "child"), "a reference alone does not invent a sub-agent");
+
+    conversation.apply_event(&announce(acp::SubagentUpdate::new("child").state(running_state())));
+
+    assert!(tracks(&conversation, "child"));
+    assert_eq!(sub_agent(&conversation).status(), Some(ToolStatus::Running));
 }
 
 #[test]
@@ -312,7 +340,7 @@ fn sub_agent_stop_reasons_set_its_status() {
         (acp::StopReason::Refusal, ToolStatus::Failed),
     ] {
         let mut conversation = with_sub_agent(spawn());
-        conversation.apply_event(&announce("spawn", acp::SubagentUpdate::new("child").state(idle_state(stop_reason))));
+        conversation.apply_event(&announce(acp::SubagentUpdate::new("child").state(idle_state(stop_reason))));
 
         assert_eq!(sub_agent(&conversation).status(), Some(expected));
     }
@@ -323,7 +351,7 @@ fn a_sub_agent_follows_its_latest_report_from_either_session() {
     let mut conversation = conversation();
     conversation.apply_event(&running());
     conversation.apply_event(&tool_update(spawn()));
-    conversation.apply_event(&announce("spawn", acp::SubagentUpdate::new("child").state(idle_state(None))));
+    spawn_sub_agent(&mut conversation, "spawn", acp::SubagentUpdate::new("child").state(idle_state(None)));
     assert_eq!(sub_agent(&conversation).status(), Some(ToolStatus::Success), "a child may be announced already idle");
 
     conversation.apply_event(&idle_notification("child", Some(acp::StopReason::Cancelled)).into());
@@ -342,9 +370,9 @@ fn a_sub_agent_follows_its_latest_report_from_either_session() {
 #[test]
 fn a_withdrawn_sub_agent_report_leaves_its_work_unconfirmed() {
     let mut conversation = with_sub_agent(spawn());
-    conversation.apply_event(&announce("spawn", acp::SubagentUpdate::new("child").state(idle_state(None))));
+    conversation.apply_event(&announce(acp::SubagentUpdate::new("child").state(idle_state(None))));
 
-    conversation.apply_event(&announce("spawn", acp::SubagentUpdate::new("child").state(MaybeUndefined::Null)));
+    conversation.apply_event(&announce(acp::SubagentUpdate::new("child").state(MaybeUndefined::Null)));
 
     assert_eq!(sub_agent(&conversation).status(), None, "a cleared report is not a finished outcome");
 }
@@ -377,7 +405,7 @@ fn losing_the_connection_unconfirms_running_sub_agents() {
 #[test]
 fn resuming_unconfirms_replayed_sub_agent_work_until_a_fresh_report() {
     let mut conversation = with_sub_agent(background_spawn());
-    conversation.apply_event(&sub_agent_started("spawn", "finished"));
+    start_sub_agent(&mut conversation, "spawn", "finished");
     conversation.apply_event(&idle_notification("finished", Some(acp::StopReason::EndTurn)).into());
     conversation.apply_event(&idle(Some(acp::StopReason::EndTurn)));
 
@@ -396,7 +424,7 @@ fn a_sub_agent_announced_without_state_keeps_its_spawn_open_past_the_turn() {
     let mut conversation = conversation();
     conversation.apply_event(&running());
     conversation.apply_event(&tool_update(background_spawn()));
-    conversation.apply_event(&announce("spawn", acp::SubagentUpdate::new("child")));
+    spawn_sub_agent(&mut conversation, "spawn", acp::SubagentUpdate::new("child"));
 
     conversation.apply_event(&idle(Some(acp::StopReason::EndTurn)));
 
@@ -433,10 +461,9 @@ fn reset_starts_over_as_another_sessions_conversation() {
 #[test]
 fn a_sub_agent_repeating_its_idle_state_changes_nothing() {
     let mut conversation = with_sub_agent(background_spawn());
-    conversation.apply_event(&sub_agent_started("spawn", "second"));
+    start_sub_agent(&mut conversation, "spawn", "second");
 
-    let announced_idle =
-        announce("spawn", acp::SubagentUpdate::new("child").state(idle_state(acp::StopReason::EndTurn)));
+    let announced_idle = announce(acp::SubagentUpdate::new("child").state(idle_state(acp::StopReason::EndTurn)));
     assert!(changes(&mut conversation, &announced_idle));
     assert!(!changes(&mut conversation, &idle_notification("child", Some(acp::StopReason::EndTurn)).into()));
     assert!(!changes(&mut conversation, &announced_idle));
@@ -449,18 +476,16 @@ fn a_sub_agent_repeating_its_idle_state_changes_nothing() {
 fn nested_sub_agents_attach_to_the_tool_call_that_spawned_them() {
     let mut conversation = with_sub_agent(spawn());
     conversation.apply_event(&sub_agent_tool_update("child", acp::ToolCallUpdate::new("child-spawn")));
-    conversation.apply_event(
-        &announced("child", "child-spawn", acp::SubagentUpdate::new("grandchild").state(running_state())).into(),
-    );
+    conversation.apply_event(&announced("child", acp::SubagentUpdate::new("grandchild").state(running_state())).into());
     conversation.apply_event(&sub_agent_tool_update("grandchild", acp::ToolCallUpdate::new("grep").title("Grep")));
+    conversation.apply_event(&testing::session_reference("child", "child-spawn", "grandchild").into());
 
     let grandchild = &first_tool_call(sub_agent(&conversation)).sub_agents[0];
     assert_eq!(*grandchild.session_id(), acp::SessionId::new("grandchild"));
     assert_eq!(first_tool_call(grandchild).title(), "Grep");
     assert!(tracks(&conversation, "grandchild"));
 
-    conversation
-        .apply_event(&announced("child", "unknown", acp::SubagentUpdate::new("orphan").state(running_state())).into());
+    conversation.apply_event(&announced("child", acp::SubagentUpdate::new("orphan").state(running_state())).into());
     assert!(!tracks(&conversation, "orphan"), "a nested sub-agent of an unknown tool is not tracked");
 }
 
@@ -599,7 +624,7 @@ fn activity_after_the_turn_ends_is_ignored_until_the_next_turn() {
     conversation.apply_event(&idle(None));
 
     conversation.apply_event(&thought_chunk("late", "stray thought"));
-    conversation.apply_event(&sub_agent_started("spawn", "late-child"));
+    start_sub_agent(&mut conversation, "spawn", "late-child");
     conversation.apply_event(&compaction(acp::CompactionStatus::InProgress));
 
     assert_eq!(conversation.activity(), Activity::Idle);
@@ -607,7 +632,7 @@ fn activity_after_the_turn_ends_is_ignored_until_the_next_turn() {
 
     conversation.apply_event(&running());
     conversation.apply_event(&tool_update(acp::ToolCallUpdate::new("next-spawn").title("spawn_subagent")));
-    conversation.apply_event(&sub_agent_started("next-spawn", "child"));
+    start_sub_agent(&mut conversation, "next-spawn", "child");
     conversation.apply_event(&sub_agent_tool_call("child", "call"));
     assert_eq!(tool(&conversation, 0).sub_agents, [], "a sealed tool never changes");
     let next_spawn = tool(&conversation, conversation.items().len() - 1);
@@ -626,6 +651,25 @@ fn compaction_is_tracked_until_it_completes_or_the_turn_ends() {
     conversation.apply_event(&compaction(acp::CompactionStatus::InProgress));
     conversation.apply_event(&idle(None));
     assert_ne!(conversation.activity(), Activity::Compacting);
+}
+
+#[test]
+fn compaction_status_is_a_patch_and_a_new_compaction_starts_in_progress() {
+    let mut conversation = conversation();
+    conversation.apply_event(&running());
+    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction")));
+    assert_eq!(conversation.activity(), Activity::Compacting, "a new compaction starts in progress");
+
+    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").summary(vec!["done".into()])));
+    assert_eq!(conversation.activity(), Activity::Compacting, "omitting the status leaves it unchanged");
+
+    conversation.apply_event(&compaction(acp::CompactionStatus::Completed));
+    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").summary(vec!["more".into()])));
+    assert_ne!(conversation.activity(), Activity::Compacting, "a finished compaction stays finished");
+
+    conversation
+        .apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").status(None::<acp::CompactionStatus>)));
+    assert_eq!(conversation.activity(), Activity::Compacting, "null resets the status to in progress");
 }
 
 #[test]
@@ -653,25 +697,6 @@ fn a_usage_update_without_a_cost_keeps_the_last_one_until_an_update_clears_it() 
     let usage = |used| acp::UsageUpdate::new(used, 100);
     let spent = |conversation: &Conversation| {
         conversation.context_usage().and_then(|usage| usage.cost.value()).map(|cost| cost.amount)
-#[test]
-fn compaction_status_is_a_patch_and_a_new_compaction_starts_in_progress() {
-    let mut conversation = conversation();
-    conversation.apply_event(&running());
-    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction")));
-    assert_eq!(conversation.activity(), Activity::Compacting, "a new compaction starts in progress");
-
-    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").summary(vec!["done".into()])));
-    assert_eq!(conversation.activity(), Activity::Compacting, "omitting the status leaves it unchanged");
-
-    conversation.apply_event(&compaction(acp::CompactionStatus::Completed));
-    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").summary(vec!["more".into()])));
-    assert_ne!(conversation.activity(), Activity::Compacting, "a finished compaction stays finished");
-
-    conversation
-        .apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").status(None::<acp::CompactionStatus>)));
-    assert_eq!(conversation.activity(), Activity::Compacting, "null resets the status to in progress");
-}
-
     };
 
     conversation.apply_event(&update(acp::SessionUpdate::UsageUpdate(usage(10).cost(acp::Cost::new(2.5, "USD")))));
@@ -779,8 +804,8 @@ fn revision_advances_only_when_something_observable_changes() {
     assert!(!changes(&mut conversation, &tool_update(acp::ToolCallUpdate::new("tool"))));
 
     let revision = conversation.revision();
-    conversation.apply_event(&sub_agent_started("unknown", "child"));
-    assert_eq!(conversation.revision(), revision, "a sub-agent of an unknown tool changes nothing");
+    conversation.apply_event(&announce(acp::SubagentUpdate::new("child").state(running_state())));
+    assert_eq!(conversation.revision(), revision, "a sub-agent no tool call refers to changes nothing");
 
     conversation.clear();
     assert!(conversation.revision() > revision, "a clear advances the revision with the new identity");
@@ -864,12 +889,18 @@ fn update(update: acp::SessionUpdate) -> AcpEvent {
     on_session("session", update)
 }
 
-fn announce(spawning_tool_id: &str, update: acp::SubagentUpdate) -> AcpEvent {
-    announced("session", spawning_tool_id, update.title("explorer")).into()
+fn announce(update: acp::SubagentUpdate) -> AcpEvent {
+    announced("session", update.title("explorer")).into()
 }
 
-fn sub_agent_started(spawning_tool_id: &str, session: &str) -> AcpEvent {
-    announce(spawning_tool_id, acp::SubagentUpdate::new(session).state(running_state()))
+fn spawn_sub_agent(conversation: &mut Conversation, spawning_tool_id: &str, update: acp::SubagentUpdate) {
+    for notification in testing::spawned("session", spawning_tool_id, update.title("explorer")) {
+        conversation.apply_event(&notification.into());
+    }
+}
+
+fn start_sub_agent(conversation: &mut Conversation, spawning_tool_id: &str, session: &str) {
+    spawn_sub_agent(conversation, spawning_tool_id, acp::SubagentUpdate::new(session).state(running_state()));
 }
 
 fn sub_agent_tool_call(session: &str, id: &str) -> AcpEvent {
@@ -896,7 +927,7 @@ fn with_sub_agent(spawn: acp::ToolCallUpdate) -> Conversation {
     let mut conversation = conversation();
     conversation.apply_event(&running());
     conversation.apply_event(&tool_update(spawn));
-    conversation.apply_event(&sub_agent_started("spawn", "child"));
+    start_sub_agent(&mut conversation, "spawn", "child");
     conversation
 }
 

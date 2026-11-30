@@ -13,8 +13,8 @@ pub(crate) use foxfire_acp::aether::{
 };
 pub(crate) use foxfire_acp::client::AcpEvent;
 pub(crate) use foxfire_acp::testing::{
-    FakeAgent, announced, choices, idle_notification, mode_select, model_choice, model_picker, model_select,
-    on_session, option_group, plan, prompt_search_hit, prompt_search_response, running_state, select, session_preview,
+    FakeAgent, choices, idle_notification, mode_select, model_choice, model_picker, model_select, on_session,
+    option_group, plan, prompt_search_hit, prompt_search_response, running_state, select, session_preview, spawned,
     thought_level_select, user_message,
 };
 use foxfire_core::composer::file_listing::{FileListing, RepoFiles};

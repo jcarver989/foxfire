@@ -10,7 +10,6 @@ pub use items::{
 pub use tool_calls::{SubAgent, ToolCall, ToolStatus, diff_change_label};
 pub use turn::{TurnFinished, TurnPhase};
 
-use crate::aether::{AetherMeta, SubAgentMeta};
 use crate::artifact::comment::CommentThread;
 use crate::artifact::{Artifact, ArtifactSet, ArtifactSlot};
 use crate::client::AcpEvent;
@@ -34,6 +33,7 @@ pub struct Conversation {
     compactions: HashMap<acp::CompactionId, acp::CompactionStatus>,
     context_usage: Option<acp::UsageUpdate>,
     plan: Option<acp::PlanItems>,
+    unclaimed: Vec<SubAgent>,
 }
 
 pub fn is_plan_entry_finished(status: &acp::PlanEntryStatus) -> bool {
@@ -55,6 +55,7 @@ impl Conversation {
             compactions: HashMap::new(),
             context_usage: None,
             plan: None,
+            unclaimed: Vec::new(),
         }
     }
 
@@ -118,7 +119,7 @@ impl Conversation {
     }
 
     pub fn tracks(&self, session_id: &acp::SessionId) -> bool {
-        *session_id == self.session_id || self.sub_agent_tool(session_id).is_some()
+        *session_id == self.session_id || self.tool_position(|tool_call| tool_call.tracks(session_id)).is_some()
     }
 
     pub fn turn(&self) -> TurnPhase {
@@ -155,10 +156,7 @@ impl Conversation {
     }
 
     pub fn any_running(&self) -> bool {
-        self.items.iter().any(|item| match item.content() {
-            ConversationContent::Tool(tool_call) => tool_call.is_running(),
-            _ => false,
-        })
+        self.tool_position(ToolCall::is_running).is_some()
     }
 
     fn seal(&mut self, status: ToolStatus) {
@@ -263,23 +261,32 @@ impl Conversation {
     }
 
     fn announce_sub_agent(&mut self, update: &acp::SubagentUpdate) {
-        let spawning_tool = || {
-            let tool_call_id = SubAgentMeta::from_meta(update.meta.value()).tool_call_id?;
-            self.tool_index.get(tool_call_id.0.as_ref()).copied()
-        };
-        if let Some(index) = self.sub_agent_tool(&update.session_id).or_else(spawning_tool)
-            && self.items[index].is_open()
+        let session_id = &update.session_id;
+        if let Some(index) = self
+            .tool_position(|tool_call| tool_call.routes(session_id))
+            .or_else(|| self.tool_position(|tool_call| tool_call.refers_to(session_id)))
         {
-            self.update_tool(index, |tool_call| tool_call.announce_sub_agent(update));
+            if self.items[index].is_open() {
+                self.update_tool(index, |tool_call| tool_call.announce_sub_agent(update));
+            }
+            return;
+        }
+        match self.unclaimed.iter_mut().find(|agent| agent.session_id() == session_id) {
+            Some(agent) => {
+                agent.announce(update);
+            }
+            None => self.unclaimed.push(SubAgent::new(update)),
         }
     }
 
+    fn tool_position(&self, matches: impl Fn(&ToolCall) -> bool) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| matches!(item.content(), ConversationContent::Tool(tool_call) if matches(tool_call)))
+    }
+
     fn is_settled(&self) -> bool {
-        self.work.is_idle()
-            && self.items.iter().all(|item| match item.content() {
-                ConversationContent::Tool(tool_call) => tool_call.is_settled(),
-                _ => true,
-            })
+        self.work.is_idle() && self.tool_position(|tool_call| !tool_call.is_settled()).is_none()
     }
 
     fn artifacts(&self) -> impl Iterator<Item = &Artifact> {
@@ -308,18 +315,17 @@ impl Conversation {
     }
 
     fn apply_sub_agent_event(&mut self, session_id: &acp::SessionId, event: &AcpEvent) {
-        if let Some(index) = self.sub_agent_tool(session_id)
-            && self.items[index].is_open()
-        {
-            self.update_tool(index, |tool_call| tool_call.apply_sub_agent_event(session_id, event));
+        if let Some(index) = self.tool_position(|tool_call| tool_call.routes(session_id)) {
+            if self.items[index].is_open() {
+                self.update_tool(index, |tool_call| tool_call.apply_sub_agent_event(session_id, event));
+            }
+        } else if let Some(agent) = self.unclaimed.iter_mut().find(|agent| agent.routes(session_id)) {
+            agent.apply_event(event);
         }
     }
 
-    fn sub_agent_tool(&self, session_id: &acp::SessionId) -> Option<usize> {
-        self.items.iter().position(|item| match item.content() {
-            ConversationContent::Tool(tool_call) => tool_call.tracks(session_id),
-            _ => false,
-        })
+    fn routes(&self, session_id: &acp::SessionId) -> bool {
+        self.tracks(session_id) || self.unclaimed.iter().any(|agent| agent.routes(session_id))
     }
 
     fn unconfirm(&mut self) {
@@ -441,15 +447,22 @@ impl Conversation {
 
     fn update_tool(&mut self, index: usize, apply: impl FnOnce(&mut ToolCall) -> bool) {
         let item = &mut self.items[index];
-        let rewrites = !item.is_open();
+        let open = item.is_open();
         let ConversationContent::Tool(tool_call) = &mut item.content else {
             return;
         };
-        if !apply(tool_call) {
+        let mut changed = apply(tool_call);
+        if open {
+            let claimed: Vec<_> =
+                self.unclaimed.extract_if(.., |agent| tool_call.refers_to(agent.session_id())).collect();
+            changed |= !claimed.is_empty();
+            tool_call.sub_agents.extend(claimed);
+        }
+        if !changed {
             return;
         }
         item.state = if tool_call.rendering_final() { ItemState::Sealed } else { ItemState::Open };
-        self.touch(index, rewrites);
+        self.touch(index, !open);
     }
 
     fn touch(&mut self, index: usize, rewrites: bool) {

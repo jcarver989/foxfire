@@ -1,9 +1,9 @@
 use crate::support::Edges;
-use crate::support::{asked, replying};
+use crate::support::{asked, replying, send_all};
 use agent_client_protocol::v2::schema::{
     ElicitationSchema, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, ToolCallUpdate,
 };
-use foxfire_acp::testing::{FakeAgent, Question, announced, idle_state, running_state};
+use foxfire_acp::testing::{FakeAgent, Question, announced, idle_state, running_state, spawned};
 use foxfire_desktop::platform::Notification;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
@@ -118,14 +118,14 @@ fn activity_replaces_the_conversation_icon_until_the_turn_and_its_sub_agents_end
     let spawn = ToolCallUpdate::new("spawn-1").title("spawn_subagent").status(ToolCallStatus::Completed);
     turn.update(SessionUpdate::ToolCallUpdate(spawn));
     let connection = harness.wait_for(|| requests.try_connection());
-    let child = |state| announced("alpha-session", "spawn-1", SubagentUpdate::new("child-a").state(state));
-    connection.send_notification(child(running_state())).unwrap();
+    let child = |state| SubagentUpdate::new("child-a").state(state);
+    send_all(&connection, spawned("alpha-session", "spawn-1", child(running_state())));
     turn.end(StopReason::EndTurn);
     harness.run_until(|_| alpha.with_core(|core| !core.waiting_for_response()).unwrap_or(false));
     assert!(harness.bounds("thread-row-0-status-running").is_none(), "the turn is over, so nothing spins");
     assert!(harness.bounds("thread-row-0-status-background-dot").is_some(), "a sub-agent outlives the turn");
 
-    connection.send_notification(child(idle_state(StopReason::EndTurn))).unwrap();
+    connection.send_notification(announced("alpha-session", child(idle_state(StopReason::EndTurn)))).unwrap();
     harness.run_until(|_| alpha.status() == ThreadStatus::Idle);
 
     assert!(harness.bounds("thread-row-0-status-background").is_none());

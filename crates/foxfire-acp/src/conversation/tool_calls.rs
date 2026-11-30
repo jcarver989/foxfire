@@ -118,12 +118,27 @@ impl ToolCall {
         true
     }
 
+    pub fn session_references(&self) -> impl Iterator<Item = &acp::SessionId> {
+        self.content().iter().filter_map(|content| match content {
+            acp::ToolCallContent::Session(reference) => Some(&reference.session_id),
+            _ => None,
+        })
+    }
+
+    pub(super) fn refers_to(&self, session_id: &acp::SessionId) -> bool {
+        self.session_references().any(|referenced| referenced == session_id)
+    }
+
     pub(super) fn tracks(&self, session_id: &acp::SessionId) -> bool {
         self.sub_agents.iter().any(|agent| agent.tracks(session_id))
     }
 
+    pub(super) fn routes(&self, session_id: &acp::SessionId) -> bool {
+        self.sub_agents.iter().any(|agent| agent.routes(session_id))
+    }
+
     pub(super) fn apply_sub_agent_event(&mut self, session_id: &acp::SessionId, event: &AcpEvent) -> bool {
-        self.sub_agents.iter_mut().find(|agent| agent.tracks(session_id)).is_some_and(|agent| agent.apply_event(event))
+        self.sub_agents.iter_mut().find(|agent| agent.routes(session_id)).is_some_and(|agent| agent.apply_event(event))
     }
 
     pub(super) fn unconfirm_sub_agents(&mut self) -> bool {
@@ -216,7 +231,7 @@ impl SubAgent {
         })
     }
 
-    fn new(update: &acp::SubagentUpdate) -> Self {
+    pub(super) fn new(update: &acp::SubagentUpdate) -> Self {
         let mut agent = Self {
             announcement: acp::SubagentUpdate::new(update.session_id.clone()),
             conversation: Conversation::new(update.session_id.clone()),
@@ -225,7 +240,7 @@ impl SubAgent {
         agent
     }
 
-    fn announce(&mut self, update: &acp::SubagentUpdate) -> bool {
+    pub(super) fn announce(&mut self, update: &acp::SubagentUpdate) -> bool {
         let previous = self.announcement.clone();
         patch(&mut self.announcement.title, &update.title);
         patch(&mut self.announcement.description, &update.description);
@@ -245,7 +260,11 @@ impl SubAgent {
         self.conversation.tracks(session_id)
     }
 
-    fn apply_event(&mut self, event: &AcpEvent) -> bool {
+    pub(super) fn routes(&self, session_id: &acp::SessionId) -> bool {
+        self.conversation.routes(session_id)
+    }
+
+    pub(super) fn apply_event(&mut self, event: &AcpEvent) -> bool {
         self.revises(|conversation| {
             conversation.apply_event(event);
         })

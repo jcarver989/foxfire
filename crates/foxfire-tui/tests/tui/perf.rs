@@ -449,7 +449,7 @@ fn seed_sub_agent_tree(ui: &mut PerfUi, turn: usize) {
     for agent in ["explorer", "fixer"] {
         let session = format!("{parent}-{agent}");
         let grep = format!("{session}-grep");
-        ui.acp_event(sub_agent_started(&parent, &session, agent));
+        ui.acp_events(sub_agent_started(&parent, &session, agent));
         ui.acp_event(sub_agent_tool_update(
             session.as_str(),
             ToolCallUpdate::new(grep.clone())
@@ -461,7 +461,7 @@ fn seed_sub_agent_tree(ui: &mut PerfUi, turn: usize) {
             session.as_str(),
             ToolCallUpdate::new(grep).status(acp::ToolCallStatus::Completed),
         ));
-        ui.acp_event(sub_agent_finished(&parent, &session, agent, acp::StopReason::EndTurn));
+        ui.acp_event(sub_agent_finished(&session, agent, acp::StopReason::EndTurn));
     }
 }
 

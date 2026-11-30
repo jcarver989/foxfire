@@ -28,7 +28,7 @@ use foxfire_acp::client::{AcpEvent, connect_acp_client};
 pub use foxfire_acp::testing::sub_agent_tool_update;
 use foxfire_acp::testing::{
     Channel, FakeAgent, FakeAgentRequests, announced, idle_state, initialize_request, message_chunk, on_session,
-    running_state,
+    running_state, spawned,
 };
 use foxfire_core::runtime::SessionRuntime;
 use foxfire_core::session_core::ForegroundOperation;
@@ -398,6 +398,12 @@ where
 
     pub fn acp_event(&mut self, event: AcpEvent) {
         self.deliver(Message::Session(Box::new(Input::Event(event))));
+    }
+
+    pub fn acp_events(&mut self, events: impl IntoIterator<Item = AcpEvent>) {
+        for event in events {
+            self.acp_event(event);
+        }
     }
 
     pub fn run_command(&mut self, command: &str) {
@@ -858,13 +864,13 @@ pub fn text_diff(path: &str, old: &str, new: &str) -> acp::Diff {
         .with_patch(diff_text.map(acp::DiffPatch::new))
 }
 
-pub fn sub_agent_started(parent: &str, session: &str, agent: &str) -> AcpEvent {
-    announced("test-session", parent, acp::SubagentUpdate::new(session).title(agent).state(running_state())).into()
+pub fn sub_agent_started(parent: &str, session: &str, agent: &str) -> [AcpEvent; 2] {
+    spawned("test-session", parent, acp::SubagentUpdate::new(session).title(agent).state(running_state()))
+        .map(Into::into)
 }
 
-pub fn sub_agent_finished(parent: &str, session: &str, agent: &str, stop_reason: acp::StopReason) -> AcpEvent {
-    announced("test-session", parent, acp::SubagentUpdate::new(session).title(agent).state(idle_state(stop_reason)))
-        .into()
+pub fn sub_agent_finished(session: &str, agent: &str, stop_reason: acp::StopReason) -> AcpEvent {
+    announced("test-session", acp::SubagentUpdate::new(session).title(agent).state(idle_state(stop_reason))).into()
 }
 
 pub fn tool_completed(id: &str) -> AcpEvent {

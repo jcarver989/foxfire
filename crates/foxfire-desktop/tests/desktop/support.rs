@@ -1,6 +1,8 @@
 use agent_client_protocol::v2::schema::{
     CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, StringPropertySchema,
+    UpdateSessionNotification,
 };
+use agent_client_protocol::{Client, ConnectionTo};
 use clankerdiff_core::FilesMode;
 use clankerdiff_server::{DiffServer, ServerListener, ServerOptions};
 use foxfire_acp::testing::{FakeAgent, Question};
@@ -21,6 +23,15 @@ use tokio_tungstenite::tungstenite::http::{HeaderMap, StatusCode};
 
 pub(crate) fn replying(session_id: &str, reply: &str) -> FakeAgent {
     FakeAgent::new(session_id).prompt_reply(reply)
+}
+
+pub(crate) fn send_all(
+    connection: &ConnectionTo<Client>,
+    notifications: impl IntoIterator<Item = UpdateSessionNotification>,
+) {
+    for notification in notifications {
+        connection.send_notification(notification).unwrap();
+    }
 }
 
 pub(crate) fn texts(thread: Thread) -> Vec<String> {
