@@ -1,7 +1,8 @@
 use crate::support::Edges;
 use crate::support::replying;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
-use rouge::core::testing::TestResult;
+use rouge::core::access::{Action, Role};
+use rouge::core::testing::{TestError, TestResult};
 use rouge::core::{Point, PointerButton};
 use std::path::{Path, PathBuf};
 
@@ -171,6 +172,51 @@ fn a_live_threads_age_counts_from_when_the_app_clock_says_it_opened() {
 }
 
 #[test]
+fn a_sort_grip_reveals_its_dots_only_on_the_hovered_row() -> TestResult {
+    let (mut harness, _) = DesktopHarness::alpha(replying("alpha-session", "hello"));
+    harness.ui().pointer_left();
+    let project = "project-alpha-grip";
+    let thread = "thread-row-0-grip";
+    let row = harness.ui().rect_of("thread-row-0")?;
+    assert_eq!(painted_grip_dots(&mut harness, project)?, 0);
+    assert_eq!(painted_grip_dots(&mut harness, thread)?, 0);
+
+    harness.hover("project-alpha")?;
+    assert_eq!(painted_grip_dots(&mut harness, project)?, 6);
+    assert_eq!(painted_grip_dots(&mut harness, thread)?, 0);
+
+    harness.hover("thread-row-0")?;
+    assert_eq!(painted_grip_dots(&mut harness, project)?, 0);
+    assert_eq!(painted_grip_dots(&mut harness, thread)?, 6);
+    assert_eq!(harness.ui().rect_of("thread-row-0")?, row);
+
+    harness.hover(thread)?;
+    assert_eq!(painted_grip_dots(&mut harness, thread)?, 6, "the dots stay visible when reaching for them");
+
+    harness.hover("section-local")?;
+    assert_eq!(painted_grip_dots(&mut harness, thread)?, 0);
+    assert_eq!(harness.ui().rect_of("thread-row-0")?, row);
+    Ok(())
+}
+
+#[test]
+fn a_sort_grip_reveals_its_dots_for_keyboard_reordering() -> TestResult {
+    let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
+    let grip = "project-alpha-grip";
+    assert_eq!(painted_grip_dots(&mut harness, grip)?, 0);
+    assert!(harness.ui().perform(Role::Unknown, "Reorder project alpha", Action::Focus)?);
+    assert_eq!(painted_grip_dots(&mut harness, grip)?, 6);
+
+    assert!(harness.ui().press("alt-down"));
+    assert_eq!(harness.projects(), [PathBuf::from("/beta"), PathBuf::from("/alpha")]);
+    assert_eq!(painted_grip_dots(&mut harness, grip)?, 6);
+
+    assert!(harness.ui().press("tab"));
+    assert_eq!(painted_grip_dots(&mut harness, grip)?, 0);
+    Ok(())
+}
+
+#[test]
 fn dragging_a_project_header_moves_its_section_and_restores_the_order_on_launch() -> TestResult {
     let state = tempfile::tempdir()?;
     let (mut harness, selected) = DesktopHarnessBuilder::default()
@@ -226,6 +272,20 @@ fn dragging_a_thread_reorders_only_its_projects_slots_on_release() -> TestResult
     assert_eq!(harness.projects(), projects);
     assert!(harness.ui().center_of("thread-row-2")?.y < harness.ui().center_of("thread-row-0")?.y);
     Ok(())
+}
+
+fn painted_grip_dots(harness: &mut DesktopHarness, id: &str) -> Result<usize, TestError> {
+    let ui = harness.ui();
+    let center = ui.center_of(id)?;
+    let scale = ui.scale();
+    let image = ui.render()?;
+    let pixel_at = |dx, dy| image.pixel(((center.x + dx) * scale) as u32, ((center.y + dy) * scale) as u32);
+    let dots = [-4.0, 0.0, 4.0]
+        .into_iter()
+        .flat_map(|dy| [-2.0, 2.0].map(|dx| (dx, dy)))
+        .filter(|&(dx, dy)| pixel_at(dx, dy) != pixel_at(0.0, dy))
+        .count();
+    Ok(dots)
 }
 
 fn alpha_and_beta() -> DesktopHarness {

@@ -13,14 +13,17 @@ use crate::remotes::{Action, Fleet, RemoteSpec};
 use crate::sessions::SessionKey;
 use crate::tasks::spawn_in;
 use crate::threads::{Thread, ThreadManager};
-use crate::ui::tokens::Space;
+use crate::ui::tokens::{ICON_SIZE_SMALL, Radius, Space};
 use crate::ui::{
-    Icon, IconName, ListRow, MenuItem, NoticeTone, Toasts, UiStyles, cloud_section, context_menu, dispatch,
-    icon_button, icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
+    IconName, ListRow, MenuItem, NoticeTone, Toasts, UiStyles, cloud_section, context_menu, dispatch, icon_button,
+    icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
 };
 use foxfire_core::fs::write_json_atomic;
 use listing::{Listing, RemoteSection, Row, Section};
-use rouge::core::{AnyView, Color, Div, IntoProp, Role, Styled, View, div, dynamic, each, show, text, view};
+use rouge::core::{
+    AnyView, Color, Div, DragPhase, IntoProp, Path as IconPath, Point, PointerButton, Role, Styled, View, div, dynamic,
+    each, icon, show, text, view,
+};
 use rouge::reactive::{Callback, Memo, ReadSignal, Scope, Signal, Stored, memo, signal, stored, untrack};
 use rouge::widgets::{SortHandle, sortable_by};
 use serde_json::json;
@@ -545,13 +548,40 @@ fn starts_threads(remote: &RemoteSpec) -> bool {
 }
 
 fn gripped<T>(handle: SortHandle, id: &str, label: impl IntoProp<String, T>, body: impl View) -> Div {
+    const GROUP: &str = "sidebar-sort-row";
+    let (focused, dragging) = (signal(false), signal(false));
+    let mut path = IconPath::builder();
+    for y in [2.0, 6.0, 10.0] {
+        for x in [4.0, 8.0] {
+            path = path.circle(Point::new(x, y), 1.15);
+        }
+    }
+    let color = move || if dragging.get() { Role::Accent } else { Role::TextMuted };
+    let dots = view! {
+        <div pass_through size=ICON_SIZE_SMALL invisible group_hover=(GROUP, Styled::visible)
+             when=(move || focused.get() || dragging.get(), Styled::visible)>
+            <icon path={path.build()} view_box=(12.0, 12.0) color=color size_full/>
+        </div>
+    };
     let grip = handle.bind(view! {
         <div test_id={format!("{id}-grip")} access_label=label flex flex_none items_center justify_center
-             w=Space::X4 border=1.0 border_color=Color::TRANSPARENT>
-            {Icon::new(IconName::ChevronsUpDown, Role::TextMuted)}
+             w=Space::X4 rounded=Radius::Inner border=1.0 border_color=Color::TRANSPARENT
+             on_focus={move |event| focused.set(event.visible)}
+             on_blur={move |_| focused.set(false)}
+             on_pointer_down={move |event| {
+                 if event.button == PointerButton::Primary {
+                     focused.set_if_changed(false);
+                 }
+             }}
+             on_drag={move |event| {
+                 if event.phase != DragPhase::Move {
+                     dragging.set(event.phase == DragPhase::Start);
+                 }
+             }}>
+            {dots}
         </div>
     });
-    view! { <div flex w_full>{grip}<div flex_1 min_w=0.0>{body}</div></div> }
+    view! { <div flex w_full group=GROUP>{grip}<div flex_1 min_w=0.0>{body}</div></div> }
 }
 
 fn placeholder(id: impl Into<String>, label: impl Into<String>) -> ListRow {
