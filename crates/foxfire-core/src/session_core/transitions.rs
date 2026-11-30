@@ -13,15 +13,22 @@ impl SessionCore {
             return;
         }
         self.reset_conversation(self.session_id().clone());
-        self.foreground = ForegroundOperation::CreatingSession {
-            previous_selections: self
-                .session
-                .config_options()
+        let previous_selections: Vec<_> = self
+            .session
+            .config_options()
+            .iter()
+            .filter_map(|option| option.select().map(|select| (option.id.clone(), select.current_value.clone())))
+            .collect();
+        let config_options = if self.session.takes_initial_config_options() {
+            previous_selections
                 .iter()
-                .filter_map(|option| option.select().map(|select| (option.id.clone(), select.current_value.clone())))
-                .collect(),
+                .map(|(id, value)| acp::InitialSessionConfigOption::new(id.as_str(), value.as_str()))
+                .collect()
+        } else {
+            Vec::new()
         };
-        self.dispatch(AgentCommand::NewSession { cwd: self.session.working_dir().to_path_buf() });
+        self.foreground = ForegroundOperation::CreatingSession { previous_selections };
+        self.dispatch(AgentCommand::NewSession { cwd: self.session.working_dir().to_path_buf(), config_options });
     }
 
     pub fn list_sessions(&mut self) {

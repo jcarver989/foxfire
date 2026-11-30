@@ -18,6 +18,7 @@ pub struct SessionCoreConfigBuilder {
     auth_methods: Vec<acp::AuthMethod>,
     auth_status: Option<acp::AuthStatusResponse>,
     session_capabilities: bool,
+    session_options: bool,
 }
 
 impl Default for SessionCoreConfigBuilder {
@@ -33,6 +34,7 @@ impl Default for SessionCoreConfigBuilder {
             auth_methods: Vec::new(),
             auth_status: None,
             session_capabilities: true,
+            session_options: false,
         }
     }
 }
@@ -97,6 +99,11 @@ impl SessionCoreConfigBuilder {
         self
     }
 
+    pub fn session_options(mut self) -> Self {
+        self.session_options = true;
+        self
+    }
+
     /// A session with an agent that speaks only standard ACP.
     pub fn without_extensions(mut self) -> Self {
         self.capabilities = AetherCapabilities::default();
@@ -130,8 +137,10 @@ impl SessionCoreConfigBuilder {
     pub fn build(&self) -> SessionCoreConfig {
         let mut meta = self.capabilities.to_meta();
         meta.extend(FoxfireCapabilities { chat: self.participant.is_some() }.to_meta());
-        let session_capabilities =
-            acp::SessionCapabilities::new().prompt(self.prompt_capabilities.clone()).meta(Some(meta));
+        let session_capabilities = acp::SessionCapabilities::new()
+            .prompt(self.prompt_capabilities.clone())
+            .options(self.session_options.then(acp::SessionOptionsCapabilities::new))
+            .meta(Some(meta));
         SessionCoreConfig {
             initialize_response: acp::InitializeResponse::new(
                 ProtocolVersion::V2,

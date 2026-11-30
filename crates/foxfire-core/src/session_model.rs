@@ -11,9 +11,8 @@ pub struct SessionModel {
     working_dir: PathBuf,
     workspace_access: WorkspaceAccess,
     workspace_status: WorkspaceStatus,
-    prompt_capabilities: acp::PromptCapabilities,
+    session_capabilities: Option<acp::SessionCapabilities>,
     capabilities: AetherCapabilities,
-    retries_prompts: bool,
     config_options: Vec<LocalConfigOption>,
     auth_methods: Vec<acp::AuthMethod>,
     supports_auth_status: bool,
@@ -52,10 +51,6 @@ impl SessionModel {
         &self.working_dir
     }
 
-    pub fn retries_prompts(&self) -> bool {
-        self.retries_prompts
-    }
-
     pub fn capabilities(&self) -> &AetherCapabilities {
         &self.capabilities
     }
@@ -88,8 +83,20 @@ impl SessionModel {
         self.server_statuses.iter().filter(|server| !matches!(server.status, McpServerStatus::Connected { .. })).count()
     }
 
+    pub(crate) fn retries_prompts(&self) -> bool {
+        self.session_capabilities.is_some()
+    }
+
+    pub(crate) fn takes_initial_config_options(&self) -> bool {
+        self.session_capabilities.as_ref().is_some_and(|session| session.options.is_some())
+    }
+
     pub(crate) fn takes_skill_references(&self) -> bool {
-        self.prompt_capabilities.skill.is_some()
+        self.prompt_capabilities().is_some_and(|prompt| prompt.skill.is_some())
+    }
+
+    fn prompt_capabilities(&self) -> Option<&acp::PromptCapabilities> {
+        self.session_capabilities.as_ref()?.prompt.as_ref()
     }
 
     pub(crate) fn media_support_error(&self, blocks: &[acp::ContentBlock]) -> Option<String> {
@@ -100,10 +107,10 @@ impl SessionModel {
             return None;
         }
 
-        if requires_image && self.prompt_capabilities.image.is_none() {
+        if requires_image && self.prompt_capabilities().is_none_or(|prompt| prompt.image.is_none()) {
             return Some("ACP agent does not support image input.".to_string());
         }
-        if requires_audio && self.prompt_capabilities.audio.is_none() {
+        if requires_audio && self.prompt_capabilities().is_none_or(|prompt| prompt.audio.is_none()) {
             return Some("ACP agent does not support audio input.".to_string());
         }
 
@@ -129,7 +136,6 @@ impl SessionModel {
         } = config;
         Self {
             capabilities: AetherCapabilities::of(&initialize_response.capabilities),
-            retries_prompts: initialize_response.capabilities.session.is_some(),
             supports_auth_status: initialize_response
                 .capabilities
                 .auth
@@ -139,11 +145,7 @@ impl SessionModel {
             agent_name: initialize_response.info.title.unwrap_or(initialize_response.info.name),
             working_dir,
             workspace_status,
-            prompt_capabilities: initialize_response
-                .capabilities
-                .session
-                .and_then(|session| session.prompt)
-                .unwrap_or_default(),
+            session_capabilities: initialize_response.capabilities.session,
             config_options: session_response.config_options.into_iter().map(LocalConfigOption::from_acp).collect(),
             auth_methods: initialize_response.auth_methods,
             auth_status: None,

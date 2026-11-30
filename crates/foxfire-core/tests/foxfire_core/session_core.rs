@@ -267,6 +267,27 @@ fn a_new_session_starts_empty_and_keeps_the_previous_selections() {
 }
 
 #[test]
+fn a_new_session_starts_with_the_previous_selections_when_the_agent_takes_initial_options() {
+    let config = SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).session_options().build();
+    let mut core = SessionCore::new(config);
+    core.new_session();
+
+    let requested = agent_commands(&mut core).into_iter().find_map(|command| match command {
+        AgentCommand::NewSession { config_options, .. } => Some(config_options),
+        _ => None,
+    });
+    assert_eq!(requested, Some(vec![acp::InitialSessionConfigOption::new("model", "slow")]));
+
+    let created = NewSessionResponse::new("fresh").config_options(vec![model("slow")]);
+    deliver(&mut core, CommandResult::NewSession(Ok(created)));
+    let changes: Vec<_> = agent_commands(&mut core)
+        .into_iter()
+        .filter(|command| matches!(command, AgentCommand::SetConfigOption { .. }))
+        .collect();
+    assert!(changes.is_empty(), "the session already started with them: {changes:?}");
+}
+
+#[test]
 fn a_new_session_that_rejoins_the_current_one_keeps_its_replay() {
     for replayed_first in [true, false] {
         let mut core = SessionCore::new(SessionCoreConfigBuilder::new().build());

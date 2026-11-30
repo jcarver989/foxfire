@@ -63,8 +63,9 @@ pub(super) fn execute(
                 CommandResult::ResumeSession { session_id, result }
             });
         }
-        AgentCommand::NewSession { cwd } => {
-            submit_request(handle, requests, NewSessionRequest::new(cwd), CommandResult::NewSession);
+        AgentCommand::NewSession { cwd, config_options } => {
+            let request = NewSessionRequest::new(cwd).config_options(config_options);
+            submit_request(handle, requests, request, CommandResult::NewSession);
         }
         AgentCommand::SearchPrompts(params) => {
             let query = params.query.clone();
