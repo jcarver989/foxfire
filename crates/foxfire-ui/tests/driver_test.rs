@@ -1,6 +1,6 @@
 use agent_client_protocol::v2::schema::SessionId;
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::testing::{FakeAgent, run_local};
+use foxfire_acp::testing::{Channel, FakeAgent, run_local};
 use foxfire_core::session_core::Input;
 use foxfire_ui::backend::{ConnectFailure, SessionEvent, SessionLink};
 use foxfire_ui::driver::{OpenedSession, drive};
@@ -8,10 +8,10 @@ use rouge::reactive::{Runtime, set_tokio};
 use std::future::pending;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot::{self, error::RecvError};
-use tokio::task::{JoinError, JoinHandle};
+use tokio::task::{JoinError, JoinHandle, spawn_local};
 
 mod support;
-use support::{fake_agent, open};
+use support::open;
 
 #[test]
 fn a_session_is_handed_over_before_its_review_is_found() -> Result<(), TestError> {
@@ -161,4 +161,13 @@ async fn connected(link: &mut SessionLink) -> Result<SessionId, TestError> {
         SessionEvent::Connected(config, _) => Ok(config.session_response.session_id),
         _ => Err(TestError::NotConnected),
     }
+}
+
+/// Start a real ACP fake agent and retain its task so tests can stop or await it.
+fn fake_agent(agent: FakeAgent) -> (Channel, JoinHandle<()>) {
+    let (agent_end, client_end) = Channel::duplex();
+    let task = spawn_local(async move {
+        let _ = agent.agent().connect_to(agent_end).await;
+    });
+    (client_end, task)
 }

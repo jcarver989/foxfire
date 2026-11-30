@@ -1,5 +1,9 @@
-use agent_client_protocol::v2::schema::SessionId;
-use foxfire_acp::testing::{FakeAgent, run_local};
+use agent_client_protocol::Responder;
+use agent_client_protocol::v2::schema::{
+    AgentCapabilities, PromptRequest, PromptResponse, SessionCapabilities, SessionId,
+};
+use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, run_local};
+use foxfire_core::composer::submission::Submission;
 use foxfire_ui::backend::ConnectFailure;
 use foxfire_ui::driver::{OpenedSession, drive};
 use foxfire_ui::thread::{Thread, ThreadStatus};
@@ -9,10 +13,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use tokio::runtime::Handle;
-use tokio::task::{JoinHandle, yield_now};
+use tokio::task::yield_now;
 
 mod support;
-use support::{fake_agent, open};
+use support::open;
 
 #[test]
 fn a_dropped_agent_is_reconnected_without_a_click() {
@@ -27,6 +31,22 @@ fn a_dropped_agent_is_reconnected_without_a_click() {
         scene.until(|thread| thread.status() == ThreadStatus::Idle).await;
         assert!(scene.shows_history());
         assert_eq!(scene.resumed.borrow().as_slice(), [None, Some(SessionId::new(SESSION))]);
+    });
+}
+
+#[test]
+fn a_prompt_the_agent_dropped_is_sent_again_under_the_same_key_once_reconnected() {
+    run_local(async {
+        let mut scene = SceneBuilder::default().restored().build();
+        scene.until(|thread| thread.status() == ThreadStatus::Idle).await;
+        scene.thread.update_core(|core| core.submit(Submission::from("still there?")));
+        let (sent, _unanswered) = scene.held_prompt(0).await;
+
+        scene.drop_agent();
+        let (retried, _) = scene.held_prompt(1).await;
+
+        assert!(sent.idempotency_key.is_some());
+        assert_eq!((retried.prompt, retried.idempotency_key), (sent.prompt, sent.idempotency_key));
     });
 }
 
@@ -97,7 +117,7 @@ struct Scene {
     thread: Thread,
     focused: Signal<bool>,
     resumed: Rc<RefCell<Vec<Option<SessionId>>>>,
-    agents: Rc<RefCell<Vec<JoinHandle<()>>>>,
+    requests: Rc<RefCell<Vec<FakeAgentRequests>>>,
     driver: Driver,
 }
 
@@ -125,14 +145,19 @@ impl SceneBuilder {
     fn build(self) -> Scene {
         let driver = Driver::new();
         set_tokio(Handle::current());
-        let (resumed, agents) = (Rc::<RefCell<Vec<_>>>::default(), Rc::<RefCell<Vec<_>>>::default());
-        let (asked, serving, attempts) = (resumed.clone(), agents.clone(), RefCell::new(self.attempts));
+        let (resumed, requests) = (Rc::<RefCell<Vec<_>>>::default(), Rc::<RefCell<Vec<_>>>::default());
+        let (asked, recording, attempts) = (resumed.clone(), requests.clone(), RefCell::new(self.attempts));
         let thread = Thread::connect(0, None, None, move |resume| {
             asked.borrow_mut().push(resume.clone());
             let attempt =
                 attempts.borrow_mut().pop_front().unwrap_or_else(|| Err(ConnectFailure::Other("spent".into())));
-            let (client_end, agent) = fake_agent(FakeAgent::new(SESSION).replay_message(SESSION, "an earlier answer"));
-            serving.borrow_mut().push(agent);
+            let (agent, captured) = FakeAgent::new(SESSION)
+                .capabilities(AgentCapabilities::new().session(SessionCapabilities::new()))
+                .replay_message(SESSION, "an earlier answer")
+                .hold::<PromptRequest>()
+                .capture();
+            recording.borrow_mut().push(captured);
+            let client_end = agent.serve();
             drive(|_| async move {
                 attempt?;
                 Ok(OpenedSession::from(open(client_end, resume.or(Some(SESSION.into()))).await?))
@@ -140,13 +165,25 @@ impl SceneBuilder {
         });
         let focused = signal(false);
         thread.keep_connected(move || focused.get());
-        Scene { thread, focused, resumed, agents, driver }
+        Scene { thread, focused, resumed, requests, driver }
     }
 }
 
 impl Scene {
     fn drop_agent(&self) {
-        self.agents.borrow_mut().drain(..).for_each(|agent| agent.abort());
+        self.requests.borrow().iter().for_each(FakeAgentRequests::hang_up);
+    }
+
+    async fn held_prompt(&mut self, attempt: usize) -> (PromptRequest, Responder<PromptResponse>) {
+        loop {
+            if let Some(held) =
+                self.requests.borrow_mut().get_mut(attempt).and_then(|agent| agent.held().try_recv().ok())
+            {
+                return held;
+            }
+            poll_tasks();
+            yield_now().await;
+        }
     }
 
     fn shows_history(&self) -> bool {

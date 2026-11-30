@@ -318,11 +318,18 @@ impl Thread {
         self.mutate(|state| match message {
             SessionEvent::Launched(_) => unreachable!(),
             SessionEvent::Connected(config, replay) => {
-                state.session_id = Some(config.session_response.session_id.clone());
+                let session_id = config.session_response.session_id.clone();
+                let interrupted = state
+                    .core
+                    .as_mut()
+                    .filter(|lost| *lost.session_id() == session_id)
+                    .map_or_default(SessionCore::take_interrupted_prompts);
+                state.session_id = Some(session_id);
                 let core = state.core.insert(SessionCore::new(*config));
                 for input in replay {
                     core.on_input(input);
                 }
+                core.retry_prompts(interrupted);
                 state.link = Link::Connected;
                 state.attempts = 0;
             }
