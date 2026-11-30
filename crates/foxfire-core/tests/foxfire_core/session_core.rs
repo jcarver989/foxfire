@@ -19,7 +19,7 @@ use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{Elicitation, ElicitationAnswer};
 use foxfire_core::session_config_view::LocalConfigOption;
-use foxfire_core::session_core::{Effect, ForegroundOperation, SessionCore};
+use foxfire_core::session_core::{Effect, ForegroundOperation, QueuedPrompt, SessionCore};
 use foxfire_core::session_model::{SessionSetting, WorkspaceAccess, WorkspaceStatus};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
@@ -102,6 +102,37 @@ fn a_rejected_prompt_gives_its_submission_back() {
         assert_eq!(core.queued_prompts(), []);
         assert_eq!(notices(&core, NoticeLevel::Error), expected_errors);
         assert_eq!(notices(&core, NoticeLevel::Info), Vec::<&str>::new());
+    }
+}
+
+#[test]
+fn a_prompt_the_connection_drops_is_kept_to_retry_only_by_an_agent_with_session_capabilities() {
+    for retries in [true, false] {
+        let config = SessionCoreConfigBuilder::new();
+        let mut core = SessionCore::new(if retries { config } else { config.without_session_capabilities() }.build());
+        let request_ids = [submit(&mut core, "first"), submit(&mut core, "second")];
+
+        for request_id in request_ids {
+            deliver(&mut core, answered(request_id, Err(PromptRejection::Interrupted)));
+        }
+
+        let case = format!("retries: {retries}");
+        let kept = core.take_interrupted_prompts();
+        assert_eq!(core.queued_prompts(), [], "{case}");
+        if retries {
+            assert_eq!(texts_of(&kept), ["first", "second"], "{case}");
+            assert_ne!(kept[0].idempotency_key, kept[1].idempotency_key, "each submission has its own key");
+            assert_eq!(restored(&mut core), None, "{case}");
+            assert_eq!(notices(&core, NoticeLevel::Error), Vec::<&str>::new(), "{case}");
+        } else {
+            assert_eq!(kept, [], "{case}");
+            assert_eq!(restored(&mut core), Some(Submission::from("first")), "{case}");
+            assert!(
+                notices(&core, NoticeLevel::Error)
+                    .contains(&"Failed to send prompt: the connection closed before the agent answered"),
+                "{case}"
+            );
+        }
     }
 }
 
@@ -746,6 +777,10 @@ fn reply(core: &mut SessionCore, request_id: RequestId, replies: impl IntoIterat
         }
     }
     core.take_effects().iter().filter(|effect| matches!(effect, Effect::TurnFinished)).count()
+}
+
+fn texts_of(prompts: &[QueuedPrompt]) -> Vec<&str> {
+    prompts.iter().map(|prompt| prompt.submission.text.as_str()).collect()
 }
 
 fn restored(core: &mut SessionCore) -> Option<Submission> {

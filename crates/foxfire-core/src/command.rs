@@ -2,7 +2,7 @@ use crate::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use crate::session_model::{WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::v2::schema::{
-    AuthStatusResponse, ContentBlock, LoginAuthResponse, NewSessionResponse, ResumeSessionResponse,
+    AuthStatusResponse, ContentBlock, IdempotencyKey, LoginAuthResponse, NewSessionResponse, ResumeSessionResponse,
     SessionConfigOptionValue, SessionId, SessionInfo, SetSessionConfigOptionResponse,
 };
 use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
@@ -48,6 +48,7 @@ pub enum AgentCommand {
         session_id: SessionId,
         content: Vec<ContentBlock>,
         sources: Vec<i64>,
+        idempotency_key: IdempotencyKey,
     },
     Cancel {
         session_id: SessionId,
@@ -123,6 +124,7 @@ pub struct RequestId(u64);
 pub enum PromptRejection {
     Cancelled,
     Failed(String),
+    Interrupted,
 }
 
 #[derive(Debug)]

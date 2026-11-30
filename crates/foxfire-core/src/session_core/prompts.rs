@@ -6,11 +6,14 @@ use crate::composer::submission::Submission;
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::aether::PromptSearchParams;
 use foxfire_acp::artifact::comment::ArtifactComment;
+use std::mem::take;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedPrompt {
     pub request_id: RequestId,
     pub submission: Submission,
+    pub content: Vec<acp::ContentBlock>,
+    pub idempotency_key: acp::IdempotencyKey,
 }
 
 impl SessionCore {
@@ -65,29 +68,55 @@ impl SessionCore {
         }
     }
 
+    pub fn retry_prompts(&mut self, prompts: Vec<QueuedPrompt>) {
+        for prompt in prompts {
+            self.send_prompt(QueuedPrompt { request_id: RequestId::next(), ..prompt });
+        }
+    }
+
+    /// The prompts a lost connection left unanswered, for the session that replaces this one to retry.
+    pub fn take_interrupted_prompts(&mut self) -> Vec<QueuedPrompt> {
+        if self.session.retries_prompts() { take(&mut self.queued_prompts) } else { Vec::new() }
+    }
+
     pub(super) fn finish_prompt(&mut self, request_id: RequestId, result: Result<(), PromptRejection>) {
         let Some(index) = self.queued_prompts.iter().position(|prompt| prompt.request_id == request_id) else {
             return;
         };
+        if matches!(result, Err(PromptRejection::Interrupted)) && self.session.retries_prompts() {
+            return;
+        }
         let prompt = self.queued_prompts.remove(index);
         if let Err(rejection) = result {
             self.effects.push(Effect::RestoreSubmission(prompt.submission));
             match rejection {
                 PromptRejection::Cancelled => self.end_turn(TurnEnd::Cancelled),
                 PromptRejection::Failed(error) => self.report_error(&format!("Failed to send prompt: {error}")),
+                PromptRejection::Interrupted => {
+                    self.report_error("Failed to send prompt: the connection closed before the agent answered");
+                }
             }
         }
         self.announce_if_settled();
     }
 
     fn start_prompt(&mut self, submission: Submission, attachments: Vec<acp::ContentBlock>) {
-        let request_id = RequestId::next();
         let text = (!submission.text.trim().is_empty()).then(|| acp::ContentBlock::from(submission.text.clone()));
-        let sources = submission.sources.clone();
-        let quoted = self.chat.as_ref().and_then(|chat| chat.quote(&sources));
+        let quoted = self.chat.as_ref().and_then(|chat| chat.quote(&submission.sources));
         let comments = submission.comments.iter().map(ArtifactComment::to_block);
         let content = text.into_iter().chain(quoted).chain(comments).chain(attachments).collect();
-        self.queued_prompts.push(QueuedPrompt { request_id, submission });
-        self.dispatch(AgentCommand::Prompt { request_id, session_id: self.session_id().clone(), content, sources });
+        let idempotency_key = acp::IdempotencyKey::generate();
+        self.send_prompt(QueuedPrompt { request_id: RequestId::next(), submission, content, idempotency_key });
+    }
+
+    fn send_prompt(&mut self, prompt: QueuedPrompt) {
+        self.dispatch(AgentCommand::Prompt {
+            request_id: prompt.request_id,
+            session_id: self.session_id().clone(),
+            content: prompt.content.clone(),
+            sources: prompt.submission.sources.clone(),
+            idempotency_key: prompt.idempotency_key.clone(),
+        });
+        self.queued_prompts.push(prompt);
     }
 }

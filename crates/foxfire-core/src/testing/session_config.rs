@@ -17,6 +17,7 @@ pub struct SessionCoreConfigBuilder {
     config_options: Vec<acp::SessionConfigOption>,
     auth_methods: Vec<acp::AuthMethod>,
     auth_status: Option<acp::AuthStatusResponse>,
+    session_capabilities: bool,
 }
 
 impl Default for SessionCoreConfigBuilder {
@@ -31,6 +32,7 @@ impl Default for SessionCoreConfigBuilder {
             config_options: Vec::new(),
             auth_methods: Vec::new(),
             auth_status: None,
+            session_capabilities: true,
         }
     }
 }
@@ -90,6 +92,11 @@ impl SessionCoreConfigBuilder {
         self
     }
 
+    pub fn without_session_capabilities(mut self) -> Self {
+        self.session_capabilities = false;
+        self
+    }
+
     /// A session with an agent that speaks only standard ACP.
     pub fn without_extensions(mut self) -> Self {
         self.capabilities = AetherCapabilities::default();
@@ -131,7 +138,7 @@ impl SessionCoreConfigBuilder {
                 acp::Implementation::new("aether", "test"),
             )
             .capabilities(
-                acp::AgentCapabilities::new().session(session_capabilities).auth(
+                acp::AgentCapabilities::new().session(self.session_capabilities.then_some(session_capabilities)).auth(
                     self.auth_status
                         .is_some()
                         .then(|| acp::AgentAuthCapabilities::new().status(acp::AuthStatusCapabilities::new())),

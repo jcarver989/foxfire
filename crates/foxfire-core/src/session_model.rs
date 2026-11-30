@@ -13,6 +13,7 @@ pub struct SessionModel {
     workspace_status: WorkspaceStatus,
     prompt_capabilities: acp::PromptCapabilities,
     capabilities: AetherCapabilities,
+    retries_prompts: bool,
     config_options: Vec<LocalConfigOption>,
     auth_methods: Vec<acp::AuthMethod>,
     supports_auth_status: bool,
@@ -49,6 +50,10 @@ impl SessionModel {
 
     pub fn working_dir(&self) -> &Path {
         &self.working_dir
+    }
+
+    pub fn retries_prompts(&self) -> bool {
+        self.retries_prompts
     }
 
     pub fn capabilities(&self) -> &AetherCapabilities {
@@ -120,6 +125,7 @@ impl SessionModel {
         } = config;
         Self {
             capabilities: AetherCapabilities::of(&initialize_response.capabilities),
+            retries_prompts: initialize_response.capabilities.session.is_some(),
             supports_auth_status: initialize_response
                 .capabilities
                 .auth
