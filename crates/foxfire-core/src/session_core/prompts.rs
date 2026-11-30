@@ -108,12 +108,23 @@ impl SessionCore {
     }
 
     fn start_prompt(&mut self, submission: Submission, attachments: Vec<acp::ContentBlock>) {
-        let text = (!submission.text.trim().is_empty()).then(|| acp::ContentBlock::from(submission.text.clone()));
+        let (skill, text) = match self.invoked_skill(&submission.text) {
+            Some((name, rest)) => (Some(acp::ContentBlock::Skill(acp::SkillReference::new(name))), rest),
+            None => (None, submission.text.as_str()),
+        };
+        let text = (!text.trim().is_empty()).then(|| acp::ContentBlock::from(text));
         let quoted = self.chat.as_ref().and_then(|chat| chat.quote(&submission.sources));
         let comments = submission.comments.iter().map(ArtifactComment::to_block);
-        let content = text.into_iter().chain(quoted).chain(comments).chain(attachments).collect();
+        let content = skill.into_iter().chain(text).chain(quoted).chain(comments).chain(attachments).collect();
         let idempotency_key = acp::IdempotencyKey::generate();
         self.send_prompt(QueuedPrompt { request_id: RequestId::next(), submission, content, idempotency_key });
+    }
+
+    fn invoked_skill<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
+        let invocation = text.strip_prefix('/')?;
+        let (name, rest) = invocation.split_once(char::is_whitespace).unwrap_or((invocation, ""));
+        let known = self.available_commands.iter().any(|command| command.skill && command.name == name);
+        (known && self.session.takes_skill_references()).then(|| (name, rest.trim_start()))
     }
 
     fn send_prompt(&mut self, prompt: QueuedPrompt) {

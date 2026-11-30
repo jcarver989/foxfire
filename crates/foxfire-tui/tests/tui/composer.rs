@@ -94,6 +94,7 @@ fn overlay_does_not_duplicate_border_rows() {
         description: "A test command".to_string(),
         has_input: false,
         hint: None,
+        skill: false,
     })]);
 
     let layout = composer.layout(80, &Theme::default());

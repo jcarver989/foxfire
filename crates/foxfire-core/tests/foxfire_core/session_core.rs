@@ -106,6 +106,42 @@ fn a_rejected_prompt_gives_its_submission_back() {
 }
 
 #[test]
+fn a_skill_named_at_the_start_of_a_prompt_is_sent_as_a_skill_reference_before_the_rest() {
+    let takes_skills = acp::PromptCapabilities::new().skill(acp::PromptSkillCapabilities::new());
+    let mut skilled = SessionCore::new(SessionCoreConfigBuilder::new().prompt_capabilities(takes_skills).build());
+    let mut plain = core();
+    for core in [&mut skilled, &mut plain] {
+        receive(core, commands(vec![skill("review"), command("compact")]));
+    }
+
+    for (takes_skills, text, expected) in [
+        (
+            true,
+            "/review the parser",
+            vec![ContentBlock::Skill(acp::SkillReference::new("review")), "the parser".into()],
+        ),
+        (true, "/review", vec![ContentBlock::Skill(acp::SkillReference::new("review"))]),
+        (true, "/compact now", vec!["/compact now".into()]),
+        (true, "/reviewer", vec!["/reviewer".into()]),
+        (false, "/review the parser", vec!["/review the parser".into()]),
+    ] {
+        let core = if takes_skills { &mut skilled } else { &mut plain };
+        core.submit(Submission::from(text));
+        assert_eq!(sent_prompts(core), [expected], "{text}, takes skills: {takes_skills}");
+    }
+}
+
+#[test]
+fn skills_complete_like_commands_that_take_the_rest_of_the_prompt() {
+    let mut core = core();
+    receive(&mut core, commands(vec![skill("review")]));
+
+    let [entry] = core.available_commands() else { panic!("one entry per skill") };
+
+    assert_eq!((entry.name.as_str(), entry.has_input), ("review", true));
+}
+
+#[test]
 fn a_prompt_the_connection_drops_is_kept_to_retry_only_by_an_agent_with_session_capabilities() {
     for (retries, closes_first) in [(true, true), (true, false), (false, true), (false, false)] {
         let config = SessionCoreConfigBuilder::new();
@@ -780,6 +816,29 @@ fn reply(core: &mut SessionCore, request_id: RequestId, replies: impl IntoIterat
         }
     }
     core.take_effects().iter().filter(|effect| matches!(effect, Effect::TurnFinished)).count()
+}
+
+fn commands(commands: Vec<acp::AvailableCommand>) -> acp::UpdateSessionNotification {
+    let update = SessionUpdate::AvailableCommandsUpdate(acp::AvailableCommandsUpdate::new(commands));
+    acp::UpdateSessionNotification::new("test-session", update)
+}
+
+fn skill(name: &str) -> acp::AvailableCommand {
+    acp::AvailableCommand::Skill(acp::Skill::new(name, "a skill"))
+}
+
+fn command(name: &str) -> acp::AvailableCommand {
+    acp::AvailableCommand::Command(acp::Command::new(name, "a command"))
+}
+
+fn sent_prompts(core: &mut SessionCore) -> Vec<Vec<ContentBlock>> {
+    agent_commands(core)
+        .into_iter()
+        .filter_map(|command| match command {
+            AgentCommand::Prompt { content, .. } => Some(content),
+            _ => None,
+        })
+        .collect()
 }
 
 fn texts_of(prompts: &[QueuedPrompt]) -> Vec<&str> {

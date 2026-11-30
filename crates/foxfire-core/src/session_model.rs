@@ -88,6 +88,10 @@ impl SessionModel {
         self.server_statuses.iter().filter(|server| !matches!(server.status, McpServerStatus::Connected { .. })).count()
     }
 
+    pub(crate) fn takes_skill_references(&self) -> bool {
+        self.prompt_capabilities.skill.is_some()
+    }
+
     pub(crate) fn media_support_error(&self, blocks: &[acp::ContentBlock]) -> Option<String> {
         let requires_image = blocks.iter().any(|block| matches!(block, acp::ContentBlock::Image(_)));
         let requires_audio = blocks.iter().any(|block| matches!(block, acp::ContentBlock::Audio(_)));
