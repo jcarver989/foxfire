@@ -6,7 +6,7 @@ use agent_client_protocol::v2::schema::{
     AuthStatusRequest, CancelSessionNotification, LoginAuthRequest, NewSessionRequest, PromptRequest,
     SetSessionConfigOptionRequest,
 };
-use agent_client_protocol::{ErrorCode, JsonRpcRequest};
+use agent_client_protocol::{ErrorCode, JsonRpcRequest, is_connection_terminated, is_incoming_transport_closed};
 use foxfire_acp::aether::{
     McpRequest, SessionPreviewParams, WorkspaceListParams, WorkspaceMoveParams, WorkspaceStatusPayload,
 };
@@ -23,8 +23,8 @@ pub(super) fn execute(
     requests: &mut Requests,
 ) -> Option<CommandResult> {
     match command {
-        AgentCommand::Prompt { request_id, session_id, content, sources } => {
-            let mut request = PromptRequest::new(session_id, content);
+        AgentCommand::Prompt { request_id, session_id, content, sources, idempotency_key } => {
+            let mut request = PromptRequest::new(session_id, content).idempotency_key(idempotency_key);
             if !sources.is_empty() {
                 request = request.meta(PromptMeta { sources }.to_meta());
             }
@@ -126,6 +126,9 @@ pub(super) fn execute(
 fn prompt_rejection(error: AcpClientError) -> PromptRejection {
     match error {
         AcpClientError::Protocol(error) if error.code == ErrorCode::REQUEST_CANCELLED => PromptRejection::Cancelled,
+        AcpClientError::Protocol(error) if is_incoming_transport_closed(&error) || is_connection_terminated(&error) => {
+            PromptRejection::Interrupted
+        }
         error => PromptRejection::Failed(error.to_string()),
     }
 }

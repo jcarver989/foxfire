@@ -2,7 +2,7 @@ use crate::support::{LiveSession, client_info, next_result, run_local};
 use agent_client_protocol::Error;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::schema::{
-    AgentCapabilities, AuthMethodId, ContentBlock, ContentChunk, Implementation, NewSessionResponse,
+    AgentCapabilities, AuthMethodId, ContentBlock, ContentChunk, IdempotencyKey, Implementation, NewSessionResponse,
     PromptCapabilities, PromptImageCapabilities, PromptRequest, PromptResponse, ReplayFrom, ResumeSessionRequest,
     ResumeSessionResponse, SessionCapabilities, SessionConfigId, SessionConfigOption, SessionConfigOptionValue,
     SessionId, SessionUpdate, StopReason, TextContent, UpdateSessionNotification,
@@ -98,14 +98,11 @@ fn a_prompt_result_reports_whether_the_agent_accepted_cancelled_or_failed_it() {
     run_local(async {
         let (_, mut runtime, mut peer) = connect(None).await;
         let request_id = RequestId::next();
-        runtime.dispatch(Command::Agent(AgentCommand::Prompt {
-            request_id,
-            session_id: "new".into(),
-            content: vec![ContentBlock::from("hello")],
-            sources: Vec::new(),
-        }));
+        let key = IdempotencyKey::generate();
+        runtime.dispatch(prompt(request_id, "hello", key.clone()));
         let (request, responder) = peer.held::<PromptRequest>().recv().await.unwrap();
         assert_eq!(request.prompt, vec![ContentBlock::Text(TextContent::new("hello"))]);
+        assert_eq!(request.idempotency_key, Some(key), "the agent can tell a retry of this submission from a new one");
         responder.respond(PromptResponse::new("user-message")).unwrap();
         assert!(matches!(
             next_result(&mut runtime).await,
@@ -119,12 +116,7 @@ fn a_prompt_result_reports_whether_the_agent_accepted_cancelled_or_failed_it() {
             ),
         ] {
             let request_id = RequestId::next();
-            runtime.dispatch(Command::Agent(AgentCommand::Prompt {
-                request_id,
-                session_id: "new".into(),
-                content: vec![ContentBlock::from("queued")],
-                sources: Vec::new(),
-            }));
+            runtime.dispatch(prompt(request_id, "queued", IdempotencyKey::generate()));
             let (_, responder) = peer.held::<PromptRequest>().recv().await.unwrap();
             responder.respond_with_error(error).unwrap();
             assert!(matches!(
@@ -260,6 +252,24 @@ fn a_prompt_the_agent_accepted_runs_until_its_turn_goes_idle() {
 }
 
 #[test]
+fn a_prompt_the_agent_hangs_up_on_is_interrupted_rather_than_failed() {
+    run_local(async {
+        let (_, mut runtime, mut peer) = connect(None).await;
+        let request_id = RequestId::next();
+        runtime.dispatch(prompt(request_id, "hello", IdempotencyKey::generate()));
+        let _unanswered = peer.held::<PromptRequest>().recv().await.unwrap();
+
+        peer.hang_up();
+
+        assert!(matches!(
+            next_result(&mut runtime).await,
+            CommandResult::Prompt { request_id: id, result: Err(PromptRejection::Interrupted) } if id == request_id
+        ));
+        runtime.shutdown().await;
+    });
+}
+
+#[test]
 fn shutting_down_ends_the_connection_without_cancelling_or_closing_the_session() {
     run_local(async {
         let (agent, mut requests) = FakeAgent::default()
@@ -281,6 +291,16 @@ fn shutting_down_ends_the_connection_without_cancelling_or_closing_the_session()
         assert!(requests.cancel.try_recv().is_err(), "shutting down is not cancelling");
         assert!(requests.close_session.try_recv().is_err(), "shutting down is not closing the session");
     });
+}
+
+fn prompt(request_id: RequestId, text: &str, idempotency_key: IdempotencyKey) -> Command {
+    Command::Agent(AgentCommand::Prompt {
+        request_id,
+        session_id: "new".into(),
+        content: vec![ContentBlock::from(text)],
+        sources: Vec::new(),
+        idempotency_key,
+    })
 }
 
 async fn connect(capabilities: Option<SessionCapabilities>) -> (SessionCoreConfig, SessionRuntime, FakeAgentRequests) {

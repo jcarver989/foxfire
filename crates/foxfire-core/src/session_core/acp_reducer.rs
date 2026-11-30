@@ -49,6 +49,7 @@ impl SessionCore {
                 self.set_auth_status(acp::AuthStatusResponse::new(update.state).accounts(update.accounts));
             }
             AcpEvent::ConnectionClosed => {
+                self.interrupt_prompts();
                 self.foreground = ForegroundOperation::Idle;
                 self.ended_turn = None;
                 self.dismiss_elicitation();
