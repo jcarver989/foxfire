@@ -1,4 +1,4 @@
-use super::{idle_notification, initialize_response, running_notification};
+use super::{idle_notification, initialize_response, replay_complete, running_notification};
 use crate::aether::{
     AetherCapabilities, AetherMeta, McpRequest, PromptSearchParams, PromptSearchResponse, RemoteServerInfo,
     SessionPreviewParams, SessionPreviewResponse, WorkspaceListParams, WorkspaceMoveParams, WorkspaceMoveTarget,
@@ -763,7 +763,8 @@ impl FakeAgent {
         for notification in &self.replay {
             cx.send_notification(notification.clone())?;
         }
-        cx.send_notification(idle_notification(request.session_id, None))?;
+        cx.send_notification(idle_notification(request.session_id.clone(), None))?;
+        cx.send_notification(replay_complete(request.session_id))?;
         responder.respond(ResumeSessionResponse::new())?;
         for notification in &self.live {
             cx.send_notification(notification.clone())?;

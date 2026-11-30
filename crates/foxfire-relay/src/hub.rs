@@ -10,6 +10,7 @@ use foxfire_acp::aether::{GitDiffCommandPayload, RemoteServerInfo};
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactFetchParams, ArtifactPayload};
 use foxfire_acp::chat::{FOXFIRE_METHOD_PREFIX, Participant};
+use foxfire_acp::client::replay_complete;
 use foxfire_chat::{Ask, ChatChannels, Delivery};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -310,6 +311,7 @@ impl Hub {
             && params.remove("replayFrom").is_some_and(|replay_from| !replay_from.is_null())
         {
             history.clone_from(&joined.history);
+            history.push(wire::notification("session/update", replay_complete(session.id.clone())));
         }
         joined.subscribers.insert(client);
         self.send_frames_to_client(client, history);
@@ -470,15 +472,16 @@ impl Hub {
         };
         let root = self.find_root_session(&session);
         let updates = &*notification.method == "session/update";
-        let record_in_history = updates || ArtifactPayload::matches_method(&notification.method);
-        if updates {
-            let update = field(notification.params.as_ref(), "update");
-            if update.and_then(|update| update.get("sessionUpdate")).and_then(Value::as_str) == Some("subagent_update")
-                && let Some(child) = update.and_then(|update| update.get("sessionId")).and_then(Value::as_str)
-                && child != session
-            {
-                self.session_parents.insert(child.to_owned(), root.clone());
-            }
+        let update = field(notification.params.as_ref(), "update");
+        let kind = update.and_then(|update| update.get("sessionUpdate")).and_then(Value::as_str);
+        let record_in_history =
+            (updates && kind != Some("replay_complete")) || ArtifactPayload::matches_method(&notification.method);
+        if updates
+            && kind == Some("subagent_update")
+            && let Some(child) = update.and_then(|update| update.get("sessionId")).and_then(Value::as_str)
+            && child != session
+        {
+            self.session_parents.insert(child.to_owned(), root.clone());
         }
         let frame = TransportFrame::Single(notification.into());
         self.publish_session_frame(&root, &frame, record_in_history, None);

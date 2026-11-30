@@ -40,6 +40,28 @@ fn a_client_joining_is_replayed_the_session_then_sees_it_live() -> Result<(), Te
 }
 
 #[test]
+fn every_replay_a_client_asks_for_ends_with_one_replay_complete_marker() -> Result<(), TestError> {
+    run_local(async {
+        let agent = FakeAgent::default().replay_message(SESSION, "from before").prompt_reply("hi");
+        let relay = RelayBuilder::new(agent).build().await?;
+        let mut first = relay.joiner(true).await?;
+        let agents_replay = replayed_updates(&mut first);
+        first.handle.request(prompt("hello")).await?;
+        assert_eq!(transcript(&mut first).await?, ["hello", "hi"]);
+        let mut second = relay.joiner(true).await?;
+
+        for (client, replay) in [("the agent's", agents_replay), ("the relay's", replayed_updates(&mut second))] {
+            let markers = replay.iter().filter(|update| matches!(update, SessionUpdate::ReplayComplete(_))).count();
+            assert_eq!(markers, 1, "{client} replay: {replay:?}");
+            assert!(matches!(replay.last(), Some(SessionUpdate::ReplayComplete(_))), "{client} replay: {replay:?}");
+        }
+        let mut third = relay.joiner(false).await?;
+        assert_eq!(replayed_updates(&mut third), [], "a client that asks for no history is sent no marker");
+        Ok(())
+    })
+}
+
+#[test]
 fn a_client_joining_is_shown_artifacts_and_comment_threads_and_can_fetch_or_resolve() -> Result<(), TestError> {
     run_local(async {
         let mut relay = RelayBuilder::new(FakeAgent::new(SESSION).mcp_acp()).build().await?;
@@ -397,4 +419,13 @@ async fn artifact(client: &mut AcpClient) -> Result<ArtifactSet, TestError> {
         _ => None,
     })
     .await
+}
+
+fn replayed_updates(client: &mut AcpClient) -> Vec<SessionUpdate> {
+    std::iter::from_fn(|| client.event_rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AcpEvent::SessionUpdate(notification) => Some(notification.update),
+            _ => None,
+        })
+        .collect()
 }

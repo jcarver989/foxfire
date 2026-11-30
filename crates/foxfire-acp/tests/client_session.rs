@@ -147,6 +147,10 @@ async fn replay_updates_precede_the_resume_response() -> Result<(), TestError> {
             assert!(matches!(&compaction.update, SessionUpdate::CompactionUpdate(update)
                 if update.status == MaybeUndefined::Value(CompactionStatus::Completed)));
             assert_eq!(idle.as_ref(), &foxfire_acp::testing::idle_notification("saved", None));
+            let AcpEvent::SessionUpdate(marker) = client.event_rx.try_recv()? else {
+                return Err(TestError::Unexpected("expected the replay to end with its marker"));
+            };
+            assert_eq!(marker.as_ref(), &foxfire_acp::testing::replay_complete("saved"));
             let Some(AcpEvent::SessionUpdate(notification)) = client.event_rx.recv().await else {
                 return Err(TestError::Unexpected("expected live update after snapshot"));
             };

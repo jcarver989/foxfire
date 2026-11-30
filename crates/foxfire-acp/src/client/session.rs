@@ -9,7 +9,8 @@ use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
     AuthMethod, AuthStatusUpdateNotification, ClientCapabilities, CreateElicitationRequest, ElicitationCapabilities,
     ElicitationFormCapabilities, ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse,
-    PromptCapabilities, RequestPermissionRequest, SessionCapabilities, UpdateSessionNotification,
+    PromptCapabilities, ReplayComplete, RequestPermissionRequest, SessionCapabilities, SessionId, SessionUpdate,
+    UpdateSessionNotification,
 };
 use agent_client_protocol::{self as acp, Client, ConnectTo, ConnectionTo, Dispatch, HandleDispatchFrom, Handled, v2};
 use futures::future::select;
@@ -52,6 +53,10 @@ pub fn initialize_request(info: Implementation) -> InitializeRequest {
     InitializeRequest::new(ProtocolVersion::V2, info).capabilities(ClientCapabilities::new().elicitation(
         ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()).url(ElicitationUrlCapabilities::new()),
     ))
+}
+
+pub fn replay_complete(session_id: impl Into<SessionId>) -> UpdateSessionNotification {
+    UpdateSessionNotification::new(session_id, SessionUpdate::ReplayComplete(ReplayComplete::new()))
 }
 
 impl AcpClient {

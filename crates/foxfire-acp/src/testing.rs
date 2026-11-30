@@ -11,6 +11,7 @@ use crate::aether::{
 use crate::artifact::comment::{Anchor, ArtifactComment, Target};
 use crate::artifact::{Artifact, ArtifactContent, ArtifactPayload, ArtifactSlot};
 use crate::client::AcpEvent;
+pub use crate::client::replay_complete;
 pub use agent_client_protocol::Channel;
 use agent_client_protocol::schema::{IntoOption, ProtocolVersion};
 use agent_client_protocol::v2::schema::{
