@@ -111,19 +111,21 @@ impl ToolCall {
     }
 
     pub(super) fn announce_sub_agent(&mut self, update: &acp::SubagentUpdate) -> bool {
-        if let Some(agent) = self.sub_agents.iter_mut().find(|agent| *agent.session_id() == update.session_id) {
-            return agent.announce(update);
-        }
-        self.sub_agents.push(SubAgent::new(update));
-        true
+        SubAgent::announce_among(&mut self.sub_agents, update)
     }
 
-    pub(super) fn tracks(&self, session_id: &acp::SessionId) -> bool {
-        self.sub_agents.iter().any(|agent| agent.tracks(session_id))
+    pub(super) fn refers_to(&self, session_id: &acp::SessionId) -> bool {
+        self.content().iter().any(
+            |content| matches!(content, acp::ToolCallContent::Session(reference) if reference.session_id == *session_id),
+        )
+    }
+
+    pub(super) fn routes(&self, session_id: &acp::SessionId) -> bool {
+        self.sub_agents.iter().any(|agent| agent.routes(session_id))
     }
 
     pub(super) fn apply_sub_agent_event(&mut self, session_id: &acp::SessionId, event: &AcpEvent) -> bool {
-        self.sub_agents.iter_mut().find(|agent| agent.tracks(session_id)).is_some_and(|agent| agent.apply_event(event))
+        self.sub_agents.iter_mut().find(|agent| agent.routes(session_id)).is_some_and(|agent| agent.apply_event(event))
     }
 
     pub(super) fn unconfirm_sub_agents(&mut self) -> bool {
@@ -216,13 +218,17 @@ impl SubAgent {
         })
     }
 
-    fn new(update: &acp::SubagentUpdate) -> Self {
+    pub(super) fn announce_among(agents: &mut Vec<Self>, update: &acp::SubagentUpdate) -> bool {
+        if let Some(agent) = agents.iter_mut().find(|agent| *agent.session_id() == update.session_id) {
+            return agent.announce(update);
+        }
         let mut agent = Self {
             announcement: acp::SubagentUpdate::new(update.session_id.clone()),
             conversation: Conversation::new(update.session_id.clone()),
         };
         agent.announce(update);
-        agent
+        agents.push(agent);
+        true
     }
 
     fn announce(&mut self, update: &acp::SubagentUpdate) -> bool {
@@ -241,11 +247,11 @@ impl SubAgent {
         self.announcement != previous || reported
     }
 
-    fn tracks(&self, session_id: &acp::SessionId) -> bool {
-        self.conversation.tracks(session_id)
+    pub(super) fn routes(&self, session_id: &acp::SessionId) -> bool {
+        self.conversation.routes(session_id)
     }
 
-    fn apply_event(&mut self, event: &AcpEvent) -> bool {
+    pub(super) fn apply_event(&mut self, event: &AcpEvent) -> bool {
         self.revises(|conversation| {
             conversation.apply_event(event);
         })

@@ -32,12 +32,12 @@ fn running_sub_agent_keeps_agent_busy_after_its_spawn_completes() {
     app.acp_event(tool_completed("parent-1"));
     assert!(!app.app().core().is_agent_busy(), "a completed spawn with no sub-agents is idle");
 
-    app.acp_event(sub_agent_started("parent-1", "child-a", "explorer"));
+    app.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
     app.acp_event(sub_agent_tool_call("child-a", "c1", "grep", r#"{"pattern":"test"}"#));
     assert!(app.app().core().is_agent_busy());
 
     app.acp_event(sub_agent_tool_completed("child-a", "c1"));
-    app.acp_event(sub_agent_finished("parent-1", "child-a", "explorer", acp::StopReason::EndTurn));
+    app.acp_event(sub_agent_finished("child-a", "explorer", acp::StopReason::EndTurn));
     assert!(!app.app().core().is_agent_busy());
 }
 
@@ -46,7 +46,7 @@ fn a_sub_agent_finishes_when_its_own_session_goes_idle() {
     let mut app = TestUi::new();
     app.submit("explore");
     app.acp_event(tool_call("parent-1", "spawn_subagent"));
-    app.acp_event(sub_agent_started("parent-1", "child-a", "explorer"));
+    app.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
 
     app.acp_event(idle_notification("child-a", Some(acp::StopReason::EndTurn)).into());
 
@@ -59,8 +59,8 @@ fn a_failed_sub_agent_renders_as_failed() {
     let mut app = TestUi::new();
     app.acp_event(tool_call("parent-1", "spawn_subagent"));
     app.acp_event(tool_completed("parent-1"));
-    app.acp_event(sub_agent_started("parent-1", "child-a", "explorer"));
-    app.acp_event(sub_agent_finished("parent-1", "child-a", "explorer", acp::ErrorStopReason::new().into()));
+    app.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
+    app.acp_event(sub_agent_finished("child-a", "explorer", acp::ErrorStopReason::new().into()));
 
     app.assert_viewport_contains("✗ explorer");
 }
@@ -71,9 +71,8 @@ fn sub_agents_and_clears_for_another_session_are_ignored() {
     app.acp_event(tool_call("parent-1", "spawn_subagent"));
     let other_session = SessionId::new("other-session");
 
-    app.acp_event(
-        announced(other_session.clone(), "parent-1", acp::SubagentUpdate::new("child-a").state(running_state())).into(),
-    );
+    let child = acp::SubagentUpdate::new("child-a").state(running_state());
+    app.acp_events(spawned(other_session.clone(), "parent-1", child));
     app.acp_event(sub_agent_tool_call("child-a", "c1", "grep", "{}"));
     app.acp_event(AcpEvent::ContextCleared(ContextClearedParams { session_id: other_session }));
 
@@ -88,12 +87,12 @@ fn sub_agent_wants_tick_while_running() {
     app.submit("explore");
     app.acp_event(tool_call("parent-1", "spawn_subagent"));
     app.acp_event(tool_completed("parent-1"));
-    app.acp_event(sub_agent_started("parent-1", "child-a", "explorer"));
+    app.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
     app.acp_event(sub_agent_tool_call("child-a", "c1", "grep", "{}"));
 
     assert!(app.app().wants_tick());
 
-    app.acp_event(sub_agent_finished("parent-1", "child-a", "explorer", acp::StopReason::EndTurn));
+    app.acp_event(sub_agent_finished("child-a", "explorer", acp::StopReason::EndTurn));
     app.complete_prompt(acp::StopReason::EndTurn);
 
     assert!(!app.app().wants_tick());
@@ -105,7 +104,7 @@ fn sub_agent_renders_tree_guides_in_viewport() {
     ui.acp_event(tool_call("parent-1", "spawn_subagent"));
     ui.acp_event(tool_completed("parent-1"));
 
-    ui.acp_event(sub_agent_started("parent-1", "child-a", "explorer"));
+    ui.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
     ui.acp_event(sub_agent_tool_call("child-a", "c1", "grep", r#"{"pattern":"test"}"#));
     ui.acp_event(sub_agent_tool_call("child-a", "c2", "read", r#"{"path":"src/main.rs"}"#));
 
@@ -117,7 +116,7 @@ fn completed_sub_agent_bash_tool_renders_a_highlighted_command() {
     let mut ui = TestUi::with_dimensions(100, 20);
     ui.acp_event(tool_call("parent-1", "spawn_subagent"));
     ui.acp_event(tool_completed("parent-1"));
-    ui.acp_event(sub_agent_started("parent-1", "child-a", "builder"));
+    ui.acp_events(sub_agent_started("parent-1", "child-a", "builder"));
     ui.acp_event(sub_agent_tool_call(
         "child-a",
         "bash-1",
@@ -134,7 +133,7 @@ fn a_cancelled_prompt_stops_ticking_for_its_sub_agents() {
     let mut app = TestUi::new();
     app.submit("explore");
     app.acp_event(tool_call("parent-1", "spawn_subagent"));
-    app.acp_event(sub_agent_started("parent-1", "child-a", "explorer"));
+    app.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
     app.acp_event(sub_agent_tool_call("child-a", "c1", "grep", "{}"));
 
     app.complete_prompt(acp::StopReason::Cancelled);
@@ -148,10 +147,8 @@ fn a_replayed_running_sub_agent_is_unconfirmed_once_the_resume_completes() {
     app.begin_resume("saved", "/tmp/saved");
     let spawn = acp::ToolCallUpdate::new("parent-1").title("spawn_subagent").status(acp::ToolCallStatus::Completed);
     app.acp_event(acp::UpdateSessionNotification::new("saved", acp::SessionUpdate::ToolCallUpdate(spawn)).into());
-    app.acp_event(
-        announced("saved", "parent-1", acp::SubagentUpdate::new("child-a").title("explorer").state(running_state()))
-            .into(),
-    );
+    let child = acp::SubagentUpdate::new("child-a").title("explorer").state(running_state());
+    app.acp_events(spawned("saved", "parent-1", child));
     assert!(app.app().wants_tick(), "replayed history still looks live until the resume completes");
 
     app.answer::<Resume>(Ok(acp::ResumeSessionResponse::new()));
@@ -167,9 +164,9 @@ fn sub_agent_multiple_sub_agents_per_parent() {
     ui.acp_event(tool_call("parent-1", "spawn_subagent"));
     ui.acp_event(tool_completed("parent-1"));
 
-    ui.acp_event(sub_agent_started("parent-1", "child-a", "explorer"));
+    ui.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
     ui.acp_event(sub_agent_tool_call("child-a", "c1", "grep", "{}"));
-    ui.acp_event(sub_agent_started("parent-1", "child-b", "builder"));
+    ui.acp_events(sub_agent_started("parent-1", "child-b", "builder"));
     ui.acp_event(sub_agent_tool_call("child-b", "c2", "write", "{}"));
 
     ui.assert_viewport_contains("explorer");

@@ -3,11 +3,11 @@
 mod fake_agent;
 pub use fake_agent::{FakeAgent, FakeAgentRequests, HeldRequests, Question, QueuedTurns, SessionTools};
 
-use crate::aether::{
-    AetherMeta, GitDiffEventPayload, McpNotification, PromptSearchResponse, PromptSearchResult, SessionPreviewResponse,
-    SessionPreviewRole, SessionPreviewTurn, SubAgentMeta,
-};
 use crate::aether::{ConfigOptionMeta, SelectOptionMeta};
+use crate::aether::{
+    GitDiffEventPayload, McpNotification, PromptSearchResponse, PromptSearchResult, SessionPreviewResponse,
+    SessionPreviewRole, SessionPreviewTurn,
+};
 use crate::artifact::comment::{Anchor, ArtifactComment, Target};
 use crate::artifact::{Artifact, ArtifactContent, ArtifactPayload, ArtifactSlot};
 use crate::client::AcpEvent;
@@ -18,8 +18,9 @@ use agent_client_protocol::v2::schema::{
     CreateElicitationRequest, CreateElicitationResponse, ElicitationFormMode, ElicitationSchema,
     ElicitationSessionScope, IdleStateUpdate, Implementation, InitializeRequest, InitializeResponse, PlanEntry, PlanId,
     PlanUpdate, PlanUpdateContent, RunningStateUpdate, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigSelectGroup, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId, SessionUpdate,
-    StateUpdate, StopReason, SubagentUpdate, ToolCallStatus, ToolCallUpdate, UpdateSessionNotification, UserMessage,
+    SessionConfigSelectGroup, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId, SessionReference,
+    SessionUpdate, StateUpdate, StopReason, SubagentUpdate, ToolCallContentChunk, ToolCallStatus, ToolCallUpdate,
+    UpdateSessionNotification, UserMessage,
 };
 use agent_client_protocol::{
     self as acp, Agent, Client, ConnectionTo, HandleConnectionClose, HandleDispatchFrom, NullRun, Responder,
@@ -349,13 +350,27 @@ pub fn idle_notification(
     UpdateSessionNotification::new(session_id, SessionUpdate::StateUpdate(idle_state(stop_reason)))
 }
 
-pub fn announced(
+pub fn announced(parent: impl Into<SessionId>, update: SubagentUpdate) -> UpdateSessionNotification {
+    UpdateSessionNotification::new(parent, SessionUpdate::SubagentUpdate(update))
+}
+
+pub fn session_reference(
+    parent: impl Into<SessionId>,
+    tool_call_id: &str,
+    child: impl Into<SessionId>,
+) -> UpdateSessionNotification {
+    let reference = ToolCallContentChunk::new(tool_call_id, SessionReference::new(child));
+    UpdateSessionNotification::new(parent, SessionUpdate::ToolCallContentChunk(reference))
+}
+
+pub fn spawned<T: From<UpdateSessionNotification>>(
     parent: impl Into<SessionId>,
     tool_call_id: &str,
     update: SubagentUpdate,
-) -> UpdateSessionNotification {
-    let update = update.meta(SubAgentMeta::new(tool_call_id).to_meta());
-    UpdateSessionNotification::new(parent, SessionUpdate::SubagentUpdate(update))
+) -> [T; 2] {
+    let parent = parent.into();
+    let child = update.session_id.clone();
+    [announced(parent.clone(), update).into(), session_reference(parent, tool_call_id, child).into()]
 }
 
 pub fn pricing_artifact(version: u32) -> Artifact {

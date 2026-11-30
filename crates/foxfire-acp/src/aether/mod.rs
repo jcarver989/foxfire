@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 pub use crate::display_meta::{ToolDisplayMeta, ToolResultMeta};
 pub use crate::mcp_status::{McpServerAuthCapability, McpServerStatus, McpServerStatusEntry};
-use agent_client_protocol::v2::schema::{self as acp, Meta, SessionId, ToolCallId};
+use agent_client_protocol::v2::schema::{self as acp, Meta, SessionId};
 use agent_client_protocol::{JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
 use clankerdiff_protocol::client::ClientCommand;
 use clankerdiff_protocol::shared::{DocumentUpdate, Event};
@@ -281,22 +281,6 @@ pub enum McpNotification {
 pub enum McpRequest {
     Authenticate { session_id: String, server_name: String },
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SubAgentMeta {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool_call_id: Option<ToolCallId>,
-}
-
-impl SubAgentMeta {
-    #[must_use]
-    pub fn new(tool_call_id: impl Into<ToolCallId>) -> Self {
-        Self { tool_call_id: Some(tool_call_id.into()) }
-    }
-}
-
-impl AetherMeta for SubAgentMeta {}
 
 #[derive(Default, Serialize, Deserialize)]
 struct RemoteInitializationMeta {
