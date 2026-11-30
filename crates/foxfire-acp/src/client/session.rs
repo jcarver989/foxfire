@@ -7,10 +7,10 @@ use crate::chat::ChatChannelEventPayload;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
-    AuthMethod, AuthStatusUpdateNotification, ClientCapabilities, CreateElicitationRequest, ElicitationCapabilities,
-    ElicitationFormCapabilities, ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse,
-    PromptCapabilities, ReplayComplete, RequestPermissionRequest, SessionCapabilities, SessionId, SessionUpdate,
-    UpdateSessionNotification,
+    AuthMethod, AuthStatusUpdateNotification, ClientCapabilities, ClientSessionCapabilities, CommandsCapabilities,
+    CommandsSkillCapabilities, CreateElicitationRequest, ElicitationCapabilities, ElicitationFormCapabilities,
+    ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse, PromptCapabilities,
+    ReplayComplete, RequestPermissionRequest, SessionCapabilities, SessionId, SessionUpdate, UpdateSessionNotification,
 };
 use agent_client_protocol::{self as acp, Client, ConnectTo, ConnectionTo, Dispatch, HandleDispatchFrom, Handled, v2};
 use futures::future::select;
@@ -50,9 +50,12 @@ pub async fn connect_acp_client(
 }
 
 pub fn initialize_request(info: Implementation) -> InitializeRequest {
-    InitializeRequest::new(ProtocolVersion::V2, info).capabilities(ClientCapabilities::new().elicitation(
-        ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()).url(ElicitationUrlCapabilities::new()),
-    ))
+    let elicitation =
+        ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()).url(ElicitationUrlCapabilities::new());
+    let session =
+        ClientSessionCapabilities::new().commands(CommandsCapabilities::new().skill(CommandsSkillCapabilities::new()));
+    InitializeRequest::new(ProtocolVersion::V2, info)
+        .capabilities(ClientCapabilities::new().elicitation(elicitation).session(session))
 }
 
 pub fn replay_complete(session_id: impl Into<SessionId>) -> UpdateSessionNotification {

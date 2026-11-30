@@ -119,10 +119,12 @@ fn command_entry(command: &acp::AvailableCommand) -> CommandEntry {
         acp::AvailableCommand::Command(command) => command.input.as_ref(),
         _ => None,
     };
+    let skill = matches!(command, acp::AvailableCommand::Skill(_));
     CommandEntry {
         name: command.name().to_string(),
         description: command.description().to_string(),
-        has_input: input.is_some(),
+        skill,
+        has_input: input.is_some() || skill,
         hint: match input {
             Some(acp::AvailableCommandInput::Text(input)) => Some(input.hint.clone()),
             _ => None,

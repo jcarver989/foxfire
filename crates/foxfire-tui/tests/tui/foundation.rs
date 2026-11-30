@@ -23,12 +23,14 @@ fn command_picker_filters_and_applies_selected_command() {
             description: "Search the workspace".to_string(),
             has_input: true,
             hint: Some("query".to_string()),
+            skill: false,
         }),
         SlashCommand::Agent(CommandEntry {
             name: "status".to_string(),
             description: "Show status".to_string(),
             has_input: false,
             hint: None,
+            skill: false,
         }),
     ]);
     composer.insert_str("sea");
