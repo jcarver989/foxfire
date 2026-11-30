@@ -530,7 +530,7 @@ fn diff_not_rendered_while_tool_is_running() {
         "diff --git a/src/main.rs b/src/main.rs\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-old content\n+new content\n",
         vec![acp::DiffChange::modify(acp::AbsolutePath::new("/src/main.rs"))],
     );
-    let update = acp::ToolCallUpdate::new("tool-1").content(vec![acp::ToolCallContent::Diff(diff)]);
+    let update = acp::ToolCallUpdate::new("tool-1").content(vec![diff.into()]);
     ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(update)));
 
     ui.assert_viewport_contains("Edit file");
@@ -548,9 +548,7 @@ fn diff_not_rendered_after_failed_status() {
         "diff --git a/src/main.rs b/src/main.rs\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-old content\n+new content\n",
         vec![acp::DiffChange::modify(acp::AbsolutePath::new("/src/main.rs"))],
     );
-    let update = acp::ToolCallUpdate::new("tool-1")
-        .content(vec![acp::ToolCallContent::Diff(diff)])
-        .status(acp::ToolCallStatus::Failed);
+    let update = acp::ToolCallUpdate::new("tool-1").content(vec![diff.into()]).status(acp::ToolCallStatus::Failed);
     ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(update)));
     ui.complete_prompt(acp::StopReason::EndTurn);
 

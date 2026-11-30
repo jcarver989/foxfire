@@ -71,7 +71,7 @@ fn ui_with_diff(diff: acp::Diff) -> TestUi {
         acp::ToolCallUpdate::new("edit")
             .title("Edit files")
             .status(acp::ToolCallStatus::Completed)
-            .content(vec![acp::ToolCallContent::Diff(diff)]),
+            .content(vec![diff.into()]),
     )));
     ui
 }

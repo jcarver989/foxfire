@@ -16,7 +16,7 @@ use crate::artifact::{Artifact, ArtifactSet, ArtifactSlot};
 use crate::client::AcpEvent;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use items::MessageRole;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use turn::WorkState;
 
 /// One session's conversation items and state of the current turn.
@@ -31,7 +31,7 @@ pub struct Conversation {
     next_item_id: u64,
     work: WorkState,
     activity: Activity,
-    compactions: HashSet<acp::CompactionId>,
+    compactions: HashMap<acp::CompactionId, acp::CompactionStatus>,
     context_usage: Option<acp::UsageUpdate>,
     plan: Option<acp::PlanItems>,
 }
@@ -52,7 +52,7 @@ impl Conversation {
             next_item_id: 0,
             work: WorkState::default(),
             activity: Activity::default(),
-            compactions: HashSet::new(),
+            compactions: HashMap::new(),
             context_usage: None,
             plan: None,
         }
@@ -126,7 +126,11 @@ impl Conversation {
     }
 
     pub fn activity(&self) -> Activity {
-        if self.compactions.is_empty() { self.activity } else { Activity::Compacting }
+        if self.compactions.values().any(|status| *status == acp::CompactionStatus::InProgress) {
+            Activity::Compacting
+        } else {
+            self.activity
+        }
     }
 
     pub fn plan(&self) -> Option<&acp::PlanItems> {
@@ -161,7 +165,7 @@ impl Conversation {
         if !self.work.is_idle() {
             self.work = WorkState::Idle(status);
         }
-        self.compactions.clear();
+        self.compactions.retain(|_, status| *status != acp::CompactionStatus::InProgress);
         self.activity = Activity::Idle;
         let revision = self.advance();
         for item in self.items.iter_mut().filter(|item| item.is_open()) {
@@ -362,14 +366,14 @@ impl Conversation {
     }
 
     fn apply_compaction(&mut self, update: &acp::CompactionUpdate) {
-        let changed = match update.status {
-            acp::CompactionStatus::InProgress => self.compactions.insert(update.compaction_id.clone()),
-            acp::CompactionStatus::Completed | acp::CompactionStatus::Failed | acp::CompactionStatus::Cancelled => {
-                self.compactions.remove(&update.compaction_id)
-            }
-            _ => false,
+        let status = match &update.status {
+            MaybeUndefined::Value(status) => status.clone(),
+            MaybeUndefined::Undefined if self.compactions.contains_key(&update.compaction_id) => return,
+            MaybeUndefined::Undefined | MaybeUndefined::Null => acp::CompactionStatus::InProgress,
         };
-        if changed {
+        let before = self.activity();
+        self.compactions.insert(update.compaction_id.clone(), status);
+        if self.activity() != before {
             self.advance();
         }
     }

@@ -1,9 +1,9 @@
 use super::ElicitationAnswer;
+use agent_client_protocol::schema::IndexMap;
 use agent_client_protocol::v2::schema::{
     ElicitationContentValue, ElicitationPropertySchema, ElicitationSchema, EnumOption, MultiSelectItems,
     MultiSelectPropertySchema, StringPropertySchema,
 };
-use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FormField {
@@ -68,7 +68,7 @@ pub fn form_fields(schema: &ElicitationSchema) -> Option<Vec<FormField>> {
 pub fn accept_content<'a>(
     answers: impl IntoIterator<Item = (&'a FormField, FieldInput)>,
 ) -> Result<ElicitationAnswer, FormError> {
-    let mut content = BTreeMap::new();
+    let mut content = IndexMap::new();
     for (index, (field, input)) in answers.into_iter().enumerate() {
         if let Some(value) = field.value(&input).map_err(|error| FormError { index, error })? {
             content.insert(field.name.clone(), value);

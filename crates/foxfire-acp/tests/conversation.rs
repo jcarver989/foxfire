@@ -1,4 +1,4 @@
-use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
+use agent_client_protocol::{schema::IndexMap, schema::MaybeUndefined, v2::schema as acp};
 use foxfire_acp::aether::ContextClearedParams;
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{
@@ -10,7 +10,6 @@ use foxfire_acp::testing::{
     running_notification, running_state, sub_agent_tool_update,
 };
 use serde_json::json;
-use std::collections::BTreeMap;
 
 #[test]
 fn message_ids_isolate_replacement_clearing_and_chunks() {
@@ -213,13 +212,13 @@ fn diffs_keep_their_patch_and_follow_patch_semantics() {
     conversation.apply_event(&tool_update(
         acp::ToolCallUpdate::new("edit")
             .title("Edit files")
-            .content(vec![acp::ToolCallContent::Diff(acp::Diff::patch(patch, vec![change()]))]),
+            .content(vec![acp::Diff::patch(patch, vec![change()]).into()]),
     ));
     let diff = tool(&conversation, 0).diffs().next().unwrap();
     assert_eq!(diff.patch.as_ref().unwrap().text, patch);
     assert_eq!(diff.changes, [change()]);
 
-    conversation.apply_event(&tool_chunk("edit", acp::ToolCallContent::Diff(acp::Diff::new(vec![change()]))));
+    conversation.apply_event(&tool_chunk("edit", acp::Diff::new(vec![change()]).into()));
     assert_eq!(tool(&conversation, 0).diffs().count(), 2);
     conversation.apply_event(&tool_update(acp::ToolCallUpdate::new("edit")));
     assert_eq!(tool(&conversation, 0).diffs().count(), 2);
@@ -637,7 +636,7 @@ fn plan_and_usage_updates_replace_the_previous_ones() {
     conversation.apply_event(&plan_notification("session", "a", vec![entry("one")]).into());
     conversation.apply_event(&plan_notification("session", "b", vec![entry("two")]).into());
     conversation.apply_event(&update(acp::SessionUpdate::PlanUpdate(acp::PlanUpdate::new(
-        acp::PlanUpdateContent::Other(acp::OtherPlanUpdateContent::new("future", "b", BTreeMap::new())),
+        acp::PlanUpdateContent::Other(acp::OtherPlanUpdateContent::new("future", "b", IndexMap::new())),
     ))));
     let plan = conversation.plan().unwrap();
     assert_eq!(plan.plan_id, acp::PlanId::new("b"));
@@ -654,6 +653,25 @@ fn a_usage_update_without_a_cost_keeps_the_last_one_until_an_update_clears_it() 
     let usage = |used| acp::UsageUpdate::new(used, 100);
     let spent = |conversation: &Conversation| {
         conversation.context_usage().and_then(|usage| usage.cost.value()).map(|cost| cost.amount)
+#[test]
+fn compaction_status_is_a_patch_and_a_new_compaction_starts_in_progress() {
+    let mut conversation = conversation();
+    conversation.apply_event(&running());
+    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction")));
+    assert_eq!(conversation.activity(), Activity::Compacting, "a new compaction starts in progress");
+
+    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").summary(vec!["done".into()])));
+    assert_eq!(conversation.activity(), Activity::Compacting, "omitting the status leaves it unchanged");
+
+    conversation.apply_event(&compaction(acp::CompactionStatus::Completed));
+    conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").summary(vec!["more".into()])));
+    assert_ne!(conversation.activity(), Activity::Compacting, "a finished compaction stays finished");
+
+    conversation
+        .apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").status(None::<acp::CompactionStatus>)));
+    assert_eq!(conversation.activity(), Activity::Compacting, "null resets the status to in progress");
+}
+
     };
 
     conversation.apply_event(&update(acp::SessionUpdate::UsageUpdate(usage(10).cost(acp::Cost::new(2.5, "USD")))));
@@ -827,7 +845,11 @@ fn tool_chunk(id: &str, content: acp::ToolCallContent) -> AcpEvent {
 }
 
 fn compaction(status: acp::CompactionStatus) -> AcpEvent {
-    update(acp::SessionUpdate::CompactionUpdate(acp::CompactionUpdate::new("compaction", status)))
+    compaction_patch(acp::CompactionUpdate::new("compaction").status(status))
+}
+
+fn compaction_patch(patch: acp::CompactionUpdate) -> AcpEvent {
+    update(acp::SessionUpdate::CompactionUpdate(patch))
 }
 
 fn running() -> AcpEvent {

@@ -833,7 +833,7 @@ pub fn context_cleared() -> AcpEvent {
 }
 
 pub fn compaction_update(id: &str, status: acp::CompactionStatus) -> AcpEvent {
-    session_update(acp::SessionUpdate::CompactionUpdate(acp::CompactionUpdate::new(id, status)))
+    session_update(acp::SessionUpdate::CompactionUpdate(acp::CompactionUpdate::new(id).status(status)))
 }
 
 pub fn text_chunk(text: &str) -> AcpEvent {

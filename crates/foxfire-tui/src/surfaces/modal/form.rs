@@ -822,6 +822,7 @@ mod tests {
 
     fn survey_schema() -> ElicitationSchema {
         ElicitationSchema::new()
+            .property("notify", BooleanPropertySchema::new().default_value(false), false)
             .property("team", StringPropertySchema::new().title("Team"), true)
             .property(
                 "urgency",
@@ -829,7 +830,6 @@ mod tests {
                     .one_of(vec![EnumOption::new("low", "Low"), EnumOption::new("high", "High")]),
                 false,
             )
-            .property("notify", BooleanPropertySchema::new().default_value(false), false)
     }
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -883,8 +883,6 @@ mod tests {
     #[test]
     fn enter_walks_pages_and_submits_from_review() {
         let schema = survey_schema();
-        // `properties` arrives as a sorted map, so the pages run notify, team,
-        // urgency — alphabetical by name.
         let mut form = test_modal("survey".into(), "Help us route this".into(), &schema);
 
         form.on_key(key(KeyCode::Down));
@@ -942,13 +940,13 @@ mod tests {
     #[test]
     fn arrows_answer_choice_pages_immediately() {
         let schema = ElicitationSchema::new()
+            .property("notify", BooleanPropertySchema::new().default_value(false), false)
             .property(
                 "urgency",
                 StringPropertySchema::new()
                     .one_of(vec![EnumOption::new("low", "Low"), EnumOption::new("high", "High")]),
                 false,
-            )
-            .property("notify", BooleanPropertySchema::new().default_value(false), false);
+            );
         let mut form = test_modal("survey".into(), String::new(), &schema);
         form.on_key(key(KeyCode::Tab));
         assert!(draw(&mut form).contains("1  Low"), "the urgency question is a choice page");

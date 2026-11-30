@@ -7,10 +7,9 @@ use crate::chat::ChatChannelEventPayload;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
-    AuthMethod, AuthStatusUpdateNotification, CancelledPermissionOutcome, ClientCapabilities, CreateElicitationRequest,
-    ElicitationCapabilities, ElicitationFormCapabilities, ElicitationUrlCapabilities, Implementation,
-    InitializeRequest, InitializeResponse, PromptCapabilities, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SessionCapabilities, UpdateSessionNotification,
+    AuthMethod, AuthStatusUpdateNotification, ClientCapabilities, CreateElicitationRequest, ElicitationCapabilities,
+    ElicitationFormCapabilities, ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse,
+    PromptCapabilities, RequestPermissionRequest, SessionCapabilities, UpdateSessionNotification,
 };
 use agent_client_protocol::{self as acp, Client, ConnectTo, ConnectionTo, Dispatch, HandleDispatchFrom, Handled, v2};
 use futures::future::select;
@@ -162,11 +161,6 @@ impl HandleDispatchFrom<acp::Agent> for ClientHandlers {
         };
         MatchDispatchFrom::new(message, &cx)
             .if_request(async |params: RequestPermissionRequest, responder| {
-                if params.options.is_empty() {
-                    let cancelled = RequestPermissionOutcome::Cancelled(CancelledPermissionOutcome::new());
-                    let _ = responder.respond(RequestPermissionResponse::new(cancelled));
-                    return Ok(());
-                }
                 emit(AcpEvent::PermissionRequest { params: Box::new(params), responder })
             })
             .await

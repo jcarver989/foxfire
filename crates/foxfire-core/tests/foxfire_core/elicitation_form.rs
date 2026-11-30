@@ -43,6 +43,18 @@ fn fields_take_their_label_description_and_control_from_the_schema() {
 }
 
 #[test]
+fn fields_follow_the_order_the_schema_declares_them() {
+    let schema = ElicitationSchema::new()
+        .property("zone", StringPropertySchema::new(), true)
+        .property("account", StringPropertySchema::new(), true)
+        .property("message", StringPropertySchema::new(), false);
+
+    let names: Vec<_> = fields(&schema).into_iter().map(|field| field.name).collect();
+
+    assert_eq!(names, ["zone", "account", "message"]);
+}
+
+#[test]
 fn defaults_submit_as_typed_values() {
     let colors = || StringPropertySchema::new().enum_values(vec!["red".into(), "green".into()]);
     let cases: [(ElicitationSchema, serde_json::Value); 8] = [

@@ -60,7 +60,7 @@ impl ToolCall {
 
     pub fn diffs(&self) -> impl Iterator<Item = &acp::Diff> {
         self.content().iter().filter_map(|content| match content {
-            acp::ToolCallContent::Diff(diff) => Some(diff),
+            acp::ToolCallContent::Diff(diff) => Some(&**diff),
             _ => None,
         })
     }

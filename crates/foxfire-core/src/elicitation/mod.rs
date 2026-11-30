@@ -5,12 +5,12 @@ pub use form::{
 };
 
 use agent_client_protocol::RawJsonRpcId;
+use agent_client_protocol::schema::IndexMap;
 use agent_client_protocol::v2::schema::{
     CancelledPermissionOutcome, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
     PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest, SelectedPermissionOutcome,
 };
 pub use foxfire_acp::artifact_review::{ArtifactReviewElicitationMeta, ArtifactReviewSubmission};
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone)]
@@ -46,7 +46,7 @@ pub struct ElicitationId(u64);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ElicitationAnswer {
-    Accept(Option<BTreeMap<String, ElicitationContentValue>>),
+    Accept(Option<IndexMap<String, ElicitationContentValue>>),
     /// Picks one of a [`Elicitation::Permission`]'s choices by its id.
     Choose(String),
     Decline,

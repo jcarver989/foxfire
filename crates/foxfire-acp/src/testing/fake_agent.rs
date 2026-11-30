@@ -241,7 +241,7 @@ impl FakeAgent {
     pub fn compaction(mut self, session_id: &str, compaction_id: &str, status: CompactionStatus) -> Self {
         self.replay.push(UpdateSessionNotification::new(
             session_id,
-            SessionUpdate::CompactionUpdate(CompactionUpdate::new(compaction_id, status)),
+            SessionUpdate::CompactionUpdate(CompactionUpdate::new(compaction_id).status(status)),
         ));
         self
     }

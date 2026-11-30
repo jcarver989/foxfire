@@ -272,9 +272,7 @@ pub(crate) fn tool_completed_with_diff(id: &str) -> AcpEvent {
 pub(crate) fn tool_completed_with_diff_contents(id: &str, old: &str, new: &str) -> AcpEvent {
     let diff = text_diff("/src/main.rs", old, new);
     session_update(acp::SessionUpdate::ToolCallUpdate(
-        acp::ToolCallUpdate::new(id.to_string())
-            .content(vec![acp::ToolCallContent::Diff(diff)])
-            .status(acp::ToolCallStatus::Completed),
+        acp::ToolCallUpdate::new(id.to_string()).content(vec![diff.into()]).status(acp::ToolCallStatus::Completed),
     ))
 }
 

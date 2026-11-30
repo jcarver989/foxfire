@@ -175,7 +175,7 @@ impl ElicitationModal {
     fn output(&self, answer: ElicitationAnswer) -> UiOutput {
         let answer = match (&self.kind, answer) {
             (ModalKind::Permission(_), ElicitationAnswer::Accept(Some(mut content))) => {
-                match content.remove(PERMISSION_FIELD) {
+                match content.shift_remove(PERMISSION_FIELD) {
                     Some(ElicitationContentValue::String(option)) => ElicitationAnswer::Choose(option),
                     _ => ElicitationAnswer::Cancel,
                 }

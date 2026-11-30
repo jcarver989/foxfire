@@ -1,5 +1,5 @@
 use acp::v2::schema::{AgentCapabilities, CompactionStatus, LoginAuthRequest};
-use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::v2::schema::{
     CancelSessionNotification, CloseSessionRequest, ContentBlock, ContentChunk, Implementation, ListSessionsRequest,
     NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, ReplayFrom, ReplayFromStart,
@@ -145,7 +145,7 @@ async fn replay_updates_precede_the_resume_response() -> Result<(), TestError> {
             };
             assert_eq!(notification.as_ref(), &message("saved", "snapshot"));
             assert!(matches!(&compaction.update, SessionUpdate::CompactionUpdate(update)
-                if update.status == CompactionStatus::Completed));
+                if update.status == MaybeUndefined::Value(CompactionStatus::Completed)));
             assert_eq!(idle.as_ref(), &foxfire_acp::testing::idle_notification("saved", None));
             let Some(AcpEvent::SessionUpdate(notification)) = client.event_rx.recv().await else {
                 return Err(TestError::Unexpected("expected live update after snapshot"));
@@ -258,30 +258,6 @@ async fn login_accepts_supported_methods_and_rejects_unknown_methods() -> Result
             Ok(())
         })
         .await
-}
-
-#[tokio::test]
-async fn permission_with_no_options_is_cancelled() {
-    use acp::v2::schema::{RequestPermissionOutcome, RequestPermissionRequest};
-
-    LocalSet::new()
-        .run_until(async {
-            let (agent, mut requests) = FakeAgent::default().hold::<PromptRequest>().capture();
-            let client = agent.build().await.unwrap();
-            let connection = requests.connection().await.unwrap();
-            let prompt = client.handle.request(PromptRequest::new("session", vec![]));
-            let (_, responder) = requests.held::<PromptRequest>().recv().await.unwrap();
-            let response = connection
-                .send_request(RequestPermissionRequest::new("session", "Continue?", vec![]))
-                .block_task()
-                .await
-                .unwrap();
-            assert!(matches!(response.outcome, RequestPermissionOutcome::Cancelled(_)));
-            responder.respond(PromptResponse::new("user-message")).unwrap();
-            prompt.await.unwrap();
-            client.handle.disconnect().await;
-        })
-        .await;
 }
 
 #[tokio::test]
