@@ -15,13 +15,14 @@ use crate::tasks::spawn_in;
 use crate::threads::{Thread, ThreadManager};
 use crate::ui::tokens::Space;
 use crate::ui::{
-    IconName, ListRow, MenuItem, NoticeTone, Toasts, UiStyles, cloud_section, context_menu, dispatch, icon_button,
-    icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
+    Icon, IconName, ListRow, MenuItem, NoticeTone, Toasts, UiStyles, cloud_section, context_menu, dispatch,
+    icon_button, icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
 };
 use foxfire_core::fs::write_json_atomic;
 use listing::{Listing, RemoteSection, Row, Section};
-use rouge::core::{AnyView, Div, Styled, View, div, dynamic, each, show, text, view};
+use rouge::core::{AnyView, Color, Div, IntoProp, Role, Styled, View, div, dynamic, each, show, text, view};
 use rouge::reactive::{Callback, Memo, ReadSignal, Scope, Signal, Stored, memo, signal, stored, untrack};
+use rouge::widgets::{SortHandle, sortable_by};
 use serde_json::json;
 use std::iter::once;
 use std::path::{Path, PathBuf};
@@ -88,9 +89,9 @@ impl Sidebar {
     }
 
     pub(crate) fn live_order(self) -> Vec<Thread> {
-        let listed = self.sections.with(|sections| {
-            sections.iter().flat_map(|section| &section.rows).filter_map(|row| row.thread).collect::<Vec<_>>()
-        });
+        let listed = self
+            .sections
+            .with(|sections| sections.iter().flat_map(|section| section.threads.iter().copied()).collect::<Vec<_>>());
         let cloud = self.remotes.with(|remotes| {
             remotes.iter().flat_map(|section| &section.rows).filter_map(|row| row.thread).collect::<Vec<_>>()
         });
@@ -211,12 +212,27 @@ impl Sidebar {
 
     fn remove_project(self, root: &Path) {
         if self.threads.projects().iter().all(|project| project != root) {
-            let before = self.registry.with_untracked(|state| state.projects.clone());
+            let next = self.registry.with_untracked(|state| {
+                let index = state.projects.iter().position(|project| project == root)?;
+                state.projects.get(index + 1).cloned()
+            });
             self.registry.update(|state| state.projects.retain(|project| project != root));
             let registry = self.registry;
             // The menu that asked for this is closing, and a callback made in its scope would close with it.
-            let undo =
-                self.scope.run(|| Callback::from(move || registry.update(|state| state.projects.clone_from(&before))));
+            let removed = root.to_owned();
+            let undo = self.scope.run(|| {
+                Callback::from(move || {
+                    registry.update(|state| {
+                        if !state.projects.contains(&removed) {
+                            let at = next
+                                .as_ref()
+                                .and_then(|next| state.projects.iter().position(|root| root == next))
+                                .unwrap_or(state.projects.len());
+                            state.projects.insert(at, removed.clone());
+                        }
+                    });
+                })
+            });
             self.toasts.show(toast(format!("Removed {} from the sidebar", project_name(root))).action("Undo", undo));
         }
     }
@@ -261,10 +277,9 @@ impl Sidebar {
                         <show when={move || sections.with(Vec::is_empty)}>
                             {placeholder("local-empty", "Add a project to start a thread in it")}
                         </show>
-                        <each items={move || sections.get()} key={|section: &Section| section.root.clone()}
-                              let:section>
-                            {self.section(section)}
-                        </each>
+                        <sortable_by items=sections key={|section: &Section| section.root.clone()}
+                                     on_reorder={move |change| self.registry.update(|state| { change.apply(&mut state.projects); })}
+                                     row={move |section, grip| self.section(section, grip)} gap=Space::X1/>
                     </div>
                 </show>
             </div>
@@ -295,7 +310,7 @@ impl Sidebar {
         )
     }
 
-    fn section(self, section: ReadSignal<Section>) -> impl View {
+    fn section(self, section: ReadSignal<Section>, grip: SortHandle) -> impl View {
         let root = section.with_untracked(|section| section.root.clone());
         let name = project_name(&root);
         let id = format!("project-{name}");
@@ -320,15 +335,24 @@ impl Sidebar {
                 })
             }
         };
-        view! {
-            <div w_full flex col>
-                <dynamic>{header()}</dynamic>
-                <each items={move || section.with(|section| section.rows.clone())} key={|row: &Row| row.key.clone()}
-                      let:row>
-                    <dynamic>{row::row(&self, &row.get())}</dynamic>
-                </each>
-            </div>
-        }
+        let header = gripped(grip, &id, format!("Reorder project {name}"), dynamic(header));
+        let rows = sortable_by(
+            move || section.with(|section| section.threads.clone()),
+            Clone::clone,
+            move |change| self.threads.reorder(&root, &change),
+            move |thread, grip| {
+                let thread = thread.get_untracked();
+                let row = memo(move || self.with_listing(|listing| listing.live_row(thread)));
+                let id = row.with_untracked(|row| row.key.selector());
+                gripped(
+                    grip,
+                    &id,
+                    move || row.with(|row| format!("Reorder thread {}", row.title)),
+                    dynamic(move || row::row(&self, &row.get())),
+                )
+            },
+        );
+        view! { <div w_full flex col>{header}{rows}</div> }
     }
 
     fn new_thread_button(self, id: &str, name: &str, root: &Path) -> AnyView {
@@ -518,6 +542,16 @@ const CLOUD: &str = "cloud";
 
 fn starts_threads(remote: &RemoteSpec) -> bool {
     remote.is_static() || remote.can(Action::Launch)
+}
+
+fn gripped<T>(handle: SortHandle, id: &str, label: impl IntoProp<String, T>, body: impl View) -> Div {
+    let grip = handle.bind(view! {
+        <div test_id={format!("{id}-grip")} access_label=label flex flex_none items_center justify_center
+             w=Space::X4 border=1.0 border_color=Color::TRANSPARENT>
+            {Icon::new(IconName::ChevronsUpDown, Role::TextMuted)}
+        </div>
+    });
+    view! { <div flex w_full>{grip}<div flex_1 min_w=0.0>{body}</div></div> }
 }
 
 fn placeholder(id: impl Into<String>, label: impl Into<String>) -> ListRow {

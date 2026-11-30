@@ -24,7 +24,7 @@ pub(super) struct Listing<'a> {
 pub(super) struct Section {
     pub(super) root: PathBuf,
     pub(super) collapsed: bool,
-    pub(super) rows: Vec<Row>,
+    pub(super) threads: Vec<Thread>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -79,15 +79,12 @@ impl Listing<'_> {
             .into_iter()
             .map(|root| {
                 let collapsed = self.state.collapsed.contains(&Collapsed::Project(root.to_path_buf()));
-                let rows = if collapsed {
-                    Vec::new()
-                } else {
-                    live.iter()
-                        .filter(|thread| thread.project().as_deref() == Some(root))
-                        .map(|thread| self.live_row(*thread))
-                        .collect()
-                };
-                Section { root: root.to_path_buf(), collapsed, rows }
+                let threads = live
+                    .iter()
+                    .copied()
+                    .filter(|thread| !collapsed && thread.project().as_deref() == Some(root))
+                    .collect();
+                Section { root: root.to_path_buf(), collapsed, threads }
             })
             .collect()
     }
@@ -210,7 +207,7 @@ impl Listing<'_> {
         }
     }
 
-    fn live_row(&self, thread: Thread) -> Row {
+    pub(super) fn live_row(&self, thread: Thread) -> Row {
         let session_id = thread.session_key();
         let mut actions = Vec::new();
         if session_id.is_some() {

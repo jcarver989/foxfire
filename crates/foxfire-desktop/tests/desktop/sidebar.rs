@@ -1,6 +1,8 @@
 use crate::support::Edges;
 use crate::support::replying;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
+use rouge::core::testing::TestResult;
+use rouge::core::{Point, PointerButton};
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -54,6 +56,18 @@ fn a_removed_project_can_be_put_back_from_its_toast() {
     assert!(harness.bounds("project-alpha").is_some());
     assert_eq!(harness.projects(), [PathBuf::from("/alpha"), PathBuf::from("/beta")]);
     assert!(harness.bounds("toast-0").is_none(), "undoing dismisses the toast");
+}
+
+#[test]
+fn undoing_a_removal_keeps_subsequent_reorders() -> TestResult {
+    let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").project("/gamma").build();
+    harness.click("project-alpha-actions")?;
+    harness.click("menu-remove-project")?;
+    let after_gamma = harness.ui().center_of("project-gamma-grip")? + Point::new(0.0, 2.0);
+    harness.drag("project-beta-grip", after_gamma)?;
+    harness.click("toast-0-action")?;
+    assert_eq!(harness.projects(), [PathBuf::from("/gamma"), PathBuf::from("/alpha"), PathBuf::from("/beta")]);
+    Ok(())
 }
 
 #[test]
@@ -154,6 +168,64 @@ fn a_live_threads_age_counts_from_when_the_app_clock_says_it_opened() {
         .start("/alpha");
 
     assert!(harness.bounds("thread-row-0-age-now").is_some(), "a thread that just opened is `now` old");
+}
+
+#[test]
+fn dragging_a_project_header_moves_its_section_and_restores_the_order_on_launch() -> TestResult {
+    let state = tempfile::tempdir()?;
+    let (mut harness, selected) = DesktopHarnessBuilder::default()
+        .state_dir(state.path())
+        .agent("/alpha", replying("one", "ok"))
+        .project("/beta")
+        .start("/alpha");
+    let drop_at = harness.ui().center_of("project-beta-grip")? + Point::new(0.0, 2.0);
+    harness.drag("project-alpha-grip", drop_at)?;
+    assert_eq!(harness.projects(), [PathBuf::from("/beta"), PathBuf::from("/alpha")]);
+    assert_eq!(harness.selected_thread(), Some(selected));
+    assert!(harness.ui().center_of("thread-row-0")?.y > harness.ui().center_of("project-alpha")?.y);
+    harness.quit();
+    let restored = DesktopHarnessBuilder::default().state_dir(state.path()).build();
+    assert_eq!(restored.projects(), [PathBuf::from("/beta"), PathBuf::from("/alpha")]);
+    Ok(())
+}
+
+#[test]
+fn dragging_a_thread_reorders_only_its_projects_slots_on_release() -> TestResult {
+    let mut harness = DesktopHarnessBuilder::default()
+        .agent("/alpha", replying("first", "ok"))
+        .agent("/beta", replying("second", "ok"))
+        .agent("/alpha", replying("third", "ok"))
+        .build();
+    let a = harness.start_thread("/alpha");
+    let b = harness.start_thread("/beta");
+    let c = harness.start_thread("/alpha");
+    let threads = harness.threads();
+    let projects = harness.projects();
+    let from = harness.ui().center_of("thread-row-0-grip")?;
+    let to = harness.ui().center_of("thread-row-2-grip")? + Point::new(0.0, 2.0);
+    let other = harness.ui().center_of("thread-row-1-grip")?;
+    harness.drag("thread-row-0-grip", other)?;
+    assert_eq!(threads.threads(), [a, b, c]);
+    for cancel in [true, false] {
+        let ui = harness.ui();
+        ui.pointer_moved(from);
+        ui.pointer_down(PointerButton::Primary);
+        ui.pointer_moved(to);
+        assert_eq!(threads.threads(), [a, b, c]);
+        if cancel {
+            ui.press("escape");
+        }
+        ui.pointer_up(PointerButton::Primary);
+        ui.advance(0.0);
+        if cancel {
+            assert_eq!(threads.threads(), [a, b, c]);
+        }
+    }
+    assert_eq!(threads.threads(), [c, b, a]);
+    assert_eq!(threads.selected(), Some(c));
+    assert_eq!(harness.projects(), projects);
+    assert!(harness.ui().center_of("thread-row-2")?.y < harness.ui().center_of("thread-row-0")?.y);
+    Ok(())
 }
 
 fn alpha_and_beta() -> DesktopHarness {

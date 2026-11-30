@@ -7,6 +7,7 @@ use crate::sessions::SessionKey;
 use crate::target::{AgentConnector, SessionTarget};
 use agent_client_protocol::v2::schema::SessionId;
 use rouge::reactive::{Callback, Scope, Signal, Stored, signal, stored};
+use rouge::widgets::Reorder;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,6 +56,19 @@ impl ThreadManager {
 
     pub fn threads(&self) -> Vec<Thread> {
         self.state.with(|manager| manager.threads.clone())
+    }
+
+    pub(crate) fn reorder(&self, project: &Path, change: &Reorder<Thread>) {
+        self.state.update(|manager| {
+            let slots: Vec<_> =
+                manager.threads.iter_mut().filter(|thread| thread.project().as_deref() == Some(project)).collect();
+            let mut ordered: Vec<_> = slots.iter().map(|slot| **slot).collect();
+            if change.apply(&mut ordered) {
+                for (slot, thread) in slots.into_iter().zip(ordered) {
+                    *slot = thread;
+                }
+            }
+        });
     }
 
     pub fn projects(&self) -> Vec<PathBuf> {
