@@ -36,6 +36,7 @@ fn connection_negotiates_v2_and_projects_optional_capabilities() {
         assert!(elicitation.form.is_some());
         assert!(elicitation.url.is_some());
         let session = initialize.capabilities.session.unwrap();
+        assert!(session.prompt_suggestions.is_some(), "the client offers prompt suggestions");
         assert!(session.commands.and_then(|commands| commands.skill).is_some(), "the client understands skills");
         assert_eq!(config.initialize_response.info.name, "Fake agent");
         assert_eq!(config.session_response.session_id, SessionId::new("new"));

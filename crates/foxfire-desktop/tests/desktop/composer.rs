@@ -116,6 +116,30 @@ fn an_at_mention_sends_the_file_with_the_prompt() {
 }
 
 #[test]
+fn a_prompt_suggestion_offered_under_an_empty_composer_sends_itself() -> Result<(), TestError> {
+    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
+    let (mut harness, _) = DesktopHarness::alpha(agent);
+    let suggestion = acp::PromptSuggestion::new(vec!["Run the tests".into()]);
+    let update = acp::SessionUpdate::PromptSuggestionsUpdate(acp::PromptSuggestionsUpdate::new(vec![suggestion]));
+    harness
+        .wait_for(|| requests.try_connection())
+        .send_notification(acp::UpdateSessionNotification::new("alpha-session", update))
+        .unwrap();
+    harness.run_until_painted("prompt-suggestion-0");
+    assert!(harness.shows("prompt-suggestion-0", "Run the tests"));
+
+    harness.type_text("x");
+    assert!(harness.bounds("prompt-suggestion-0").is_none(), "a draft hides the suggestions");
+    harness.press("backspace");
+    harness.run_until_painted("prompt-suggestion-0");
+    harness.click("prompt-suggestion-0")?;
+
+    let prompt = harness.next(&mut requests.prompt);
+    assert_eq!(prompt.prompt, [acp::ContentBlock::from("Run the tests")]);
+    Ok(())
+}
+
+#[test]
 fn the_option_shows_the_model_the_agent_switched_to() {
     let (agent, mut requests) = agent_with_models(&["fast", "slow"], "fast");
     let (mut harness, thread) = DesktopHarness::alpha(agent);
@@ -144,6 +168,7 @@ fn only_options_of_a_known_category_are_led_by_an_icon() {
         option("mode").category(acp::SessionConfigOptionCategory::Mode),
         option("model").category(acp::SessionConfigOptionCategory::Model),
         option("reasoning_effort").category(acp::SessionConfigOptionCategory::ThoughtLevel),
+        option("speed").category(acp::SessionConfigOptionCategory::Speed),
         option("verbosity"),
     ];
     let (mut harness, _) = DesktopHarness::alpha(offering(options));
@@ -168,7 +193,6 @@ fn the_sessions_options_sit_in_the_status_row_under_the_composer_in_the_chat_alo
     harness.run_until(|_| thread.status() == ThreadStatus::Idle);
 
     assert!(harness.bounds("new-thread-heading").is_none(), "the composer has docked");
-        option("speed").category(acp::SessionConfigOptionCategory::Speed),
     assert_options_lead_the_status_row(&mut harness);
     let [model, meter] = ["config-model", "context-meter"].map(|id| harness.bounds(id).expect("painted"));
     assert!(model.right() < meter.left(), "the options come before the context meter: {model:?} {meter:?}");

@@ -1,6 +1,7 @@
 mod completion;
 mod drafts;
 mod queued;
+mod suggestions;
 
 pub(crate) use drafts::CommentDrafts;
 
@@ -22,7 +23,7 @@ use foxfire_core::composer::completion_token::Trigger;
 use foxfire_core::composer::prompt_history::PromptHistory;
 use foxfire_core::composer::prompt_search::PromptSearchStatus;
 use foxfire_core::composer::submission::Submission;
-use foxfire_core::session_core::SessionCore;
+use foxfire_core::session_core::{SessionCore, prompt_suggestion_text};
 use foxfire_core::session_model::WorkspaceAccess;
 use queued::queued_prompts;
 use rouge::core::{
@@ -33,6 +34,7 @@ use rouge::reactive::{Callback, Scope, Signal, Stored, batch, effect, memo, sign
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use suggestions::prompt_suggestions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SearchPrompts;
@@ -160,6 +162,12 @@ impl Composer {
         let thread = self.thread;
         let queued =
             memo(move || thread.with_core(|core| core.queued_prompts().to_vec()).filter(|prompts| !prompts.is_empty()));
+        let suggestions = memo(move || {
+            let drafting = !self.text.with(|text| text.trim().is_empty()) || running(thread.status());
+            let labels =
+                thread.with_core(|core| core.prompt_suggestions().iter().map(prompt_suggestion_text).collect());
+            labels.filter(|labels: &Vec<String>| !drafting && !labels.is_empty())
+        });
         let completion = memo(move || self.completion());
         let search = memo(move || self.popup.with(|popup| matches!(popup, Popup::Search(_))));
         let editor = view! {
@@ -175,6 +183,7 @@ impl Composer {
         view! {
             <div test_id="composer" mt=Space::X2 flex col gap=Space::X2>
                 {popping(queued, |prompts| queued_prompts(&prompts))}
+                {popping(suggestions, move |labels| prompt_suggestions(thread, &labels))}
                 {presence(move || search.get(), move || untrack(|| self.search_view()))}
                 {popping(completion, move |menu| self.completion_view(&menu))}
                 {editor}
