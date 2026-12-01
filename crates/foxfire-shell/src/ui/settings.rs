@@ -63,6 +63,8 @@ pub struct SettingsModel {
     pub reduced_motion: Option<SettingsField<bool>>,
     pub interface_size: Option<InterfaceSize>,
     pub display_name: Option<SettingsField<String>>,
+    /// Opens the editor for the remote connections cloud threads run on.
+    pub edit_remotes: Option<Callback>,
 }
 
 /// The shared sidebar entry point for Settings.
@@ -129,6 +131,9 @@ fn overview(model: SettingsModel, active: ActiveReviewTheme, touch_picker: Optio
         model
             .interface_size
             .map(|size| row("Interface size", "Scales everything in the window", interface_size(size), touch)),
+        model.edit_remotes.map(|edit| {
+            row("Remote connections", "Where cloud threads run, from remotes.json", edit_remotes(edit), touch)
+        }),
     ];
     let appearance = [
         row("Appearance", "Follow the system, or always look light or dark", mode(theme, active), touch),
@@ -197,6 +202,14 @@ fn interface_size(size: InterfaceSize) -> AnyView {
         });
     });
     view! { <number_field test_id="interface-size" value=typed suffix="px" w=INTERFACE_SIZE_WIDTH/> }.into_any()
+}
+
+fn edit_remotes(edit: Callback) -> AnyView {
+    view! {
+        <button test_id="edit-remotes" label="Edit…" variant=ButtonVariant::Secondary flex_none
+                on_click={move || edit.call()}/>
+    }
+    .into_any()
 }
 
 fn mode(field: AppearanceField, active: ActiveReviewTheme) -> AnyView {

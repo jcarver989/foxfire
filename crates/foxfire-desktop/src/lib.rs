@@ -10,6 +10,7 @@ mod menus;
 pub mod platform;
 pub mod registry;
 pub mod remotes;
+mod remotes_editor;
 pub mod sessions;
 mod settings;
 pub mod sidebar;

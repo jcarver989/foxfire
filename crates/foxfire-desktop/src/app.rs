@@ -6,6 +6,7 @@ use crate::history::History;
 use crate::platform::{Notification, Platform};
 use crate::registry::{Registry, State, WindowSize};
 use crate::remotes::Fleet;
+use crate::remotes_editor::remotes_editor;
 use crate::sessions::{SessionKey, SessionSource};
 use crate::settings::settings;
 use crate::sidebar::{Sidebar, SwitcherEntry};
@@ -27,7 +28,7 @@ use rouge::core::{
     AnyView, Div, Styled, View, WindowHandle, dynamic, px, view, window_focused, window_handle, window_size, zoom,
 };
 use rouge::persist::Storage;
-use rouge::reactive::{Scope, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
+use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -48,6 +49,8 @@ pub struct ShowFiles;
 pub struct OpenFile;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpenSettings;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EditRemotes;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewThread;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +99,7 @@ enum Modal {
     Switcher(Rc<[SwitcherEntry]>),
     Files(Thread),
     Settings,
+    Remotes,
 }
 
 pub(crate) const NEW_THREAD_KEYS: &str = "secondary-n";
@@ -246,6 +250,7 @@ impl DesktopApp {
             .on_action(move |_: &SelectPreviousThread| self.step_selection(-1))
             .on_action(move |_: &OpenThreadSwitcher| self.open_switcher())
             .on_action(move |_: &OpenSettings| self.present(Modal::Settings))
+            .on_action(move |_: &EditRemotes| self.edit_remotes())
             .on_action(move |_: &ShowChat| self.show_tab(ThreadTab::Chat))
             .on_action(move |_: &ShowFiles| self.show_tab(ThreadTab::Files))
             .on_action(move |_: &OpenFile| self.open_file_picker())
@@ -450,6 +455,12 @@ impl DesktopApp {
         }
     }
 
+    fn edit_remotes(self) {
+        if self.fleet.file().is_some() && self.modal.with(|modal| matches!(modal, None | Some(Modal::Settings))) {
+            self.modal.set(Some(Modal::Remotes));
+        }
+    }
+
     fn close_modal(self) {
         self.modal.set(None);
     }
@@ -507,7 +518,11 @@ impl DesktopApp {
                 }
             })
             .into_any(),
-            Modal::Settings => settings(self.registry, move || self.close_modal()).into_any(),
+            Modal::Settings => {
+                let edit_remotes = self.fleet.file().map(|_| Callback::from(move || self.edit_remotes()));
+                settings(self.registry, edit_remotes, move || self.close_modal()).into_any()
+            }
+            Modal::Remotes => remotes_editor(self.fleet, move || self.close_modal()),
         }
     }
 }

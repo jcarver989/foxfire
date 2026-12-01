@@ -4,7 +4,7 @@ mod row;
 pub(crate) use listing::{SwitcherEntry, project_name};
 
 use crate::agents::{AGENTS_FILE, AgentProfile, Catalogs, KNOWN_AGENTS, KnownAgent};
-use crate::app::{OpenSettings, OpenThreadSwitcher, SETTINGS_KEYS, SWITCHER_KEYS, chord};
+use crate::app::{EditRemotes, OpenSettings, OpenThreadSwitcher, SETTINGS_KEYS, SWITCHER_KEYS, chord};
 use crate::clock::Clock;
 use crate::history::git_root;
 use crate::platform::{PathPrompt, Platform};
@@ -505,12 +505,16 @@ impl Sidebar {
         let refresh = MenuItem::callback("Refresh", move || fleet.refresh())
             .id("menu-refresh-instances")
             .icon(IconName::RotateCw);
-        let open = fleet.file().map(|file| {
-            MenuItem::callback("Open remotes.json", move || self.open_path(&file))
+        let files = fleet.file().map(|file| {
+            let edit = MenuItem::callback("Edit remotes…", || dispatch(EditRemotes))
+                .id("menu-edit-remotes")
+                .icon(IconName::Pencil);
+            let open = MenuItem::callback("Open remotes.json", move || self.open_path(&file))
                 .id("menu-open-remotes-file")
-                .icon(IconName::FileText)
+                .icon(IconName::FileText);
+            [edit, open]
         });
-        std::iter::once(refresh).chain(open).collect()
+        std::iter::once(refresh).chain(files.into_iter().flatten()).collect()
     }
 
     fn open_path(self, path: &Path) {
