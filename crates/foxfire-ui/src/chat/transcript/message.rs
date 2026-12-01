@@ -44,7 +44,7 @@ pub(crate) fn prompt(
     let files = (!attachments.is_empty()).then(|| view! { <div flex flex_wrap gap=Space::X2>{..attachments}</div> });
     view! {
         <div test_id={format!("prompt-{row}")} px={Space::X4.px() - HAIRLINE} py={Space::X2.px() - HAIRLINE} flex col gap=Space::X2
-             material=Material::Surface>
+             max_w=pct(100.0) material=Material::Surface>
             {body}
             {comments}
             {files}

@@ -157,6 +157,17 @@ async fn comment_drafts_toggle_edit_renumber_and_send_with_the_message() -> Resu
 }
 
 #[tokio::test]
+async fn a_long_sent_comment_wraps_inside_the_window() -> Result<(), TestError> {
+    let mut host = HostBuilder::default().with_artifact().await?;
+    host.send_comment(&"Make it a nice elegant list without competing for attention. ".repeat(8))?;
+
+    let sent = host.prompt_comment(1).ok_or(UiError::NoText("the sent comment".to_owned()))?;
+    let window = 0.0..=WINDOW_WIDTH;
+    assert!(window.contains(&sent.origin.x) && window.contains(&sent.max().x), "{sent:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn agent_answers_follow_ups_counts_and_resolution_stay_in_sync() -> Result<(), TestError> {
     let mut host = HostBuilder::default().with_artifact().await?;
     host.send_comment("Keep the chart?")?;
@@ -289,6 +300,7 @@ enum TestError {
 }
 
 const KEY: &str = "lemon-appearance";
+const WINDOW_WIDTH: f32 = 900.0;
 const WORDS: Wording = Wording {
     untitled: "Lemon new",
     unprompted: "Lemon ready",
@@ -367,7 +379,7 @@ impl HostBuilder {
         let (listed, shown) = (backend.clone(), thread.clone());
         let engine = if self.content_scripts { FakeEngine::new() } else { FakeEngine::new().without_content_scripts() };
         let pages = engine.clone();
-        let mut ui = component_test().size(900.0, 700.0).build(move || {
+        let mut ui = component_test().size(WINDOW_WIDTH, 700.0).build(move || {
             WORDS.provide();
             provide_web_engine(pages);
             if self.mark {
