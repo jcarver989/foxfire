@@ -2,7 +2,9 @@ use crate::agents::{AgentProfile, Agents, CommandLine};
 use crate::clock::Clock;
 use crate::history::History;
 use crate::platform::{Notification, PathPrompt, Platform, PlatformFuture};
+use crate::preferences::Preferences;
 use crate::registry::{self, Registry, STATE_KEY, State};
+use crate::remotes::REMOTES_SECTION;
 use crate::remotes::{Acp, Fleet, InstanceState, RemoteSpec};
 use crate::sessions::{ListFuture, SessionSource};
 use crate::target::{AgentConnector, ConnectError, Transport, TransportFuture};
@@ -13,11 +15,12 @@ use crate::{ActiveReviewTheme, DesktopApp, DesktopConfig, window_size};
 use agent_client_protocol::v2::schema::{AbsolutePath, SessionId, SessionInfo};
 use agent_client_protocol::{Client, DynConnectTo};
 use chrono::{DateTime, Utc};
-use clankerdiff_remote::RemotesFile;
 use clankerdiff_remote::testing::FakeRemotes;
 use clankerdiff_ui_core::ReviewTheme;
+use foxfire_acp::chat::Participant;
 use foxfire_acp::testing::{Channel, FakeAgent, FakeAgentRequests, QueuedTurns};
 use foxfire_acp::websocket::Endpoint;
+use foxfire_core::settings::{SETTINGS_FILE, SettingsFile};
 use foxfire_core::testing::{FakeGit, git_diff_agent};
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Clipboard, ClipboardMedia, PasteRequest, Point, Rect, Size, window_focused, zoom};
@@ -27,7 +30,6 @@ use rouge_widgets::testing::component_test;
 use rouge_widgets::tokens::MotionScale;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs;
 use std::future;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -58,7 +60,7 @@ pub struct DesktopHarnessBuilder {
     remotes: Vec<RemoteSpec>,
     now: DateTime<Utc>,
     cli_agent: Option<CommandLine>,
-    user_agents_file: Option<PathBuf>,
+    settings_file: Option<PathBuf>,
     platform: FakePlatform,
     motion: MotionScale,
 }
@@ -96,7 +98,8 @@ pub struct DesktopHarness {
     platform: FakePlatform,
     connector: FakeConnector,
     sessions: FakeSessions,
-    remotes_dir: TempDir,
+    settings_file: SettingsFile,
+    _home: TempDir,
     runtime: Option<Runtime>,
     _entered: Entered,
 }
@@ -134,7 +137,7 @@ impl Default for DesktopHarnessBuilder {
             remotes: Vec::new(),
             now: parse_time(DEFAULT_NOW),
             cli_agent: Some(CommandLine::new(TEST_AGENT)),
-            user_agents_file: None,
+            settings_file: None,
             platform: FakePlatform::default(),
             motion: MotionScale::None,
         }
@@ -225,8 +228,8 @@ impl DesktopHarnessBuilder {
         self
     }
 
-    pub fn user_agents_file(mut self, file: impl Into<PathBuf>) -> Self {
-        self.user_agents_file = Some(file.into());
+    pub fn settings_file(mut self, file: impl Into<PathBuf>) -> Self {
+        self.settings_file = Some(file.into());
         self
     }
 
@@ -252,6 +255,11 @@ impl DesktopHarnessBuilder {
         let runtime =
             Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("start the test Tokio runtime");
         let projects = self.projects;
+        let home = tempfile::tempdir().expect("a home for the settings file");
+        let settings = SettingsFile::new(self.settings_file.unwrap_or_else(|| home.path().join(SETTINGS_FILE)));
+        if !self.remotes.is_empty() {
+            settings.write(REMOTES_SECTION, &self.remotes).expect("the remotes are written");
+        }
         let (storage, state): (Rc<dyn Storage>, State) = if let Some(dir) = self.state_dir {
             // Dropping the seeding storage waits for its write, so the app's own storage starts from it.
             let state = seed_projects(&FileStorage::new(&dir), registry::saved_in(&dir), &projects);
@@ -265,18 +273,14 @@ impl DesktopHarnessBuilder {
             let size = window_size(&state);
             (size.width, size.height)
         });
-        let remotes_dir = tempfile::tempdir().expect("a directory for the remotes file");
-        let remotes_file = remotes_dir.path().join("remotes.json");
-        let file = serde_json::to_string(&RemotesFile { remotes: self.remotes }).expect("the remotes serialize");
-        fs::write(&remotes_file, file).expect("the remotes file is written");
         let platform = self.platform;
         let remotes = Arc::new(self.connector.remotes().clone());
         let config = DesktopConfig {
             connector: Arc::new(AgentConnector::new(remotes.clone(), Arc::new(self.connector.clone()))),
             clock: Arc::new(FakeClock(self.now)),
-            agents: Agents::new(self.cli_agent, self.user_agents_file),
+            agents: Agents::new(self.cli_agent, Some(settings.clone())),
             remotes,
-            remotes_file: Some(remotes_file),
+            settings: Some(settings.clone()),
             sessions: Arc::new(self.sessions.clone()),
             platform: Rc::new(platform.clone()),
             storage,
@@ -300,7 +304,8 @@ impl DesktopHarnessBuilder {
             platform,
             connector: self.connector,
             sessions: self.sessions,
-            remotes_dir,
+            settings_file: settings,
+            _home: home,
             runtime: Some(runtime),
             _entered: entered,
         };
@@ -603,8 +608,16 @@ impl DesktopHarness {
         self.connector.remotes()
     }
 
-    pub fn remotes_file(&self) -> PathBuf {
-        self.remotes_dir.path().join("remotes.json")
+    pub fn settings_file(&self) -> PathBuf {
+        self.settings_file.path().to_path_buf()
+    }
+
+    pub fn preferences(&self) -> Preferences {
+        self.app.preferences()
+    }
+
+    pub fn participant(&self) -> Participant {
+        self.app.participant()
     }
 
     pub fn history(&self) -> History {

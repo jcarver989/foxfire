@@ -1,48 +1,22 @@
 use crate::tasks::{blocking, spawn_in};
 use clankerdiff_remote::Remotes;
-use foxfire_core::fs::write_atomic;
+use foxfire_core::settings::SettingsFile;
 use rouge::reactive::{Scope, Signal, Stored, signal, sleep, stored};
-use std::fs;
-use std::io;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use thiserror::Error;
 
 pub use clankerdiff_remote::{
-    Acp, Action, Channel, Instance, InstanceState, Inventory, Lifecycle, RemoteSpec, RemotesFile, default_file,
-    short_id,
+    Acp, Action, Channel, Instance, InstanceState, Inventory, Lifecycle, RemoteSpec, short_id,
 };
 
 pub const EXPIRY_WARNING: Duration = Duration::from_mins(10);
 
-/// What an empty or missing remotes file is edited from.
-pub const STARTER: &str = "{\n  \"remotes\": []\n}\n";
-
-/// Why the remotes file could not be read or saved.
-#[derive(Debug, Error)]
-pub enum RemotesFileError {
-    #[error("there is no remotes file")]
-    NoFile,
-    #[error("could not read {}: {source}", path.display())]
-    Read { path: PathBuf, source: io::Error },
-    #[error(transparent)]
-    Invalid(#[from] serde_json::Error),
-    #[error("{} changed since it was opened", path.display())]
-    Changed { path: PathBuf, current: String },
-    #[error("could not write {}: {source}", path.display())]
-    Write { path: PathBuf, source: io::Error },
-}
-
-/// Checks that `text` describes remotes the way the remotes file must.
-pub fn parse(text: &str) -> Result<RemotesFile, RemotesFileError> {
-    Ok(serde_json::from_str(text)?)
-}
+pub const REMOTES_SECTION: &str = "remotes";
 
 #[derive(Clone, Copy)]
 pub struct Fleet {
     remotes: Stored<Arc<dyn Remotes>>,
-    file: Stored<Option<PathBuf>>,
+    settings: Stored<Option<SettingsFile>>,
     state: Signal<FleetState>,
     scope: Scope,
 }
@@ -67,10 +41,10 @@ pub fn time_left_label(left: Duration) -> String {
 }
 
 impl Fleet {
-    pub fn new(remotes: Arc<dyn Remotes>, file: Option<PathBuf>) -> Self {
+    pub fn new(remotes: Arc<dyn Remotes>, settings: Option<SettingsFile>) -> Self {
         let fleet = Self {
             remotes: stored(remotes),
-            file: stored(file),
+            settings: stored(settings),
             state: signal(FleetState { inventory: Inventory::new(Vec::new()), file_problem: None }),
             scope: Scope::new(),
         };
@@ -90,10 +64,6 @@ impl Fleet {
         fleet
     }
 
-    pub fn file(&self) -> Option<PathBuf> {
-        self.file.get()
-    }
-
     pub fn file_problem(&self) -> Option<String> {
         self.state.with(|state| state.file_problem.clone())
     }
@@ -110,12 +80,14 @@ impl Fleet {
     }
 
     pub fn reload(&self) {
-        let read = self.file.with(|file| file.as_deref().map(RemotesFile::read).transpose());
+        let read = self.settings.with(|settings| {
+            settings.as_ref().map(|settings| settings.read::<Vec<RemoteSpec>>(REMOTES_SECTION)).transpose()
+        });
         self.state.update(|state| match read {
-            Ok(file) => {
+            Ok(remotes) => {
                 state.file_problem = None;
                 let remotes: Vec<RemoteSpec> =
-                    file.unwrap_or_default().remotes.into_iter().filter(|remote| remote.acp.is_some()).collect();
+                    remotes.unwrap_or_default().into_iter().filter(|remote| remote.acp.is_some()).collect();
                 if remotes != state.inventory.remotes() {
                     state.inventory.set_remotes(remotes);
                 }
@@ -126,32 +98,6 @@ impl Fleet {
             }
         });
         self.refresh();
-    }
-
-    /// The remotes file's text, or [`STARTER`] when there is no file yet.
-    pub fn source(&self) -> Result<String, RemotesFileError> {
-        let path = self.file().ok_or(RemotesFileError::NoFile)?;
-        match fs::read_to_string(&path) {
-            Ok(text) => Ok(text),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(STARTER.to_owned()),
-            Err(source) => Err(RemotesFileError::Read { path, source }),
-        }
-    }
-
-    /// Replaces the remotes file with `text` and reloads the remotes from it.
-    ///
-    /// `opened` is the text the edit started from: if the file no longer holds it, nothing is written and
-    /// [`RemotesFileError::Changed`] carries what the file holds now.
-    pub fn save(&self, text: &str, opened: &str) -> Result<(), RemotesFileError> {
-        parse(text)?;
-        let current = self.source()?;
-        let path = self.file().ok_or(RemotesFileError::NoFile)?;
-        if current != opened {
-            return Err(RemotesFileError::Changed { path, current });
-        }
-        write_atomic(&path, text.as_bytes()).map_err(|source| RemotesFileError::Write { path, source })?;
-        self.reload();
-        Ok(())
     }
 
     pub fn refresh(&self) {

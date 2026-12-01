@@ -3,9 +3,10 @@ pub use agent_client_protocol::AcpAgentConfig as CommandLine;
 use crate::variables::{VarError, Vars};
 use agent_client_protocol::AcpAgent;
 use foxfire_acp::websocket::Endpoint;
-use foxfire_core::fs::{JsonFileError, read_json, write_json_atomic};
+use foxfire_core::fs::{JsonFileError, read_json};
+use foxfire_core::settings::SettingsFile;
 use rouge::reactive::{Signal, Stored, signal, stored};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -14,7 +15,8 @@ use std::str::FromStr;
 
 pub const AGENTS_FILE: &str = "acp.json";
 
-/// Added to the user's agents file the first time it is found on `PATH`.
+pub const AGENTS_SECTION: &str = "agents";
+
 pub const AUTO_ADDED_AGENT: KnownAgent = KnownAgent { name: "aether", command: "aether", args: &["acp"] };
 
 /// ACP agents offered for adding when a project has none.
@@ -25,11 +27,9 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     KnownAgent { name: "codex-acp", command: "codex-acp", args: &[] },
 ];
 
-/// The agents each project can start threads with: the one passed with `--agent`, then those of the user's file,
-/// then those of the project's own file.
 pub struct Agents {
     extra: Option<CommandLine>,
-    user_file: Option<PathBuf>,
+    settings: Option<SettingsFile>,
     catalogs: HashMap<PathBuf, Rc<AgentCatalog>>,
 }
 
@@ -87,14 +87,10 @@ pub enum AgentConfigError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AddAgentError {
-    #[error("there is no home directory to keep the agents file in")]
-    NoUserFile,
+    #[error("there is no home directory to keep the settings file in")]
+    NoSettingsFile,
     #[error(transparent)]
     File(#[from] JsonFileError),
-}
-
-pub fn default_agents_file() -> Option<PathBuf> {
-    foxfire_core::path::app_home("FOXFIRE_HOME", ".foxfire").map(|home| home.join("desktop").join(AGENTS_FILE))
 }
 
 pub fn project_agents_file(project: &Path) -> PathBuf {
@@ -103,31 +99,30 @@ pub fn project_agents_file(project: &Path) -> PathBuf {
 
 impl Agents {
     /// `extra` is offered first in every project, under its program's name.
-    pub fn new(extra: Option<CommandLine>, user_file: Option<PathBuf>) -> Self {
-        Self { extra, user_file, catalogs: HashMap::new() }
+    pub fn new(extra: Option<CommandLine>, settings: Option<SettingsFile>) -> Self {
+        Self { extra, settings, catalogs: HashMap::new() }
     }
 
     pub fn catalog(&mut self, project: &Path) -> Rc<AgentCatalog> {
         if let Some(catalog) = self.catalogs.get(project) {
             return catalog.clone();
         }
-        let catalog = Rc::new(read_catalog(self.extra.as_ref(), self.user_file.as_deref(), project));
+        let catalog = Rc::new(read_catalog(self.extra.as_ref(), self.settings.as_ref(), project));
         self.catalogs.insert(project.to_path_buf(), catalog.clone());
         catalog
     }
 
-    pub fn user_file(&self) -> Option<&Path> {
-        self.user_file.as_deref()
+    pub fn settings(&self) -> Option<&SettingsFile> {
+        self.settings.as_ref()
     }
 
-    /// Writes `agent` into the user's agents file, keeping an entry of the same name the user already has.
     pub fn add(&mut self, agent: KnownAgent) -> Result<(), AddAgentError> {
-        let file = self.user_file.as_deref().ok_or(AddAgentError::NoUserFile)?;
-        let mut config = read_json::<UserFile>(file)?.unwrap_or_default();
-        if !config.agents.contains_key(agent.name) {
+        let settings = self.settings.as_ref().ok_or(AddAgentError::NoSettingsFile)?;
+        let mut agents = settings.read::<Map<String, Value>>(AGENTS_SECTION)?;
+        if !agents.contains_key(agent.name) {
             let entry = json!({ "type": "stdio", "command": agent.command, "args": agent.args });
-            config.agents.insert(agent.name.to_owned(), entry);
-            write_json_atomic(file, &config)?;
+            agents.insert(agent.name.to_owned(), entry);
+            settings.write(AGENTS_SECTION, &agents)?;
         }
         self.reload();
         Ok(())
@@ -158,8 +153,8 @@ impl Catalogs {
         self.revision.get()
     }
 
-    pub fn user_file(&self) -> Option<PathBuf> {
-        self.agents.with(|agents| agents.user_file().map(Path::to_path_buf))
+    pub fn settings(&self) -> Option<SettingsFile> {
+        self.agents.with(|agents| agents.settings().cloned())
     }
 
     pub fn add(&self, agent: KnownAgent) -> Result<(), AddAgentError> {
@@ -236,15 +231,6 @@ struct AcpConfig {
     agents: BTreeMap<String, AgentConfig>,
 }
 
-/// The user's agents file as written back, keeping whatever else it holds.
-#[derive(Default, Serialize, Deserialize)]
-struct UserFile {
-    #[serde(default)]
-    agents: Map<String, Value>,
-    #[serde(flatten)]
-    rest: Map<String, Value>,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EndpointFields {
@@ -253,14 +239,17 @@ struct EndpointFields {
     endpoint: Option<CommandLine>,
 }
 
-fn read_catalog(extra: Option<&CommandLine>, user_file: Option<&Path>, project: &Path) -> AgentCatalog {
+fn read_catalog(extra: Option<&CommandLine>, settings: Option<&SettingsFile>, project: &Path) -> AgentCatalog {
+    let users = settings.map(|settings| settings.read::<BTreeMap<String, AgentConfig>>(AGENTS_SECTION));
+    let projects =
+        read_json::<AcpConfig>(&project_agents_file(project)).map(|config| config.unwrap_or_default().agents);
     let mut configs = BTreeMap::new();
     let mut problems = Vec::new();
-    for file in user_file.map(Path::to_path_buf).into_iter().chain([project_agents_file(project)]) {
-        match read_json::<AcpConfig>(&file) {
-            Ok(config) => configs.extend(config.unwrap_or_default().agents),
+    for read in users.into_iter().chain([projects]) {
+        match read {
+            Ok(agents) => configs.extend(agents),
             Err(error) => {
-                tracing::warn!(%error, "leaving out the agents of a file that cannot be read");
+                tracing::warn!(%error, "leaving out agents that cannot be read");
                 problems.push(error);
             }
         }

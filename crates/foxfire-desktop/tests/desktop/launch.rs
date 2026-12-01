@@ -70,6 +70,7 @@ fn a_last_selected_session_missing_from_history_is_not_resumed() -> TestResult {
 fn launch(state: &Path) -> DesktopHarness {
     DesktopHarnessBuilder::default()
         .state_dir(state)
+        .settings_file(state.join("settings.json"))
         .agent("/alpha", replying("fresh-session", "unused"))
         .script("/alpha", FakeAgent::default().replay_message("saved", "an earlier answer"))
         .script("/alpha", FakeAgent::default().replay_message("saved", "an earlier answer"))

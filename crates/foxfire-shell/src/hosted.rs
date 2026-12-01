@@ -84,7 +84,7 @@ fn shell_view(storage: Rc<dyn Storage>, source: impl Fn() -> Threads + 'static) 
         reduced_motion: None,
         interface_size: None,
         display_name: None,
-        edit_remotes: None,
+        edit_file: None,
     };
     show(move || ready.get(), move || HostedApp::new(source(), model, toasts).view())
 }

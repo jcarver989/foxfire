@@ -8,11 +8,12 @@ mod file_picker;
 pub mod history;
 mod menus;
 pub mod platform;
+pub mod preferences;
 pub mod registry;
 pub mod remotes;
-mod remotes_editor;
 pub mod sessions;
 mod settings;
+mod settings_editor;
 pub mod sidebar;
 pub mod target;
 mod tasks;
@@ -37,10 +38,11 @@ pub use clankerdiff_ui_core::{AppearanceMode, ThemePreference};
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub use ui::ActiveReviewTheme;
 
-use agents::{Agents, default_agents_file};
+use agents::Agents;
 use clankerdiff_remote::{CommandRemotes, Remotes};
 use cli::Cli;
 use clock::SystemClock;
+use foxfire_core::settings::SettingsFile;
 use platform::SystemPlatform;
 use registry::{State, WindowSize, default_state_dir, saved_in};
 use rouge::persist::{FileStorage, MemoryStorage, Storage};
@@ -61,6 +63,7 @@ pub fn run(cli: Cli) {
         .enable_all()
         .build()
         .expect("failed to start the desktop Tokio runtime");
+    let settings = SettingsFile::user();
     let (storage, saved): (Rc<dyn Storage>, State) = if let Some(dir) = default_state_dir() {
         let saved = saved_in(&dir);
         (Rc::new(FileStorage::new(dir)), saved)
@@ -75,9 +78,9 @@ pub fn run(cli: Cli) {
         sessions: Arc::new(AcpSessions::new(connector.clone())),
         connector,
         clock: Arc::new(SystemClock),
-        agents: Agents::new(cli.agent, default_agents_file()),
+        agents: Agents::new(cli.agent, settings.clone()),
         remotes,
-        remotes_file: remotes::default_file(),
+        settings,
         platform: Rc::new(SystemPlatform),
         storage,
         saved,

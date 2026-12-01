@@ -193,7 +193,7 @@ fn a_remote_whose_instances_cannot_be_listed_says_why() {
 fn a_remotes_file_that_cannot_be_read_says_why_and_keeps_the_remotes() {
     let mut harness = patchwave(0).build();
 
-    fs::write(harness.remotes_file(), "{ not json").unwrap();
+    fs::write(harness.settings_file(), "{ not json").unwrap();
     harness.deactivate();
     harness.activate();
 

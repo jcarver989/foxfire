@@ -153,7 +153,7 @@ fn the_tray_follows_reduced_motion_chosen_after_the_thread_was_built() -> TestRe
         .motion(MotionScale::Full)
         .agent("/alpha", replying("fresh", "unused"))
         .start("/alpha");
-    harness.registry().update(|state| state.reduced_motion = true);
+    harness.preferences().update(|settings| settings.reduced_motion = true);
     harness.advance();
     harness.ui().run(2.0);
 

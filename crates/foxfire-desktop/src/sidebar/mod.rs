@@ -3,8 +3,8 @@ mod row;
 
 pub(crate) use listing::{SwitcherEntry, project_name};
 
-use crate::agents::{AGENTS_FILE, AgentProfile, Catalogs, KNOWN_AGENTS, KnownAgent};
-use crate::app::{EditRemotes, OpenSettings, OpenThreadSwitcher, SETTINGS_KEYS, SWITCHER_KEYS, chord};
+use crate::agents::{AGENTS_SECTION, AgentProfile, Catalogs, KNOWN_AGENTS, KnownAgent};
+use crate::app::{EditSettingsFile, OpenSettings, OpenThreadSwitcher, SETTINGS_KEYS, SWITCHER_KEYS, chord};
 use crate::clock::Clock;
 use crate::history::git_root;
 use crate::platform::{PathPrompt, Platform};
@@ -18,7 +18,6 @@ use crate::ui::{
     IconName, ListRow, MenuItem, NoticeTone, Toasts, UiStyles, cloud_section, context_menu, dispatch, icon_button,
     icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
 };
-use foxfire_core::fs::write_json_atomic;
 use listing::{Listing, RemoteSection, Row, Section};
 use rouge::core::{
     AnyView, Color, Div, DragPhase, IntoProp, Path as IconPath, Point, PointerButton, Role, Styled, View, div, dynamic,
@@ -160,17 +159,25 @@ impl Sidebar {
         }
     }
 
-    fn open_agents_file(self) {
-        let Some(file) = self.agents.user_file() else {
+    fn define_agent(self) {
+        let Some(settings) = self.agents.settings() else {
             return;
         };
-        if !file.exists()
-            && let Err(error) = write_json_atomic(&file, &json!({ "agents": {} }))
-        {
-            tracing::warn!(%error, "could not create the agents file");
-            return;
+        let added = settings.update(|sections| {
+            sections.entry(AGENTS_SECTION).or_insert_with(|| json!({}));
+        });
+        if let Err(error) = added {
+            tracing::warn!(%error, "could not give the settings file a place for agents");
         }
-        self.open_path(&file);
+        dispatch(EditSettingsFile);
+    }
+
+    fn open_problem(self, file: &Path) {
+        if self.agents.settings().is_some_and(|settings| settings.path() == file) {
+            dispatch(EditSettingsFile);
+        } else {
+            self.open_path(file);
+        }
     }
 
     fn new_thread_with(self, root: PathBuf, agent: AgentProfile) {
@@ -377,7 +384,7 @@ impl Sidebar {
         let discovered = catalog.agents().is_empty().then(|| self.discovered_agents(root)).into_iter().flatten();
         let problems = catalog.problems().iter().enumerate().map(|(index, problem)| {
             let file = problem.path().to_path_buf();
-            MenuItem::callback(problem.to_string(), move || self.open_path(&file))
+            MenuItem::callback(problem.to_string(), move || self.open_problem(&file))
                 .id(format!("new-thread-problem-{index}"))
                 .icon(IconName::CircleX)
         });
@@ -404,9 +411,9 @@ impl Sidebar {
                     .id(format!("new-thread-add-{}", agent.name))
                     .icon(IconName::Plus)
             });
-        let edit = self.agents.user_file().map(|_| {
-            MenuItem::callback(format!("Define an agent in {AGENTS_FILE}…"), move || self.open_agents_file())
-                .id("new-thread-open-agents-file")
+        let edit = self.agents.settings().map(|_| {
+            MenuItem::callback("Define an agent in settings.json…", move || self.define_agent())
+                .id("new-thread-define-agent")
                 .icon(IconName::FileText)
         });
         found.chain(edit).collect()
@@ -505,16 +512,12 @@ impl Sidebar {
         let refresh = MenuItem::callback("Refresh", move || fleet.refresh())
             .id("menu-refresh-instances")
             .icon(IconName::RotateCw);
-        let files = fleet.file().map(|file| {
-            let edit = MenuItem::callback("Edit remotes…", || dispatch(EditRemotes))
+        let edit = self.agents.settings().map(|_| {
+            MenuItem::callback("Edit remotes in settings.json…", || dispatch(EditSettingsFile))
                 .id("menu-edit-remotes")
-                .icon(IconName::Pencil);
-            let open = MenuItem::callback("Open remotes.json", move || self.open_path(&file))
-                .id("menu-open-remotes-file")
-                .icon(IconName::FileText);
-            [edit, open]
+                .icon(IconName::Pencil)
         });
-        std::iter::once(refresh).chain(files.into_iter().flatten()).collect()
+        std::iter::once(refresh).chain(edit).collect()
     }
 
     fn open_path(self, path: &Path) {

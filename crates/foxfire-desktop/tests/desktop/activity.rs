@@ -199,7 +199,7 @@ fn suppressed_milestones_are_not_replayed_when_activity_becomes_visible_again() 
         turn.update(plan("plan", vec![entry("Tests", acp::PlanEntryStatus::InProgress)]));
         harness.run_until_painted("plan-toggle");
         match suppression {
-            "reduced" => harness.registry().update(|state| state.reduced_motion = true),
+            "reduced" => harness.preferences().update(|settings| settings.reduced_motion = true),
             "inactive" => harness.deactivate(),
             "clipped" => harness.resize(0.0, 0.0),
             _ => harness.press("secondary-2"),
@@ -217,7 +217,7 @@ fn suppressed_milestones_are_not_replayed_when_activity_becomes_visible_again() 
         });
         assert!(harness.bounds("activity-milestone").is_none(), "{suppression} suppresses the cue");
         match suppression {
-            "reduced" => harness.registry().update(|state| state.reduced_motion = false),
+            "reduced" => harness.preferences().update(|settings| settings.reduced_motion = false),
             "inactive" => harness.activate(),
             "clipped" => harness.resize(900.0, 600.0),
             _ => harness.press("secondary-1"),

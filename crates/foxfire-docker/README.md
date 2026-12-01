@@ -19,7 +19,7 @@ Runs Foxfire Cloud threads in containers on your machine's Docker engine (Docker
    cd ~/code/rouge && foxfire-docker warm rouge --foxfire ~/code/foxfire
    ```
 
-4. Merge the entries from [`config/remotes.example.json`](config/remotes.example.json) into `~/.config/clanker/remotes.json`; don't overwrite the file. Each entry is the whole configuration for one project:
+4. Add the entries from [`config/remotes.example.json`](config/remotes.example.json) to the `remotes` list in `~/.foxfire/settings.json`, for example from the desktop's Settings under **Edit settings.json…**; keep the rest of the file. Each entry is the whole configuration for one project:
    - `name` is the project's name. It labels the project's containers and names its refs.
    - `dir` is the host checkout. It supplies the upstream URL and your Git credentials, and receives exports.
    - `PATH` matters, because apps launched from the Dock don't inherit your shell's `PATH`, and the helper needs `docker` and `git`.

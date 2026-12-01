@@ -216,7 +216,7 @@ fn a_long_prompt_ends_with_the_reading_column_and_stays_out_of_its_first_column(
 fn the_sidebar_slides_back_in_unless_motion_is_reduced() -> Result<(), TestError> {
     for reduced in [false, true] {
         let mut harness = DesktopHarnessBuilder::default().motion(MotionScale::Full).build();
-        harness.registry().update(|state| state.reduced_motion = reduced);
+        harness.preferences().update(|settings| settings.reduced_motion = reduced);
         harness.press("secondary-b");
         harness.ui().run(1.0);
 

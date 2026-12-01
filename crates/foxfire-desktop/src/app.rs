@@ -4,11 +4,12 @@ use crate::clock::Clock;
 use crate::file_picker::file_picker;
 use crate::history::History;
 use crate::platform::{Notification, Platform};
+use crate::preferences::Preferences;
 use crate::registry::{Registry, State, WindowSize};
 use crate::remotes::Fleet;
-use crate::remotes_editor::remotes_editor;
 use crate::sessions::{SessionKey, SessionSource};
 use crate::settings::settings;
+use crate::settings_editor::{EditorActions, settings_editor};
 use crate::sidebar::{Sidebar, SwitcherEntry};
 use crate::target::AgentConnector;
 use crate::tasks::spawn_in;
@@ -22,6 +23,8 @@ use crate::ui::{
 use clankerdiff_core::RepoPath;
 use clankerdiff_remote::Remotes;
 use clankerdiff_rouge::ReviewHandle;
+use foxfire_acp::chat::Participant;
+use foxfire_core::settings::SettingsFile;
 use foxfire_shell::install;
 use foxfire_shell::workspace::ThreadTab;
 use rouge::core::{
@@ -50,7 +53,7 @@ pub struct OpenFile;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OpenSettings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct EditRemotes;
+pub(crate) struct EditSettingsFile;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewThread;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +68,7 @@ pub struct DesktopConfig {
     pub clock: Arc<dyn Clock>,
     pub agents: Agents,
     pub remotes: Arc<dyn Remotes>,
-    pub remotes_file: Option<PathBuf>,
+    pub settings: Option<SettingsFile>,
     pub sessions: Arc<dyn SessionSource>,
     pub platform: Rc<dyn Platform>,
     pub storage: Rc<dyn Storage>,
@@ -80,6 +83,8 @@ pub struct DesktopApp {
     threads: ThreadManager,
     history: History,
     registry: Registry,
+    preferences: Preferences,
+    settings: Stored<Option<SettingsFile>>,
     agents: Catalogs,
     fleet: Fleet,
     sidebar: Sidebar,
@@ -99,7 +104,7 @@ enum Modal {
     Switcher(Rc<[SwitcherEntry]>),
     Files(Thread),
     Settings,
-    Remotes,
+    SettingsFile,
 }
 
 pub(crate) const NEW_THREAD_KEYS: &str = "secondary-n";
@@ -120,7 +125,7 @@ impl DesktopApp {
             clock,
             agents,
             remotes,
-            remotes_file,
+            settings,
             sessions,
             platform,
             storage,
@@ -130,44 +135,52 @@ impl DesktopApp {
         install();
         let toasts = Toasts::install();
         let registry = Registry::restore(saved, storage);
-        let preference = memo(move || registry.with(|state| state.theme.clone()));
+        let preferences = Preferences::load(settings.clone());
+        let preference = memo(move || preferences.with(|settings| settings.theme.clone()));
         let active = ActiveReviewTheme::install(preference.get_untracked().theme(appearance().get_untracked()));
         effect(move || ThemeSet::default().apply(&preference.get(), active));
-        let activity = ActivityMotion::install(registry.with_untracked(|state| state.reduced_motion));
-        effect(move || activity.set_reduced(registry.with(|state| state.reduced_motion)));
+        let activity = ActivityMotion::install(preferences.with_untracked(|settings| settings.reduced_motion));
+        effect(move || activity.set_reduced(preferences.with(|settings| settings.reduced_motion)));
         // The setting only ever takes motion away, so a window built without it stays still.
         let inherited = MotionScale::current();
         let scale = inherited.provide();
         effect(move || {
-            let reduced = registry.with(|state| state.reduced_motion);
+            let reduced = preferences.with(|settings| settings.reduced_motion);
             scale.set_if_changed(if reduced { MotionScale::None } else { inherited });
         });
         let size = InterfaceSize::install(interface_size);
-        if let Some(saved) = registry.with(|state| state.interface_size) {
-            size.set(saved);
-        }
+        effect(move || {
+            let chosen = preferences.with(|settings| settings.interface_size).unwrap_or(interface_size);
+            untrack(|| {
+                if (size.committed() - chosen).abs() >= 0.5 {
+                    size.set(chosen);
+                }
+            });
+        });
         effect(move || {
             let committed = size.committed();
             untrack(|| {
-                registry.update(|state| {
-                    state.interface_size = ((committed - interface_size).abs() >= 0.5).then_some(committed);
+                preferences.update(|settings| {
+                    settings.interface_size = ((committed - interface_size).abs() >= 0.5).then_some(committed);
                 });
             });
         });
         registry.update(State::identify);
-        let participant = memo(move || registry.participant());
+        let participant = memo(move || participant(registry, preferences));
         let identified = connector.clone();
         effect(move || identified.identify(participant.get()));
         let agents = Catalogs::new(auto_add_agent(agents, platform.as_ref(), registry));
         let threads = ThreadManager::new(connector, agents, clock.clone());
         let history = History::new(sessions);
-        let fleet = Fleet::new(remotes, remotes_file);
+        let fleet = Fleet::new(remotes, settings.clone());
         let platform = stored(platform);
         let sidebar = Sidebar::new(threads, registry, agents, fleet, clock.clone(), platform);
         let app = Self {
             threads,
             history,
             registry,
+            preferences,
+            settings: stored(settings),
             agents,
             fleet,
             sidebar,
@@ -210,6 +223,14 @@ impl DesktopApp {
         self.fleet
     }
 
+    pub fn preferences(&self) -> Preferences {
+        self.preferences
+    }
+
+    pub fn participant(&self) -> Participant {
+        participant(self.registry, self.preferences)
+    }
+
     pub fn diff_review(&self, thread: Thread) -> Option<ReviewHandle> {
         let view = self.views.with(|views| views.get(&thread.number()).map(|(_, view)| *view))?;
         view.files().review()
@@ -250,7 +271,7 @@ impl DesktopApp {
             .on_action(move |_: &SelectPreviousThread| self.step_selection(-1))
             .on_action(move |_: &OpenThreadSwitcher| self.open_switcher())
             .on_action(move |_: &OpenSettings| self.present(Modal::Settings))
-            .on_action(move |_: &EditRemotes| self.edit_remotes())
+            .on_action(move |_: &EditSettingsFile| self.edit_settings_file())
             .on_action(move |_: &ShowChat| self.show_tab(ThreadTab::Chat))
             .on_action(move |_: &ShowFiles| self.show_tab(ThreadTab::Files))
             .on_action(move |_: &OpenFile| self.open_file_picker())
@@ -267,8 +288,7 @@ impl DesktopApp {
             untrack(|| {
                 threads.set_window_active(active);
                 if active && !first.replace(false) {
-                    self.agents.reload();
-                    self.fleet.reload();
+                    self.reload_settings();
                 }
             });
         });
@@ -455,10 +475,17 @@ impl DesktopApp {
         }
     }
 
-    fn edit_remotes(self) {
-        if self.fleet.file().is_some() && self.modal.with(|modal| matches!(modal, None | Some(Modal::Settings))) {
-            self.modal.set(Some(Modal::Remotes));
+    fn edit_settings_file(self) {
+        let editable = self.settings.with(Option::is_some);
+        if editable && self.modal.with(|modal| matches!(modal, None | Some(Modal::Settings))) {
+            self.modal.set(Some(Modal::SettingsFile));
         }
+    }
+
+    fn reload_settings(self) {
+        self.preferences.reload();
+        self.agents.reload();
+        self.fleet.reload();
     }
 
     fn close_modal(self) {
@@ -519,15 +546,29 @@ impl DesktopApp {
             })
             .into_any(),
             Modal::Settings => {
-                let edit_remotes = self.fleet.file().map(|_| Callback::from(move || self.edit_remotes()));
-                settings(self.registry, edit_remotes, move || self.close_modal()).into_any()
+                let edit_file =
+                    self.settings.with(Option::is_some).then(|| Callback::from(move || self.edit_settings_file()));
+                settings(self.preferences, edit_file, move || self.close_modal()).into_any()
             }
-            Modal::Remotes => remotes_editor(self.fleet, move || self.close_modal()),
+            Modal::SettingsFile => {
+                let Some(file) = self.settings.get() else { return ().into_any() };
+                let path = file.path().display().to_string();
+                let actions = EditorActions {
+                    saved: Callback::from(move || self.reload_settings()),
+                    open_elsewhere: Callback::from(move || self.platform.with(|platform| platform.open(&path))),
+                    close: Callback::from(move || self.close_modal()),
+                };
+                settings_editor(file, actions)
+            }
         }
     }
 }
 
 pub(crate) use foxfire_ui::ui::chord;
+
+fn participant(registry: Registry, preferences: Preferences) -> Participant {
+    Participant { id: registry.participant_id(), name: preferences.with(|settings| settings.display_name.clone()) }
+}
 
 fn auto_add_agent(mut agents: Agents, platform: &dyn Platform, registry: Registry) -> Agents {
     let name = AUTO_ADDED_AGENT.name;

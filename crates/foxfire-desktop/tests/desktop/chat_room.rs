@@ -18,7 +18,7 @@ fn a_shared_thread_introduces_the_user_and_opens_the_room_beside_it() {
     harness.run_until_painted("chat-room-panel");
     let introduced = ClientMeta::from_meta(harness.next(&mut requests.initialize).meta.as_ref()).participant;
     let introduced = introduced.filter(|participant| !participant.name.is_empty());
-    assert_eq!(introduced.map(|participant| participant.id), Some(harness.registry().participant().id));
+    assert_eq!(introduced.map(|participant| participant.id), Some(harness.participant().id));
     assert!(harness.bounds("thread-row-0-people").is_some());
 
     let room = harness.bounds("chat-room-resizable").unwrap_or_default();

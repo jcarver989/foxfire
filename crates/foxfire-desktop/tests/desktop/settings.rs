@@ -1,9 +1,12 @@
+use foxfire_core::settings::SettingsFile;
 use foxfire_desktop::AppearanceMode;
-use foxfire_desktop::registry::STATE_FILE;
+use foxfire_desktop::preferences::{DESKTOP_SECTION, DesktopSettings};
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use rouge::core::Point;
 use rouge::core::testing::TestError;
 use rouge::widgets::tokens::MotionScale;
+use serde_json::json;
+use std::error::Error;
 use std::fs;
 
 #[test]
@@ -21,7 +24,7 @@ fn the_shortcut_opens_settings_and_escape_closes_it() {
 fn reduced_motion_stills_the_panels_opened_after_it_as_well_as_the_activity_marks() -> Result<(), TestError> {
     for reduced in [false, true] {
         let mut harness = DesktopHarnessBuilder::default().motion(MotionScale::Full).build();
-        harness.registry().update(|state| state.reduced_motion = reduced);
+        harness.preferences().update(|settings| settings.reduced_motion = reduced);
         harness.advance();
 
         harness.press("secondary-,");
@@ -65,11 +68,11 @@ fn the_display_name_can_be_cleared() -> Result<(), TestError> {
     harness.press("secondary-,");
     harness.click("display-name")?;
     harness.type_text("J");
-    assert_eq!(harness.registry().participant().name, "J");
+    assert_eq!(harness.participant().name, "J");
     harness.press("backspace");
-    assert_eq!(harness.registry().participant().name, "");
+    assert_eq!(harness.participant().name, "");
     harness.type_text("Maya");
-    assert_eq!(harness.registry().participant().name, "Maya");
+    assert_eq!(harness.participant().name, "Maya");
     Ok(())
 }
 
@@ -180,50 +183,75 @@ fn saving_the_dark_theme_while_the_app_looks_light_keeps_it_light() {
 }
 
 #[test]
-fn the_app_starts_with_the_saved_theme() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = r#"{ "theme": { "mode": "dark", "pair": { "dark": "nord" } } }"#;
-    fs::write(dir.path().join(STATE_FILE), state).unwrap();
+fn the_app_starts_with_the_saved_theme() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let settings = dir.path().join("settings.json");
+    fs::write(
+        &settings,
+        json!({ "desktop": { "theme": { "mode": "dark", "pair": { "dark": "nord" } } } }).to_string(),
+    )?;
 
-    let mut harness = DesktopHarnessBuilder::default().state_dir(dir.path()).build();
+    let mut harness = DesktopHarnessBuilder::default().settings_file(&settings).build();
 
     assert_eq!(theme_id(&mut harness), "nord");
+    Ok(())
+}
+
+#[test]
+fn a_desktop_section_that_cannot_be_read_is_not_written_over() -> Result<(), Box<dyn Error>> {
+    let home = tempfile::tempdir()?;
+    let settings = home.path().join("settings.json");
+    let broken = json!({ "desktop": { "reducedMotoin": true } }).to_string();
+    fs::write(&settings, &broken)?;
+    let mut harness = DesktopHarnessBuilder::default().settings_file(&settings).build();
+
+    harness.press("secondary-,");
+    harness.click("reduce-motion")?;
+
+    assert_eq!(fs::read_to_string(&settings)?, broken);
+    Ok(())
 }
 
 #[test]
 fn reduced_motion_is_live_and_remembered_after_restart() {
     let dir = tempfile::tempdir().unwrap();
+    let settings = dir.path().join("settings.json");
     let (agent, mut requests) = foxfire_acp::testing::FakeAgent::new("alpha-session").capture();
     let (mut harness, thread) =
-        DesktopHarnessBuilder::default().state_dir(dir.path()).agent("/alpha", agent).start("/alpha");
+        DesktopHarnessBuilder::default().settings_file(&settings).agent("/alpha", agent).start("/alpha");
     let _turn = harness.start_turn(thread, &mut requests, "work");
     harness.press("secondary-,");
     harness.click("reduce-motion").unwrap();
     harness.press("escape");
     harness.ui().run(2.0);
 
-    assert!(harness.registry().with(|state| state.reduced_motion));
+    assert!(harness.preferences().with(|settings| settings.reduced_motion));
     assert!(!harness.ui().is_animating());
     assert!(harness.bounds("activity").is_some(), "reduced motion retains the activity indication");
     harness.quit();
 
-    let mut harness = DesktopHarnessBuilder::default().state_dir(dir.path()).build();
-    assert!(harness.registry().with(|state| state.reduced_motion));
+    let mut harness = DesktopHarnessBuilder::default().settings_file(&settings).build();
+    assert!(harness.preferences().with(|settings| settings.reduced_motion));
     harness.press("secondary-,");
     harness.click("reduce-motion").unwrap();
-    assert!(!harness.registry().with(|state| state.reduced_motion));
+    assert!(!harness.preferences().with(|settings| settings.reduced_motion));
 }
 
 fn theme_id(harness: &mut DesktopHarness) -> String {
     harness.theme().id().to_string()
 }
 
+fn saved(harness: &DesktopHarness) -> DesktopSettings {
+    SettingsFile::new(harness.settings_file()).read(DESKTOP_SECTION).expect("the desktop settings are readable")
+}
+
 fn saved_mode(harness: &DesktopHarness) -> AppearanceMode {
-    harness.registry().with(|state| state.theme.mode)
+    saved(harness).theme.mode
 }
 
 fn saved_pair(harness: &DesktopHarness) -> (String, String) {
-    harness.registry().with(|state| (state.theme.pair.light.clone(), state.theme.pair.dark.clone()))
+    let theme = saved(harness).theme;
+    (theme.pair.light, theme.pair.dark)
 }
 
 fn click_scrim(harness: &mut DesktopHarness, backdrop: &str) {

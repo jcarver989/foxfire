@@ -1,6 +1,7 @@
 use crate::support::{replying, write_agents_file};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_core::fs::JsonFileError;
+use foxfire_core::settings::SettingsFile;
 use foxfire_desktop::agents::{
     AgentCatalog, AgentTransport, Agents, CommandLine, EndpointSource, KNOWN_AGENTS, KnownAgent, project_agents_file,
 };
@@ -60,7 +61,7 @@ fn the_agent_passed_on_the_command_line_comes_first_named_after_its_program() {
 #[test]
 fn a_project_agent_replaces_the_users_of_the_same_name() {
     let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let user_file = home.path().join("acp.json");
+    let user_file = home.path().join("settings.json");
     fs::write(
         &user_file,
         json!({ "agents": {
@@ -91,7 +92,7 @@ fn a_project_agent_replaces_the_users_of_the_same_name() {
 #[test]
 fn adding_an_agent_writes_it_to_the_users_file_beside_what_it_already_holds() {
     let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let user_file = home.path().join("acp.json");
+    let user_file = home.path().join("settings.json");
     fs::write(&user_file, json!({ "agents": { "zed": { "type": "stdio", "command": "zed" } }, "x": 1 }).to_string())
         .unwrap();
     let mut agents = agents(Some(user_file.clone()));
@@ -115,7 +116,7 @@ fn adding_an_agent_writes_it_to_the_users_file_beside_what_it_already_holds() {
 #[test]
 fn adding_an_agent_the_user_already_defines_keeps_their_definition() {
     let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let user_file = home.path().join("acp.json");
+    let user_file = home.path().join("settings.json");
     fs::write(&user_file, json!({ "agents": { "gemini": { "type": "stdio", "command": "my-gemini" } } }).to_string())
         .unwrap();
     let mut agents = agents(Some(user_file));
@@ -131,7 +132,7 @@ fn adding_an_agent_the_user_already_defines_keeps_their_definition() {
 #[test]
 fn an_agent_is_not_written_over_a_users_file_that_cannot_be_read() {
     let home = tempfile::tempdir().unwrap();
-    let user_file = home.path().join("acp.json");
+    let user_file = home.path().join("settings.json");
     fs::write(&user_file, "{ not json").unwrap();
 
     assert!(agents(Some(user_file.clone())).add(known("gemini")).is_err());
@@ -351,16 +352,31 @@ fn a_project_without_agents_offers_those_found_on_path_and_starts_a_thread_with_
 }
 
 #[test]
-fn a_project_without_agents_offers_the_users_file_to_define_one_in() {
+fn a_project_without_agents_offers_the_settings_file_to_define_one_in() {
     let project = Project::new(&json!({}));
     let user_file = project.user_file();
     let mut harness = project.builder(&[]).build();
 
     harness.click("project-alpha-new-thread").unwrap();
-    harness.click("new-thread-open-agents-file").unwrap();
+    harness.click("new-thread-define-agent").unwrap();
 
-    assert_eq!(harness.platform().opened(), [user_file.display().to_string()]);
+    assert!(harness.bounds("settings-editor").is_some());
     assert_eq!(read_json(&user_file), json!({ "agents": {} }));
+}
+
+#[test]
+fn a_problem_with_the_users_agents_opens_the_settings_file_to_fix_it() {
+    let project = Project::new(&json!({}));
+    let user_file = project.user_file();
+    fs::create_dir_all(user_file.parent().expect("the user's file is in a home")).unwrap();
+    fs::write(&user_file, json!({ "agents": { "broken": { "type": "carrier-pigeon" } } }).to_string()).unwrap();
+    let mut harness = project.harness(&[]);
+
+    harness.click("project-alpha-new-thread").unwrap();
+    harness.click("new-thread-problem-0").unwrap();
+
+    assert!(harness.bounds("settings-editor").is_some());
+    assert_eq!(harness.platform().opened(), Vec::<String>::new());
 }
 
 struct Project {
@@ -378,7 +394,7 @@ impl Project {
     }
 
     fn user_file(&self) -> PathBuf {
-        self.dir.path().join("home").join("acp.json")
+        self.dir.path().join("home").join("settings.json")
     }
 
     fn harness(&self, sessions: &[&str]) -> DesktopHarness {
@@ -388,13 +404,13 @@ impl Project {
     /// A harness with only the agents of the files, and the user's file in a home of its own.
     fn builder(&self, sessions: &[&str]) -> DesktopHarnessBuilder {
         let builder =
-            DesktopHarnessBuilder::default().without_cli_agent().user_agents_file(self.user_file()).project(&self.root);
+            DesktopHarnessBuilder::default().without_cli_agent().settings_file(self.user_file()).project(&self.root);
         sessions.iter().fold(builder, |builder, session| builder.script(&self.root, replying(session, "hi")))
     }
 }
 
 fn agents(user_file: Option<PathBuf>) -> Agents {
-    Agents::new(None, user_file)
+    Agents::new(None, user_file.map(SettingsFile::new))
 }
 
 fn known(name: &str) -> KnownAgent {

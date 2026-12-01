@@ -1,5 +1,6 @@
 use clap::{CommandFactory, Parser};
-use foxfire_desktop::agents::{CommandLine, default_agents_file, project_agents_file};
+use foxfire_core::settings::SettingsFile;
+use foxfire_desktop::agents::{CommandLine, project_agents_file};
 use foxfire_desktop::branding::{APP_NAME, CLIENT_NAME};
 use foxfire_desktop::cli::Cli;
 use foxfire_desktop::registry::default_state_dir;
@@ -44,7 +45,7 @@ fn desktop_paths_use_the_foxfire_home() -> io::Result<()> {
     if let Some(home) = std::env::var_os(CHILD) {
         let desktop = Path::new(&home).join("desktop");
         assert_eq!(default_state_dir(), Some(desktop.clone()));
-        assert_eq!(default_agents_file(), Some(desktop.join("acp.json")));
+        assert_eq!(SettingsFile::user(), Some(SettingsFile::new(Path::new(&home).join("settings.json"))));
         return Ok(());
     }
 

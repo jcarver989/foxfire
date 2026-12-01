@@ -1,6 +1,4 @@
 use crate::sessions::SessionKey;
-use clankerdiff_ui_core::ThemePreference;
-use foxfire_acp::chat::Participant;
 use rouge::persist::Storage;
 use rouge::reactive::{Signal, effect, signal, spawn};
 use serde::{Deserialize, Serialize};
@@ -27,19 +25,14 @@ pub struct State {
     pub projects: Vec<PathBuf>,
     pub collapsed: HashSet<Collapsed>,
     pub last_agents: HashMap<PathBuf, String>,
-    /// Agents once added to the user's agents file on their own, so removing one keeps it out.
     pub auto_added_agents: HashSet<String>,
     pub archived: HashSet<SessionKey>,
     pub titles: HashMap<SessionKey, String>,
     pub window_size: Option<WindowSize>,
     pub last_selected: Option<SessionKey>,
-    pub interface_size: Option<f32>,
     pub sidebar_width: Option<f32>,
     pub sidebar_collapsed: bool,
-    pub theme: ThemePreference,
-    pub reduced_motion: bool,
     pub participant_id: String,
-    pub display_name: String,
     pub chat_room_width: Option<f32>,
 }
 
@@ -109,9 +102,8 @@ impl Registry {
         self.state.set_if_changed(next);
     }
 
-    /// Who the user is in a chat channel, without a name if they have not chosen one.
-    pub fn participant(&self) -> Participant {
-        self.with(|state| Participant { id: state.participant_id.clone(), name: state.display_name.clone() })
+    pub fn participant_id(&self) -> String {
+        self.with(|state| state.participant_id.clone())
     }
 }
 
