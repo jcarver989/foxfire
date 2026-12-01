@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.5...foxfire-desktop-v0.1.6) - 2026-12-01
+
+### Fixed
+
+- *(desktop)* satisfy the design-token style check
+- *(desktop)* adopt the login shell environment for macOS app launches
+
+### Other
+
+- *(release)* name each product's release and publish it complete
+
 ## [0.1.5](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.4...foxfire-desktop-v0.1.5) - 2026-12-01
 
 ### Added
