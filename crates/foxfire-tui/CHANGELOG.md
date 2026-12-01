@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.5...foxfire-tui-v0.1.6) - 2026-12-01
+
+### Added
+
+- *(settings)* introduce shared sectioned settings storage
+
 ## [0.1.5](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.4...foxfire-tui-v0.1.5) - 2026-12-01
 
 ### Added
