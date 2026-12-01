@@ -53,6 +53,8 @@ fn main() -> ExitCode {
             .macos(
                 Macos::new(GitHubReleases)
                     .package("foxfire-desktop")
+                    // The package also builds the `fake-acp-agent` test fixture.
+                    .binary("foxfire-desktop")
                     .id("dev.foxfire.desktop")
                     .icon("assets/app-icon-desktop.png")
                     .minimum_os("13.0")
