@@ -12,7 +12,7 @@ Run `cargo rouge doctor <target>` to check your local setup. Set `ROUGE_CHANNEL=
 
 ## iOS · TestFlight and App Store
 
-To run locally on an Apple Silicon Mac with Xcode selected and a compatible iOS simulator runtime installed, use `just ios-sim` (or `cargo rouge run ios`). Set `ROUGE_IOS_DEVICE` to a simulator name or UDID to override automatic selection. The simulator build does not need Apple credentials or any of the publishing setup below.
+To run locally on an Apple Silicon Mac with Xcode selected and a compatible iOS simulator runtime installed, use `mise run ios-sim` (or `cargo rouge run ios`). Set `ROUGE_IOS_DEVICE` to a simulator name or UDID to override automatic selection. The simulator build does not need Apple credentials or any of the publishing setup below.
 
 1. Configure an opaque 1024 × 1024 PNG icon (no alpha channel).
 2. Register your bundle ID in Apple Developer and create the app in App Store Connect.
@@ -30,7 +30,7 @@ Local build: `cargo rouge build ios`.
 
 ## Android · Google Play
 
-To run locally, use `just android-emulator` (or `cargo rouge run android`). It installs a debug build on a connected device, or boots an Android Virtual Device; set `ROUGE_ANDROID_DEVICE` to an AVD name or `adb` serial to choose one. The debug build needs none of the Play setup below.
+To run locally, use `cargo rouge run android`. It installs a debug build on a connected device, or boots an Android Virtual Device; set `ROUGE_ANDROID_DEVICE` to an AVD name or `adb` serial to choose one. The debug build needs none of the Play setup below.
 
 1. Create the app in Google Play Console, enroll in **Play App Signing**, and create an upload keystore.
 2. For the first upload, export `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_STORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, and `ANDROID_UPLOAD_KEY_PASSWORD` locally using that keystore. Run `cargo rouge setup android`, then `cargo rouge build android --channel production --build-number 1` (choose a higher unused number for an existing app). Manually upload `.rouge/out/android/app.aab` in Play Console. This build does not contact Google Play. Never register a `check` artifact: it is signed with a disposable key, not your upload key.

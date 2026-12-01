@@ -1,7 +1,7 @@
 use framer::Project;
 use framer::github::Step;
 use framer::toml_edit::{Array, InlineTable};
-use framer_presets::{Ci, Dist, Release, ReleasePlz, Rust, RustMonorepo, Rustfmt, Workspace};
+use framer_presets::{Ci, Dist, Release, ReleasePlz, Rust, RustMonorepo, Rustfmt, Tools, Workspace};
 use rouge_framer::{
     Android, AndroidToolchain, AppleToolchain, GitHubReleases, Ios, Macos, PlayInternal, RougePublish, TestFlight,
 };
@@ -14,8 +14,8 @@ fn main() -> ExitCode {
     let mut project = Project::new();
     project.apply(
         RustMonorepo::new()
-            .with_just()
             .rust(Rust::new("1.100"))
+            .tools(Tools::new().mise_toml())
             .workspace(Workspace::new().repository("https://github.com/jcarver989/foxfire"))
             .rustfmt(
                 Rustfmt::new().set("max_width", 120).set("newline_style", "Unix").set("use_small_heuristics", "Max"),
