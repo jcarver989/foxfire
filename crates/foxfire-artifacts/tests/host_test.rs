@@ -28,7 +28,10 @@ fn variations_keep_their_order_versions_and_threads_through_replay() -> Result<(
         let b = hosted.write("b.html", "same")?;
         let c = hosted.write("c.html", "third")?;
         let files = json!({"artifacts": [{"url": a}, {"url": b, "title": "Compact"}, {"url": c}]});
-        assert_eq!(hosted.tools.call("submit_artifact", files).await?, json!({"versions": [1, 1, 1]}));
+        assert_eq!(
+            hosted.tools.call("submit_artifact", files).await?,
+            json!({ "versions": [1, 1, 1], "unanswered": [] })
+        );
         let (_, first) = hosted.announced_set().await?;
         let second = &first.related[0];
         assert_ne!(first.first.slot, second.slot);
@@ -258,7 +261,7 @@ fn comment_threads_track_replies_unanswered_and_resolution() -> Result<(), TestE
         hosted.write("pricing.html", "<h1>Plans for every crew</h1>")?;
         let receipt =
             hosted.reply(&page, json!([{ "comment": 1, "status": "addressed", "note": "Retitled it." }])).await?;
-        assert_eq!(receipt, json!({ "versions": [2] }));
+        assert_eq!(receipt, json!({ "versions": [2], "unanswered": [] }));
         let (_, newer) = hosted.announced().await?;
         let reply = newer.comments[0].entries.last().map(|e| (e.author, e.version, e.note.as_str()));
         assert_eq!(
