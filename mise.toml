@@ -2,3 +2,80 @@
 description = "Build and launch the app in the iOS Simulator"
 run = "cargo rouge run ios"
 raw = true
+
+[tasks.check]
+description = "Type-check every crate and target"
+run = "cargo check --workspace --all-targets --all-features"
+
+[tasks.test]
+description = "Run tests with nextest, then doctests, which nextest doesn't run"
+run = ['"$(mise which cargo-nextest)" nextest run --profile "${usage_profile?}" --workspace --all-features --no-tests pass', "cargo test --doc --workspace --all-features"]
+usage = 'arg "[profile]" default="default"'
+
+[tasks.test-ci]
+description = "Run tests with nextest's CI profile, which writes JUnit results"
+depends = ["test ci"]
+
+[tasks.lint]
+description = "Run Clippy, failing on any rustc, Clippy or Cargo warning"
+run = "CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --all-features"
+
+[tasks.fmt]
+description = "Format all code"
+run = "cargo fmt --all"
+
+[tasks.fmt-check]
+description = "Check formatting"
+run = "cargo fmt --all -- --check"
+
+[tasks.doc-check]
+description = "Build docs, failing on any warning"
+run = 'RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps --document-private-items'
+
+[tasks.framer]
+description = "Regenerate files from .framer/"
+run = "cargo run --quiet --manifest-path .framer/Cargo.toml"
+
+[tasks.framer-check]
+description = "Check generated files are up to date"
+run = "cargo run --quiet --locked --manifest-path .framer/Cargo.toml -- --check"
+
+[tasks.dist-plan]
+description = "Preview what dist will build for the next release"
+run = "dist plan"
+
+[tasks.dist-generate]
+description = "Regenerate the release workflow from dist-workspace.toml"
+run = "dist generate"
+
+[tasks.dist-check]
+description = "Check the release workflow matches dist-workspace.toml"
+run = "dist generate --check"
+
+[tools]
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+cargo-dist = "0.34.0"
+
+[tasks.tui]
+description = "Run the terminal UI against an ACP agent"
+usage = 'arg "[agent]" default="aether acp"'
+run = 'cargo run -p foxfire -- -a "${usage_agent?}"'
+raw = true
+
+[tasks.desktop]
+description = "Run the desktop app against an ACP agent"
+usage = 'arg "[agent]" default="aether acp"'
+run = 'cargo run -p foxfire-desktop -- --agent "${usage_agent?}"'
+
+[tasks.desktop-release]
+description = "Run the desktop app in release mode against an ACP agent"
+usage = 'arg "[agent]" default="aether acp"'
+run = 'cargo run --release -p foxfire-desktop -- --agent "${usage_agent?}"'
+
+[tasks.web-build]
+description = "Build the browser client as static assets"
+run = "scripts/build-web"
+
+[tasks.style-check]
+description = "Keep the desktop and browser UI spacing on the 4px grid, its radii on the token scale and its motion on the pace tokens"
+run = "scripts/style-check"

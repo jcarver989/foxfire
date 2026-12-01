@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v7
       - name: Install tools
         uses: jdx/mise-action@v5.2.10
-      - run: just fmt-check
+      - run: mise run fmt-check
   lint:
     name: Clippy
     runs-on: ubuntu-latest
@@ -34,7 +34,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install --yes libfontconfig1-dev libxkbcommon-x11-dev libwebkit2gtk-4.1-dev mesa-vulkan-drivers
-      - run: just lint
+      - run: mise run lint
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -50,7 +50,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install --yes libfontconfig1-dev libxkbcommon-x11-dev libwebkit2gtk-4.1-dev mesa-vulkan-drivers
-      - run: just test-ci
+      - run: mise run test-ci
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -73,7 +73,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install system libraries
         run: sudo apt-get update && sudo apt-get install --yes libfontconfig1-dev libxkbcommon-x11-dev libwebkit2gtk-4.1-dev mesa-vulkan-drivers
-      - run: just doc-check
+      - run: mise run doc-check
   framer:
     name: Generated files
     runs-on: ubuntu-latest
@@ -83,7 +83,7 @@ jobs:
         uses: actions/checkout@v7
       - name: Install tools
         uses: jdx/mise-action@v5.2.10
-      - run: just framer-check
+      - run: mise run framer-check
   dist:
     name: Release workflow
     runs-on: ubuntu-latest
@@ -93,4 +93,4 @@ jobs:
         uses: actions/checkout@v7
       - name: Install tools
         uses: jdx/mise-action@v5.2.10
-      - run: just dist-check
+      - run: mise run dist-check
