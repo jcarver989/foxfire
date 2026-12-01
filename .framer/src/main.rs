@@ -1,9 +1,14 @@
 use framer::Project;
 use framer::github::Step;
-use framer::toml_edit::InlineTable;
+use framer::toml_edit::{Array, InlineTable};
 use framer_presets::{Ci, Dist, Release, ReleasePlz, Rust, RustMonorepo, Rustfmt, Workspace};
-use rouge_framer::{Android, GitHubReleases, Ios, Macos, PlayInternal, RougePublish, TestFlight};
+use rouge_framer::{
+    Android, AndroidToolchain, AppleToolchain, GitHubReleases, Ios, Macos, PlayInternal, RougePublish, TestFlight,
+};
 use std::process::ExitCode;
+
+const CARGO_NDK_VERSION: &str = "4.1.2";
+const RCODESIGN_VERSION: &str = "0.29.0";
 
 fn main() -> ExitCode {
     let mut project = Project::new();
@@ -38,7 +43,11 @@ fn main() -> ExitCode {
                                     .map(|package| (package, "*"))
                                     .collect::<InlineTable>(),
                             )
-                            .set("github-custom-runners.aarch64-apple-darwin", "macos-26"),
+                            .set("github-custom-runners.aarch64-apple-darwin", "macos-26")
+                            .set("source-tarball", false)
+                            .set("create-release", false)
+                            .set("local-artifacts-jobs", ["./rouge-macos-dist"].into_iter().collect::<Array>())
+                            .set("post-announce-jobs", ["./keep-desktop-latest"].into_iter().collect::<Array>()),
                     ),
             ),
     );
@@ -49,9 +58,14 @@ fn main() -> ExitCode {
             .icon("assets/app-icon.png")
             // Replace the placeholder with the App Store Connect Apple ID before publishing.
             .ios(Ios::new(TestFlight::new("0")).info("NSLocalNetworkUsageDescription", "Connect to your Foxfire relay on the local network."))
-            .android(Android::new(PlayInternal).permission("android.permission.INTERNET"))
+            .android(
+                Android::new(PlayInternal)
+                    .permission("android.permission.INTERNET")
+                    .toolchain(AndroidToolchain::new().cargo_ndk(CARGO_NDK_VERSION)),
+            )
             .macos(
                 Macos::new(GitHubReleases)
+                    .toolchain(AppleToolchain::new().rcodesign(RCODESIGN_VERSION))
                     .package("foxfire-desktop")
                     // The package also builds the `fake-acp-agent` test fixture.
                     .binary("foxfire-desktop")
@@ -59,7 +73,7 @@ fn main() -> ExitCode {
                     .icon("assets/app-icon-desktop.png")
                     .minimum_os("13.0")
                     .category("public.app-category.developer-tools")
-                    .release_on_tag("foxfire-desktop-v"),
+                    .release_with_dist("foxfire-desktop-v"),
             ),
     );
     rouge_framer::run(&project)
