@@ -20,8 +20,11 @@ mod navigation;
 mod new_thread;
 mod past_sessions;
 mod plain_acp;
+#[cfg(unix)]
+mod platform;
 mod registry;
 mod remotes;
+mod remotes_editor;
 mod sessions;
 mod settings;
 mod sidebar;
