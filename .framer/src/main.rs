@@ -2,7 +2,7 @@ use framer::Project;
 use framer::github::Step;
 use framer::toml_edit::InlineTable;
 use framer_presets::{Ci, Dist, Release, ReleasePlz, Rust, RustMonorepo, Rustfmt, Workspace};
-use rouge_framer::{Android, Ios, PlayInternal, RougePublish, TestFlight};
+use rouge_framer::{Android, GitHubReleases, Ios, Macos, PlayInternal, RougePublish, TestFlight};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -49,7 +49,16 @@ fn main() -> ExitCode {
             .icon("assets/app-icon.png")
             // Replace the placeholder with the App Store Connect Apple ID before publishing.
             .ios(Ios::new(TestFlight::new("0")).info("NSLocalNetworkUsageDescription", "Connect to your Foxfire relay on the local network."))
-            .android(Android::new(PlayInternal).permission("android.permission.INTERNET")),
+            .android(Android::new(PlayInternal).permission("android.permission.INTERNET"))
+            .macos(
+                Macos::new(GitHubReleases)
+                    .package("foxfire-desktop")
+                    .id("dev.foxfire.desktop")
+                    .icon("assets/app-icon-desktop.png")
+                    .minimum_os("13.0")
+                    .category("public.app-category.developer-tools")
+                    .release_on_tag("foxfire-desktop-v"),
+            ),
     );
     rouge_framer::run(&project)
 }

@@ -11,20 +11,56 @@ on:
       target:
         description: Target to run
         type: choice
-        options: [all, ios, android]
+        options: [all, macos, ios, android]
         default: all
       build_number:
         description: Optional store build number override (defaults to GitHub run number)
         type: string
+  push:
+    tags: [foxfire-desktop-v*]
 concurrency:
   group: rouge-app-publish
   cancel-in-progress: false
 env:
-  ROUGE_CHANNEL: ${{ inputs.channel }}
+  ROUGE_CHANNEL: ${{ inputs.channel || 'production' }}
   ROUGE_BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
 permissions:
   contents: read
 jobs:
+  macos:
+    if: ${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.target == 'all' || inputs.target == 'macos')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/foxfire-desktop-v')) }}
+    runs-on: macos-26
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    environment: ${{ inputs.channel == 'check' && 'rouge-package-check' || format('rouge-macos-{0}', inputs.channel || 'production') }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: "false"
+      - name: Install signing tool
+        if: ${{ inputs.channel != 'check' }}
+        run: cargo rouge setup macos
+      - name: Package macos
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+        run: cargo rouge build macos
+      - name: Save package for inspection
+        if: ${{ inputs.channel == 'check' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: rouge-macos-check
+          path: .rouge/out/macos/*
+          if-no-files-found: error
+      - name: Publish download
+        if: ${{ inputs.channel != 'check' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo rouge publish macos
   ios:
     if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (inputs.target == 'all' || inputs.target == 'ios') && inputs.channel != 'production' }}
     runs-on: macos-26

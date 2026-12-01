@@ -39,12 +39,13 @@ name = "desktop"
 path = "tests/desktop/main.rs"
 required-features = ["testing"]
 
+# macOS ships as a signed and notarized disk image from rouge-publish.yml instead.
 [package.metadata.dist]
 dist = true
+targets = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
 
 # dist would otherwise expect the `fake-acp-agent` test fixture, which release builds don't compile.
 [package.metadata.dist.binaries]
-aarch64-apple-darwin = ["foxfire-desktop"]
 aarch64-unknown-linux-gnu = ["foxfire-desktop"]
 x86_64-unknown-linux-gnu = ["foxfire-desktop"]
 
