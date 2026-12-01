@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.4...foxfire-core-v0.1.5) - 2026-12-01
+
+### Added
+
+- *(artifacts)* add comparison boards and threaded annotations
+
+### Fixed
+
+- *(core)* preserve symlinks when replacing files atomically
+
 ## [0.1.4](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.3...foxfire-core-v0.1.4) - 2026-11-28
 
 ### Added

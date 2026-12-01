@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.3...foxfire-desktop-v0.1.4) - 2026-12-01
+
+### Added
+
+- *(desktop)* edit remote connections in the app
+- *(desktop)* reveal six-dot sidebar grips on hover
+- *(desktop)* support reordering sidebar projects and threads
+
+### Fixed
+
+- *(desktop)* use the login shell PATH for macOS app launches
+
+### Other
+
+- *(release)* publish signed and notarized macOS disk images
+- *(desktop)* cover remotes editing and login shell discovery
+- *(desktop)* focus the sidebar reorder grip by its list item role
+
 ## [0.1.3](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.2...foxfire-desktop-v0.1.3) - 2026-11-28
 
 ### Added
