@@ -62,7 +62,6 @@ pub(crate) struct Submitted {
     /// Each file's version, in submission order.
     pub(crate) versions: Vec<u32>,
     /// Comments still waiting for an answer.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) unanswered: Vec<u32>,
 }
 
