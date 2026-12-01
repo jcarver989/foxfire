@@ -12,8 +12,9 @@ report() {
 off_grid() {
     awk -F"$1" '{ value = $NF; sub(/[);].*$/, "", value); if (value + 0 > 2 && value % 4 != 0) print $0 }'
 }
-# The activity mark's cells are rounded in proportion to their size, not on the radius scale.
-matches=$(grep -rnE --include='*.rs' --exclude=foxfire.rs 'Corners::all' "${src[@]}" || true)
+# The activity mark's and cell meter's cells are glyphs: sized and rounded in proportion, not on the layout grid.
+marks=(--exclude=foxfire.rs --exclude=cells.rs)
+matches=$(grep -rnE --include='*.rs' "${marks[@]}" 'Corners::all' "${src[@]}" || true)
 [ -n "$matches" ] && report "Use tokens::Radius instead" "$matches"
 matches=$(grep -rnoE --include='*.rs' "(\b$spaced=|\.$spaced\()[0-9]+(\.[0-9]+)?" "${src[@]}" | awk -F'[=(]' '$NF + 0 > 2' || true)
 [ -n "$matches" ] && report "Use tokens::Space for padding, margins and gaps" "$matches"
@@ -31,7 +32,7 @@ matches=$(grep -rnE --include='*.rs' "(Tween::(ms|new)|Spring::new)\(" "${src[@]
 [ -n "$matches" ] && report "Use tokens::Pace instead of a spring or duration of your own" "$matches"
 names=$(grep -rhoE --include='*.rs' "(\b$sized=|\.$sized\()[A-Z][A-Z0-9_]*" "${src[@]}" | sed -E 's/.*[=(]//' | sort -u || true)
 matches=$(for name in $names; do
-    grep -rnE --include='*.rs' "const $name: f32 = [0-9.]+;" "${src[@]}" | off_grid '= ' || true
+    grep -rnE --include='*.rs' "${marks[@]}" "const $name: f32 = [0-9.]+;" "${src[@]}" | off_grid '= ' || true
 done)
 [ -n "$matches" ] && report "Keep the size constants on the 4px grid" "$matches"
 exit "$status"

@@ -13,7 +13,7 @@ use crate::remotes::{Action, Fleet, RemoteSpec};
 use crate::sessions::SessionKey;
 use crate::tasks::spawn_in;
 use crate::threads::{Thread, ThreadManager};
-use crate::ui::tokens::{ICON_SIZE_SMALL, Radius, Space};
+use crate::ui::tokens::{HAIRLINE, ICON_SIZE_SMALL, Radius, Space};
 use crate::ui::{
     IconName, ListRow, MenuItem, NoticeTone, Toasts, UiStyles, cloud_section, context_menu, dispatch, icon_button,
     icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
@@ -572,7 +572,7 @@ fn gripped<T>(handle: SortHandle, id: &str, label: impl IntoProp<String, T>, bod
     };
     let grip = handle.bind(view! {
         <div test_id={format!("{id}-grip")} access_label=label flex flex_none items_center justify_center
-             w=Space::X4 rounded=Radius::Inner border=1.0 border_color=Color::TRANSPARENT
+             w=Space::X4 rounded=Radius::Inner border=HAIRLINE border_color=Color::TRANSPARENT
              on_focus={move |event| focused.set(event.visible)}
              on_blur={move |_| focused.set(false)}
              on_pointer_down={move |event| {
