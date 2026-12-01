@@ -1,0 +1,23 @@
+name: Keep desktop as Latest
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  latest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mark the newest desktop release as Latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,createdAt \
+            --jq 'map(select(.tagName | startswith("foxfire-desktop-v"))) | sort_by(.createdAt) | last | .tagName // empty')
+          if [ -n "$tag" ]; then
+            gh release edit "$tag" --latest
+          fi

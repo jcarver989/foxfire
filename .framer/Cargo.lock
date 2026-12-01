@@ -359,9 +359,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rouge-framer"
-version = "0.8.2"
+version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aebdc8ef94d916d6c31d7eb71d21fcd78db5826ae9e37e5fdecc5c3bcbe0ea7f"
+checksum = "9da9c1de36b78879a76ada146c16f148b0d960988f58d84c226fd63487096623"
 dependencies = [
  "base64 0.22.1",
  "cargo_metadata",

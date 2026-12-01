@@ -18,6 +18,9 @@
     ".github/workflows/release-plz.yml": {
       "kind": "managed"
     },
+    ".github/workflows/rouge-macos-dist.yml": {
+      "kind": "managed"
+    },
     ".github/workflows/rouge-publish.yml": {
       "kind": "managed"
     },
