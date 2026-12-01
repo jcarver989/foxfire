@@ -10,11 +10,11 @@ pub(crate) use settings_model::SettingsModel;
 pub(crate) use themes::{builtin_review_theme_choices, review_theme_choices};
 pub use themes::{list_theme_files, load_theme_file};
 
-use foxfire_core::fs::{JsonFileError, read_json, write_json_atomic};
 use foxfire_core::path::app_home;
+use foxfire_core::settings::SettingsFile;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tracing::warn;
 
 use crate::theme::ThemeLoadError;
@@ -111,12 +111,6 @@ pub struct StatusLineSettings {
 
 /// A configured status-line segment, as a tagged object
 /// (`{"type":"model","maxWidth":40}`).
-///
-/// A segment carrying no options may also be written as its bare name
-/// (`"model"`). Both clients read the same `~/.foxfire/settings.json`, and a file
-/// serde rejects is discarded whole, so refusing the shorthand would silently
-/// reset every unrelated setting alongside it. Writing always uses the object
-/// form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum StatusLineSegmentConfig {
@@ -230,37 +224,35 @@ pub fn resolve_content_padding(settings: &UiSettings) -> usize {
     settings.content_padding.map_or(DEFAULT_CONTENT_PADDING, |value| value.max(2) as usize)
 }
 
+pub const TUI_SECTION: &str = "tui";
+
 pub fn load_or_create_settings() -> UiSettings {
-    settings_path().map_or_else(
+    SettingsFile::user().map_or_else(
         || {
             warn!("Unable to resolve Foxfire settings path; using defaults");
             UiSettings::default()
         },
-        |path| load_or_create_at(&path),
+        |file| load_or_create(&file),
     )
 }
 
 pub fn save_settings(settings: &UiSettings) -> std::io::Result<()> {
-    let path = settings_path()
+    let file = SettingsFile::user()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Unable to resolve Foxfire settings path"))?;
-    save_to_path(&path, settings)
+    file.write(TUI_SECTION, settings).map_err(std::io::Error::other)
 }
 
 fn foxfire_home() -> Option<PathBuf> {
     app_home("FOXFIRE_HOME", ".foxfire")
 }
 
-fn settings_path() -> Option<PathBuf> {
-    foxfire_home().map(|home| home.join("settings.json"))
-}
-
-fn load_or_create_at(path: &Path) -> UiSettings {
-    match read_json(path) {
+fn load_or_create(file: &SettingsFile) -> UiSettings {
+    match file.read::<Option<UiSettings>>(TUI_SECTION) {
         Ok(Some(settings)) => settings,
         Ok(None) => {
             let defaults = UiSettings::default();
-            if let Err(error) = save_to_path(path, &defaults) {
-                warn!("Failed to write default settings to {}: {error}", path.display());
+            if let Err(error) = file.write(TUI_SECTION, &defaults) {
+                warn!("Failed to write default settings to {}: {error}", file.path().display());
             }
             defaults
         }
@@ -269,13 +261,6 @@ fn load_or_create_at(path: &Path) -> UiSettings {
             UiSettings::default()
         }
     }
-}
-
-fn save_to_path(path: &Path, settings: &UiSettings) -> std::io::Result<()> {
-    write_json_atomic(path, settings).map_err(|error| match error {
-        JsonFileError::Io { source, .. } => source,
-        error @ JsonFileError::Json { .. } => std::io::Error::other(error),
-    })
 }
 
 #[cfg(test)]

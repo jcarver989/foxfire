@@ -16,3 +16,4 @@ mod runtime;
 mod session_config_view;
 mod session_core;
 mod session_model;
+mod settings;

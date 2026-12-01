@@ -12,12 +12,14 @@ pub enum JsonFileError {
     Io { path: PathBuf, source: io::Error },
     #[error("invalid JSON in {}: {source}", .path.display())]
     Json { path: PathBuf, source: serde_json::Error },
+    #[error("invalid `{key}` in {}: {source}", .path.display())]
+    Section { path: PathBuf, key: String, source: serde_json::Error },
 }
 
 impl JsonFileError {
     pub fn path(&self) -> &Path {
         match self {
-            Self::Io { path, .. } | Self::Json { path, .. } => path,
+            Self::Io { path, .. } | Self::Json { path, .. } | Self::Section { path, .. } => path,
         }
     }
 }

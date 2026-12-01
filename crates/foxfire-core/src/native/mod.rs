@@ -1,6 +1,7 @@
 mod attachments;
 pub mod fs;
 mod git;
+pub mod settings;
 
 pub use attachments::{build_attachments, classify_paths};
 

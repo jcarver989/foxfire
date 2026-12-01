@@ -1,4 +1,5 @@
 use foxfire_tui::settings::{UiSettings, list_theme_files, load_or_create_settings, save_settings};
+use serde_json::{Value, json};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -8,8 +9,24 @@ use std::process::Command;
 fn missing_settings_are_created_with_defaults() -> io::Result<()> {
     in_settings_home("missing_settings_are_created_with_defaults", |home| {
         assert_eq!(load_or_create_settings(), UiSettings::default());
-        let saved: UiSettings = serde_json::from_slice(&fs::read(home.join("settings.json"))?)?;
-        assert_eq!(saved, UiSettings::default());
+        let saved: Value = serde_json::from_slice(&fs::read(home.join("settings.json"))?)?;
+        assert_eq!(serde_json::from_value::<UiSettings>(saved["tui"].clone())?, UiSettings::default());
+        Ok(())
+    })
+}
+
+#[test]
+fn saving_keeps_the_other_sections_of_the_shared_file() -> io::Result<()> {
+    in_settings_home("saving_keeps_the_other_sections_of_the_shared_file", |home| {
+        fs::create_dir_all(home)?;
+        let agents = json!({ "zed": { "type": "stdio", "command": "zed" } });
+        fs::write(home.join("settings.json"), json!({ "agents": agents, "tui": {} }).to_string())?;
+
+        save_settings(&UiSettings { content_padding: Some(4), ..UiSettings::default() })?;
+
+        let saved: Value = serde_json::from_slice(&fs::read(home.join("settings.json"))?)?;
+        assert_eq!(saved["agents"], agents);
+        assert_eq!(saved["tui"]["contentPadding"], 4);
         Ok(())
     })
 }
