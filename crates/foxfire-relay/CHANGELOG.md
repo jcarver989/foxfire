@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4](https://github.com/jcarver989/foxfire/compare/foxfire-relay-v0.1.3...foxfire-relay-v0.1.4) - 2026-12-01
+
+### Added
+
+- *(artifacts)* add comparison boards and threaded annotations
+
 ## [0.1.3](https://github.com/jcarver989/foxfire/compare/foxfire-relay-v0.1.2...foxfire-relay-v0.1.3) - 2026-11-28
 
 ### Added

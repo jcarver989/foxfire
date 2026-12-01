@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1](https://github.com/jcarver989/foxfire/compare/foxfire-artifacts-v0.1.0...foxfire-artifacts-v0.1.1) - 2026-12-01
+
+### Added
+
+- *(artifacts)* add comparison boards and threaded annotations
+
 ## [0.1.0](https://github.com/jcarver989/foxfire/releases/tag/foxfire-artifacts-v0.1.0) - 2026-11-28
 
 ### Added
