@@ -1,18 +1,29 @@
-use crate::temp_dir::TempDir;
 use rouge::platform::open_url;
 #[cfg(not(target_os = "macos"))]
 use rouge::reactive::spawn_tokio;
+#[cfg(unix)]
+use std::collections::BTreeMap;
 use std::env::{self, consts::EXE_SUFFIX};
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::ffi::OsString;
+#[cfg(unix)]
 use std::fs;
 use std::future::Future;
 #[cfg(not(all(unix, not(target_os = "macos"))))]
 use std::future::ready;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+#[cfg(unix)]
 use std::process::{Command, Stdio};
+#[cfg(unix)]
 use std::thread;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
+#[cfg(unix)]
+use tempfile::NamedTempFile;
 #[cfg(all(unix, not(target_os = "macos")))]
 use tokio::sync::oneshot;
 
@@ -80,22 +91,20 @@ pub fn in_app_bundle(exe: &Path) -> bool {
     }
 }
 
-/// The `PATH` that `shell` sets up for a login, or `None` if the shell fails or is still running after `patience`.
-/// Prefers an interactive login, which also reads files such as `.zshrc`, and falls back to a non-interactive one
-/// for setups whose interactive startup replaces the shell.
-pub fn login_shell_path(shell: &Path, patience: Duration) -> Option<OsString> {
-    shell_path(shell, &["-i", "-l"], patience).or_else(|| shell_path(shell, &["-l"], patience))
+/// Captures exported variables from an interactive login shell, falling back to a non-interactive login
+/// if shell startup fails, times out, or replaces the shell before it can report its environment.
+#[cfg(unix)]
+pub fn login_shell_environment(shell: &Path, patience: Duration) -> Option<BTreeMap<OsString, OsString>> {
+    shell_environment(shell, &["-i", "-l"], patience).or_else(|| shell_environment(shell, &["-l"], patience))
 }
 
-fn shell_path(shell: &Path, flags: &[&str], patience: Duration) -> Option<OsString> {
-    let dir = TempDir::new();
-    fs::create_dir_all(dir.path()).ok()?;
-    let file = dir.path().join("path");
-    // The shell writes to a file rather than a pipe: a daemon started by its rc files can hold a pipe open forever.
+#[cfg(unix)]
+fn shell_environment(shell: &Path, flags: &[&str], patience: Duration) -> Option<BTreeMap<OsString, OsString>> {
+    let file = NamedTempFile::new().ok()?;
     let mut child = Command::new(shell)
         .args(flags)
-        .args(["-c", "printenv PATH > \"$FOXFIRE_LOGIN_PATH_FILE\""])
-        .env("FOXFIRE_LOGIN_PATH_FILE", &file)
+        .args(["-c", "/usr/bin/env -0 > \"$FOXFIRE_LOGIN_ENV_FILE\""])
+        .env("FOXFIRE_LOGIN_ENV_FILE", file.path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -104,7 +113,8 @@ fn shell_path(shell: &Path, flags: &[&str], patience: Duration) -> Option<OsStri
     let deadline = Instant::now() + patience;
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return None,
             Ok(None) if Instant::now() < deadline => thread::sleep(LOGIN_SHELL_POLL),
             _ => {
                 let _ = child.kill();
@@ -113,11 +123,23 @@ fn shell_path(shell: &Path, flags: &[&str], patience: Duration) -> Option<OsStri
             }
         }
     }
-    let path = fs::read_to_string(file).ok()?;
-    let path = path.trim_end_matches('\n');
-    (!path.is_empty()).then(|| path.into())
+    let snapshot = fs::read(file.path()).ok()?;
+    let environment: BTreeMap<_, _> = snapshot
+        .strip_suffix(b"\0")?
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let mut parts = entry.splitn(2, |byte| *byte == b'=');
+            let name = parts.next()?;
+            if matches!(name, b"" | b"FOXFIRE_LOGIN_ENV_FILE" | b"PWD" | b"OLDPWD" | b"SHLVL" | b"_") {
+                return None;
+            }
+            Some((OsString::from_vec(name.to_vec()), OsString::from_vec(parts.next()?.to_vec())))
+        })
+        .collect();
+    environment.get(OsStr::new("PATH")).is_some_and(|path| !path.is_empty()).then_some(environment)
 }
 
+#[cfg(unix)]
 const LOGIN_SHELL_POLL: Duration = Duration::from_millis(10);
 
 #[cfg(all(unix, not(target_os = "macos")))]
