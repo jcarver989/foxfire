@@ -2,6 +2,17 @@
 
 ACP clients for AI coding agents: a terminal UI, a native desktop app, browser and mobile relay clients, and the shared client libraries behind them.
 
+## Download
+
+Each product is released on its own, with its own version, and every [release](https://github.com/jcarver989/foxfire/releases) is titled with its product's name. The release marked **Latest** is always Foxfire Desktop.
+
+| Release | What it is | Who needs it |
+| --- | --- | --- |
+| **Foxfire Desktop** | Native app for running and managing many agent threads. A `.dmg` for Apple Silicon Macs, plus Linux builds. | Most people. Start here. |
+| **Foxfire CLI** | The `foxfire` terminal client. Also `cargo install foxfire`. | People who prefer the terminal. |
+| **Foxfire Relay** | Serves a stdio ACP agent to the desktop, browser and mobile clients over WebSocket. | Running an agent on another machine, or sharing one. |
+| **Foxfire Docker Runner** | Runs desktop Cloud threads in isolated containers on a local Docker engine. See [its setup guide](crates/foxfire-docker/README.md). | Self-hosting Cloud threads. |
+
 ## Run
 
 ```sh
