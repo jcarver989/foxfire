@@ -204,7 +204,7 @@ fn a_sort_grip_reveals_its_dots_for_keyboard_reordering() -> TestResult {
     let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
     let grip = "project-alpha-grip";
     assert_eq!(painted_grip_dots(&mut harness, grip)?, 0);
-    assert!(harness.ui().perform(Role::Unknown, "Reorder project alpha", Action::Focus)?);
+    assert!(harness.ui().perform(Role::ListItem, "Reorder project alpha", Action::Focus)?);
     assert_eq!(painted_grip_dots(&mut harness, grip)?, 6);
 
     assert!(harness.ui().press("alt-down"));
@@ -274,6 +274,7 @@ fn dragging_a_thread_reorders_only_its_projects_slots_on_release() -> TestResult
     Ok(())
 }
 
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "The grip sits inside the window.")]
 fn painted_grip_dots(harness: &mut DesktopHarness, id: &str) -> Result<usize, TestError> {
     let ui = harness.ui();
     let center = ui.center_of(id)?;
