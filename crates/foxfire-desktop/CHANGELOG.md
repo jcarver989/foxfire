@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.4...foxfire-desktop-v0.1.5) - 2026-12-01
+
+### Added
+
+- *(desktop)* consolidate and edit user settings in the app
+
 ## [0.1.4](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.3...foxfire-desktop-v0.1.4) - 2026-12-01
 
 ### Added
