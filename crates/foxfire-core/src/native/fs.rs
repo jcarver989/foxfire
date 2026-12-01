@@ -39,7 +39,15 @@ pub fn write_json_atomic<T: Serialize + ?Sized>(path: &Path, value: &T) -> Resul
     write_atomic(path, &bytes).map_err(|source| JsonFileError::Io { path: path.to_path_buf(), source })
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Replaces the file at `path` with `bytes`, never leaving it half-written. A symlink at `path` keeps pointing
+/// at the file it names, which is the one replaced.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let resolved = match fs::canonicalize(path) {
+        Ok(resolved) => resolved,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
+        Err(error) => return Err(error),
+    };
+    let path = resolved.as_path();
     let parent = create_parent_dir(path)?;
     let mut temp = NamedTempFile::new_in(parent)?;
     temp.write_all(bytes)?;
@@ -112,6 +120,20 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         write_json_atomic(&path, "second").unwrap();
         assert_eq!(mode(&path), 0o640);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn writes_through_a_symlink_replace_the_file_it_names() {
+        let dir = TempDir::new().unwrap();
+        let (target, link) = (dir.path().join("dotfiles/file.json"), dir.path().join("file.json"));
+        write_atomic(&target, b"first").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        write_atomic(&link, b"second").unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays a link");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "second");
     }
 
     #[test]
