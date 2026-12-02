@@ -171,7 +171,8 @@ fn request(endpoint: &Endpoint) -> Result<Request<()>, ConnectError> {
     for (name, value) in &endpoint.headers {
         let invalid_header = || ConnectError::InvalidHeader { name: name.clone() };
         let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_header())?;
-        let value = HeaderValue::from_str(value).map_err(|_| invalid_header())?;
+        let mut value = HeaderValue::from_str(value).map_err(|_| invalid_header())?;
+        value.set_sensitive(true);
         request.headers_mut().append(name, value);
     }
     Ok(request)
