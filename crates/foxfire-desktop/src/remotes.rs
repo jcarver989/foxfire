@@ -1,13 +1,11 @@
 use crate::tasks::{blocking, spawn_in};
-use clankerdiff_remote::Remotes;
 use foxfire_core::settings::SettingsFile;
+use foxfire_remote::Remotes;
 use rouge::reactive::{Scope, Signal, Stored, signal, sleep, stored};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-pub use clankerdiff_remote::{
-    Acp, Action, Channel, Instance, InstanceState, Inventory, Lifecycle, RemoteSpec, short_id,
-};
+pub use foxfire_remote::{Acp, Action, Channel, Instance, InstanceState, Inventory, Lifecycle, RemoteSpec, short_id};
 
 pub const EXPIRY_WARNING: Duration = Duration::from_mins(10);
 

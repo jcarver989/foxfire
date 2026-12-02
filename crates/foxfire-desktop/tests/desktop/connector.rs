@@ -1,7 +1,5 @@
 use crate::support::{define_agent, serve_websocket, serve_websocket_refusing, serve_websocket_stalling};
 use agent_client_protocol::v2::schema::{Implementation, McpServer, SessionId};
-use clankerdiff_remote::Invocation;
-use clankerdiff_remote::testing::FakeRemotes;
 use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_acp::websocket::{self, Endpoint};
@@ -12,6 +10,8 @@ use foxfire_desktop::agents::AgentProfile;
 use foxfire_desktop::remotes::{Acp, Channel, InstanceState, RemoteSpec};
 use foxfire_desktop::target::{AgentConnector, ConnectError, ProcessTransport, SessionTarget, Transport};
 use foxfire_desktop::testing::{FAKE_AGENT_LOCK_FILE, FakeConnector, launching_remote};
+use foxfire_remote::Invocation;
+use foxfire_remote::testing::FakeRemotes;
 use futures::FutureExt;
 use serde_json::json;
 use std::fs::{File, TryLockError};

@@ -1,6 +1,5 @@
 use crate::support::{TestError, next_document, next_result, next_review_state, run_local};
 use agent_client_protocol::v2::schema::{AbsolutePath, SessionId, SessionInfo};
-use clankerdiff_remote::Invocation;
 use foxfire_acp::client::{AcpClientError, AcpEvent, connect_acp_client};
 use foxfire_acp::testing::{Channel, FakeAgent, initialize_request, pricing_content};
 use foxfire_artifacts::client::LoadError;
@@ -10,6 +9,7 @@ use foxfire_core::session_core::Input;
 use foxfire_core::session_model::initial_workspace_status;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_core::testing::{FakeGit, git_diff_agent};
+use foxfire_remote::Invocation;
 use std::collections::BTreeMap;
 use std::path::Path;
 use tempfile::TempDir;

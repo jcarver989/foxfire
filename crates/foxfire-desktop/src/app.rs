@@ -21,10 +21,10 @@ use crate::ui::{
     ThreadShell, Toasts, appearance, backdrop, key_hints, picker_closed, search_picker,
 };
 use clankerdiff_core::RepoPath;
-use clankerdiff_remote::Remotes;
 use clankerdiff_rouge::ReviewHandle;
 use foxfire_acp::chat::Participant;
 use foxfire_core::settings::SettingsFile;
+use foxfire_remote::Remotes;
 use foxfire_shell::install;
 use foxfire_shell::workspace::ThreadTab;
 use rouge::core::{

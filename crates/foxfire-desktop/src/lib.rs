@@ -39,10 +39,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub use ui::ActiveReviewTheme;
 
 use agents::Agents;
-use clankerdiff_remote::{CommandRemotes, Remotes};
 use cli::Cli;
 use clock::SystemClock;
 use foxfire_core::settings::SettingsFile;
+use foxfire_remote::{CommandRemotes, Remotes};
 use platform::SystemPlatform;
 use registry::{State, WindowSize, default_state_dir, saved_in};
 use rouge::persist::{FileStorage, MemoryStorage, Storage};

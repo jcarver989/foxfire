@@ -1949,18 +1949,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "clankerdiff-remote"
-version = "0.10.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20a76b86da2151857ab688215a8332c2ab3f1dd8974a85e9a852e7dd0a09b9b1"
-dependencies = [
- "humantime",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "clankerdiff-rouge"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2894,11 +2882,11 @@ dependencies = [
  "clankerdiff-client",
  "clankerdiff-core",
  "clankerdiff-git",
- "clankerdiff-remote",
  "clankerdiff-server",
  "foxfire-acp",
  "foxfire-artifacts",
  "foxfire-core",
+ "foxfire-remote",
  "futures",
  "mime_guess",
  "serde",
@@ -2921,7 +2909,6 @@ dependencies = [
  "clankerdiff-core",
  "clankerdiff-lspd",
  "clankerdiff-markdown",
- "clankerdiff-remote",
  "clankerdiff-rouge",
  "clankerdiff-server",
  "clankerdiff-symbols",
@@ -2930,6 +2917,7 @@ dependencies = [
  "foxfire-acp",
  "foxfire-artifacts",
  "foxfire-core",
+ "foxfire-remote",
  "foxfire-shell",
  "foxfire-ui",
  "futures",

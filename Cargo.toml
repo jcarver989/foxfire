@@ -23,7 +23,6 @@ clankerdiff-lspd = "0.10.9"
 clankerdiff-markdown = "0.10.9"
 clankerdiff-protocol = "0.10.9"
 clankerdiff-ratatui = { version = "0.10.9", features = ["crossterm-backend"] }
-clankerdiff-remote = "0.10.9"
 clankerdiff-rouge = "0.10.9"
 clankerdiff-server = "0.10.9"
 clankerdiff-symbols = "0.10.9"

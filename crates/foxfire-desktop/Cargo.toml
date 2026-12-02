@@ -27,10 +27,10 @@ required-features = ["testing"]
 testing = [
     "foxfire-acp/testing",
     "foxfire-core/testing",
+    "foxfire-remote/test-support",
     "foxfire-shell/testing",
     "foxfire-ui/testing",
     "tokio/io-std",
-    "clankerdiff-remote/test-support",
 ]
 
 [[test]]
@@ -57,13 +57,13 @@ agent-client-protocol = { workspace = true, features = ["process"] }
 chrono = { workspace = true }
 foxfire-artifacts = { workspace = true, features = ["host"] }
 foxfire-core = { workspace = true }
+foxfire-remote = { workspace = true }
 foxfire-shell = { workspace = true }
 foxfire-ui = { workspace = true }
 clankerdiff-client = { workspace = true }
 clankerdiff-core = { workspace = true }
 clankerdiff-lspd = { workspace = true, features = ["daemon"] }
 clankerdiff-markdown = { workspace = true }
-clankerdiff-remote = { workspace = true }
 clankerdiff-rouge = { workspace = true }
 clankerdiff-ui-core = { workspace = true }
 clap = { workspace = true }

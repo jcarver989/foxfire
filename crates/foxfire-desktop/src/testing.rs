@@ -15,13 +15,13 @@ use crate::{ActiveReviewTheme, DesktopApp, DesktopConfig, window_size};
 use agent_client_protocol::v2::schema::{AbsolutePath, SessionId, SessionInfo};
 use agent_client_protocol::{Client, DynConnectTo};
 use chrono::{DateTime, Utc};
-use clankerdiff_remote::testing::FakeRemotes;
 use clankerdiff_ui_core::ReviewTheme;
 use foxfire_acp::chat::Participant;
 use foxfire_acp::testing::{Channel, FakeAgent, FakeAgentRequests, QueuedTurns};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_core::settings::{SETTINGS_FILE, SettingsFile};
 use foxfire_core::testing::{FakeGit, git_diff_agent};
+use foxfire_remote::testing::FakeRemotes;
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Clipboard, ClipboardMedia, PasteRequest, Point, Rect, Size, window_focused, zoom};
 use rouge::persist::{FileStorage, MemoryStorage, Storage};
@@ -311,7 +311,7 @@ impl DesktopHarnessBuilder {
         };
         harness.advance();
         let fleet = harness.fleet();
-        harness.run_until(|_| fleet.with_inventory(clankerdiff_remote::Inventory::has_listed));
+        harness.run_until(|_| fleet.with_inventory(foxfire_remote::Inventory::has_listed));
         harness
     }
 }

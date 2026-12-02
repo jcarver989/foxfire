@@ -10,10 +10,10 @@ use clankerdiff_client::{
     ClientError, ClientMessageTransport, ClientOptions, ClientState, ClientSubscription, ConnectionState, DiffClient,
     DiffReviewEvent, LookupReply, MaybeSend,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use clankerdiff_remote::Invocation;
 use foxfire_acp::aether::{GitDiffClosePayload, GitDiffCommandPayload};
 use foxfire_acp::client::AcpClientHandle;
+#[cfg(not(target_arch = "wasm32"))]
+use foxfire_remote::Invocation;
 #[cfg(not(target_arch = "wasm32"))]
 use std::any::Any;
 use std::future::Future;
