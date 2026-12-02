@@ -28,6 +28,12 @@ publish = true
 git_tag_enable = false
 
 [[package]]
+name = "foxfire-remote"
+release = true
+publish = true
+git_tag_enable = false
+
+[[package]]
 name = "foxfire-tui"
 release = true
 publish = true

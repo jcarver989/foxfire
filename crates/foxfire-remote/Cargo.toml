@@ -1,0 +1,32 @@
+[package]
+name = "foxfire-remote"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Remote machines apps open terminals and agents on, defined by the commands that list, launch, change and reach them"
+keywords = ["foxfire", "remote", "agent", "terminal"]
+categories = ["development-tools"]
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+humantime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[[test]]
+name = "inventory_test"
+required-features = ["test-support"]
