@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.6...foxfire-desktop-v0.1.7) - 2026-12-02
+
+### Added
+
+- offer the agent's prompt suggestions under an empty composer
+- *(ui)* lead speed options with an icon
+
+### Other
+
+- *(acp)* link sub-agents to tool calls through session references
+- keep futures under Clippy's size limit after the upgrade
+
 ## [0.1.6](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.5...foxfire-desktop-v0.1.6) - 2026-12-01
 
 ### Fixed

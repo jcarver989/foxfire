@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.7...foxfire-tui-v0.1.8) - 2026-12-02
+
+### Added
+
+- *(core)* invoke agent skills with skill references
+
+### Other
+
+- *(acp)* link sub-agents to tool calls through session references
+- *(deps)* upgrade agent-client-protocol crates to 5.6.1
+
 ## [0.1.7](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.6...foxfire-tui-v0.1.7) - 2026-12-01
 
 ### Other
