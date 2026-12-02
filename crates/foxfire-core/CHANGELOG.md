@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.7...foxfire-core-v0.1.8) - 2026-12-02
+
+### Added
+
+- *(core)* start new sessions with the previous selections in one step
+- offer the agent's prompt suggestions under an empty composer
+- *(core)* invoke agent skills with skill references
+- *(core)* send prompts with idempotency keys and keep interrupted ones
+
+### Other
+
+- *(deps)* upgrade clankerdiff crates to 0.10.9
+- keep futures under Clippy's size limit after the upgrade
+- *(deps)* upgrade agent-client-protocol crates to 5.6.1
+
 ## [0.1.7](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.6...foxfire-core-v0.1.7) - 2026-12-01
 
 ### Other
