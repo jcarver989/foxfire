@@ -1817,9 +1817,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-client"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70fb086c2f70b743159078a34d0baedc3826c11c0a6ff2ee84a17b44c78e096c"
+checksum = "cef8d2ae0995a9ac85afdefe1c9a8de4a656c83824821e0925cd1c80afa044d1"
 dependencies = [
  "async-channel",
  "clankerdiff-core",
@@ -1838,9 +1838,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-core"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e30f2ef55b93cf92fcd057d1021b9eadf1106f217337ee95b291a93b0253818"
+checksum = "eaf6e338d7522c31e55f342075bfaa2b02f2a53d3ba73129858848c897a59859"
 dependencies = [
  "clankerdiff-fingerprint",
  "clankerdiff-ui-core",
@@ -1852,9 +1852,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-fingerprint"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc49faf52ec691d64a5ea0c91d28f451e11807ae85c3121455179f17e41255f7"
+checksum = "97e117bc617b9379b141f650fae36df54e0f0a9b0a67482bb32d068af2a94e5e"
 dependencies = [
  "blake3",
  "serde",
@@ -1863,9 +1863,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-git"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1baf100200da40da91b98835bbf6da92badd670b6bc7d624d3be0f33c2e3a930"
+checksum = "ebc5179951622ee9af7587dbae76a005c384d2a49d05f0e55447de39f6e23d24"
 dependencies = [
  "clankerdiff-core",
  "tempfile",
@@ -1875,9 +1875,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-lspd"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd88c6b974b5f3aa7edc655e53d99dad84224155cfe5ebb735ebbdd4ac103b8e"
+checksum = "7d8e8ffc4937a76a139ff57626e2458790e56047d31d1b3a29a8a6cb0fc56d37"
 dependencies = [
  "clap",
  "futures",
@@ -1899,9 +1899,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-markdown"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b53915d9b5810442798d6940bcbfc4854094ae42a2867effae0ed486c26cce0"
+checksum = "b0c5cc6e2294d8699b835576587e26cf9d877bff66e9c1d29b6b6087096dde21"
 dependencies = [
  "clankerdiff-core",
  "clankerdiff-fingerprint",
@@ -1912,9 +1912,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-protocol"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a746a82502c665e56115751de97ea521d951ce4f44aaa1542edb2f5f5df27c9"
+checksum = "65d43fc9f9fab971c2ed09c60b315743f926fe8e440d4ac2433a4df01a5aa78c"
 dependencies = [
  "async-channel",
  "clankerdiff-core",
@@ -1927,9 +1927,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-ratatui"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6ff5d7c5441ff3aeb6f973b6728e23c93d054199f7dcfc207c98d8223a15028"
+checksum = "3889ba2d7cfc383b8354b55d121baaf80accc3f678b8a8208e5089abfa38ef0a"
 dependencies = [
  "bitflags 2.13.2",
  "clankerdiff-client",
@@ -1950,9 +1950,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-remote"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed16a6168487e680063297b9b4144bff05360c6d8efcf502ab5a098cdfd61cd4"
+checksum = "20a76b86da2151857ab688215a8332c2ab3f1dd8974a85e9a852e7dd0a09b9b1"
 dependencies = [
  "humantime",
  "serde",
@@ -1962,9 +1962,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-rouge"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77f2fcbe2320ca59d0bb88e54a5de60f5921d0b4a5f2f5cad04f84a8ce341a05"
+checksum = "7e447c537eab4f52fd8578672cdb183ab85da9dd82f190eab79cf21f3b3c5ce1"
 dependencies = [
  "clankerdiff-client",
  "clankerdiff-core",
@@ -1980,9 +1980,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-server"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44b4f692154faa69ea3a3f868c8073db57281793dced49a9798795c6f71cd168"
+checksum = "d74b584e14f0c5912243853ae0686cc05266c1a39351ebb4f887881f774d30ad"
 dependencies = [
  "axum",
  "clankerdiff-core",
@@ -1999,9 +1999,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-symbols"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a723fc274934201775850cb950e4b3f7797257704a0d698f81220dfc0af3b4e8"
+checksum = "7b112ac9f9de9b123046df25f89aa276ae7e73bc2593537badcf2eae698617ea"
 dependencies = [
  "clankerdiff-core",
  "rouge-syntax",
@@ -2009,9 +2009,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-ui-core"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0338110b6e4c3cb6aa508da057e3ba3cb477e047054193b886d1bc7de97d1f8c"
+checksum = "aa26c704aa1de65e9a3b5219c4a27cd11d6797a6efc476812740c1279d793915"
 dependencies = [
  "arborium-theme",
  "clankerdiff-fingerprint",
@@ -2025,9 +2025,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-watch"
-version = "0.10.8"
+version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b16a61a2fbcecc2524f94387500454c65ae8efbb0e319eefb93848f894ffee81"
+checksum = "72c2b86a46b5866c6de5ce12b7b98bd51f95fb07b4dbefa2fa40fc19b139ea05"
 dependencies = [
  "clankerdiff-core",
  "clankerdiff-git",
@@ -3719,9 +3719,9 @@ dependencies = [
 
 [[package]]
 name = "http"
-version = "1.5.0"
+version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0"
+checksum = "a07dc2d082802d1782faa5b3c8ac252f3a4fc89f51e76c3f37dc2d1a5b857c05"
 dependencies = [
  "bytes",
  "itoa",

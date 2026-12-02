@@ -80,7 +80,7 @@ impl Served {
                 }
                 Err(error) => vec![Event::RequestResult(Err(error))],
             },
-            ClientCommand::Refresh => {
+            ClientCommand::SetBase(_) | ClientCommand::Refresh => {
                 let result = self.git.load_diff(&session.target).map(drop);
                 let mut events = self.poll();
                 events.push(Event::RequestResult(result));
