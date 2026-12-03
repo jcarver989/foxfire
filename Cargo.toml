@@ -24,7 +24,7 @@ clankerdiff-markdown = "0.10.9"
 clankerdiff-protocol = "0.10.9"
 clankerdiff-ratatui = { version = "0.10.9", features = ["crossterm-backend"] }
 clankerdiff-rouge = "0.10.9"
-clankerdiff-server = "0.10.9"
+clankerdiff-server = "0.10.10"
 clankerdiff-symbols = "0.10.9"
 clankerdiff-ui-core = "0.10.9"
 clap = { version = "4.6", features = ["derive", "env"] }
