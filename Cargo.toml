@@ -29,14 +29,14 @@ clankerdiff-symbols = "0.10.9"
 clankerdiff-ui-core = "0.10.9"
 clap = { version = "4.6", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
-foxfire-artifacts = { path = "crates/foxfire-artifacts", version = "0.1.3" }
-foxfire-acp = { path = "crates/foxfire-acp", version = "0.1.7" }
+foxfire-artifacts = { path = "crates/foxfire-artifacts", version = "0.1.4" }
+foxfire-acp = { path = "crates/foxfire-acp", version = "0.1.8" }
 foxfire-chat = { path = "crates/foxfire-chat" }
-foxfire-core = { path = "crates/foxfire-core", version = "0.1.8" }
+foxfire-core = { path = "crates/foxfire-core", version = "0.1.9" }
 foxfire-remote = { path = "crates/foxfire-remote", version = "0.1.0" }
 foxfire-shell = { path = "crates/foxfire-shell" }
 foxfire-ui = { path = "crates/foxfire-ui" }
-foxfire-tui = { path = "crates/foxfire-tui", version = "0.1.8" }
+foxfire-tui = { path = "crates/foxfire-tui", version = "0.1.9" }
 futures = "0.3.32"
 humantime = "2.3"
 indexmap = "2"

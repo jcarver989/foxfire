@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.7...foxfire-desktop-v0.1.8) - 2026-12-03
+
+### Other
+
+- use foxfire-remote in place of clankerdiff-remote
+
 ## [0.1.7](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.6...foxfire-desktop-v0.1.7) - 2026-12-02
 
 ### Added
