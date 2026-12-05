@@ -199,7 +199,7 @@ impl Row {
         });
         view! {
             <div relative w_full px=Space::X2 py=Space::X1 rounded=Radius::Control flex items_start gap=Space::X2>
-                <div flex_none w=AVATAR_SIZE_SMALL pt=Space::X1>{avatar}</div>
+                <div flex_none w={AVATAR_SIZE_SMALL.px()} pt=Space::X1>{avatar}</div>
                 <div flex_1 min_w=0.0 flex col selectable>{header}{body}</div>
             </div>
         }

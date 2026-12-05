@@ -57,7 +57,7 @@ fn an_instance_close_to_the_end_of_its_time_warns_how_little_it_has_left() {
 fn a_remotes_plus_launches_an_instance_and_lists_its_thread_under_the_remote() {
     let mut harness = patchwave(1).project("/alpha").build();
 
-    harness.click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
     let thread = harness.connected_thread();
 
     let fleet = harness.fleet();
@@ -81,7 +81,7 @@ fn a_static_remote_starts_threads_on_its_one_instance_without_launching() {
         .build();
     assert!(harness.bounds("remote-devbox-empty").is_some(), "its one instance is not listed on its own");
 
-    harness.click("remote-devbox-new-thread").unwrap();
+    harness.hover_and_click("remote-devbox-new-thread").unwrap();
     let thread = harness.connected_thread();
 
     assert_eq!(instance_of(thread).as_deref(), Some("devbox"));
@@ -93,7 +93,7 @@ fn a_static_remote_starts_threads_on_its_one_instance_without_launching() {
 #[test]
 fn the_new_thread_shortcut_starts_a_local_thread_even_while_a_cloud_thread_is_selected() {
     let mut harness = patchwave(1).agent("/alpha", replying("local-session", "hi")).build();
-    harness.click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
     harness.connected_thread();
 
     harness.press("secondary-n");
@@ -130,7 +130,7 @@ fn clicking_an_instance_no_thread_is_on_opens_a_thread_on_it() {
 #[test]
 fn a_cloud_thread_reconnects_to_the_instance_it_launched() {
     let mut harness = patchwave(2).build();
-    harness.click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
     let thread = harness.connected_thread();
 
     harness.connector().kill_agents("/patchwave");
@@ -145,10 +145,10 @@ fn a_cloud_thread_reconnects_to_the_instance_it_launched() {
 #[test]
 fn stopping_a_cloud_threads_instance_ends_the_thread_and_the_instance() {
     let mut harness = patchwave(1).build();
-    harness.click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
     harness.connected_thread();
 
-    harness.click("thread-row-0-stop-instance").unwrap();
+    harness.hover_and_click("thread-row-0-stop-instance").unwrap();
     harness.run_until(|harness| harness.remotes().state_of("patchwave", "instance-0") == Some(InstanceState::Ended));
 
     assert_eq!(harness.threads().threads(), Vec::<Thread>::new());

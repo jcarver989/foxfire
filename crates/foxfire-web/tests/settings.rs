@@ -3,6 +3,7 @@ use foxfire_ui::memory::MemoryBackend;
 use foxfire_ui::platform::ChatPlatform;
 use foxfire_ui::ui::ActiveReviewTheme;
 use foxfire_web::web_view;
+use rouge::core::inspect::Missing;
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Appearance, InputKind, Point};
 use rouge::persist::MemoryStorage;
@@ -107,7 +108,7 @@ async fn the_touch_sheet_scrolls_and_leaves_the_conversation_draft_intact() -> R
     let option = ["nord", "one-dark", "solarized-dark", "tokyo-night", "vesper"]
         .into_iter()
         .find(|id| ui.bounds_of(id).is_some_and(|row| list.contains(row.center())))
-        .ok_or_else(|| TestError::NoTestId("visible selectable dark theme".to_owned()))?;
+        .ok_or_else(|| TestError::NoTestId(Missing::new("visible selectable dark theme", &ui.test_ids())))?;
     ui.tap_on(option)?;
     assert_eq!(theme_id(theme), option);
     assert!(ui.bounds_of("dark-themes").is_none());

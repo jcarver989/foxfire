@@ -237,7 +237,7 @@ fn a_project_with_a_single_agent_starts_a_thread_with_it_at_once() {
     let project = Project::new(&json!({ "claude": { "type": "stdio", "command": "claude-code-acp" } }));
     let mut harness = project.harness(&["s1"]);
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
 
     assert_eq!(agent_of(harness.selected_thread().unwrap()), "claude");
 }
@@ -250,7 +250,7 @@ fn a_project_with_several_agents_starts_a_thread_with_the_one_chosen_from_its_me
     }));
     let mut harness = project.harness(&["s1"]);
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
     harness.click("new-thread-agent-claude").unwrap();
 
     let thread = harness.connected_thread();
@@ -264,7 +264,7 @@ fn the_new_thread_shortcut_starts_the_agent_last_chosen_in_the_project() {
         "zed": { "type": "stdio", "command": "zed-agent" },
     }));
     let mut harness = project.harness(&["s1", "s2"]);
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
     harness.click("new-thread-agent-zed").unwrap();
     let first = harness.connected_thread();
 
@@ -281,7 +281,7 @@ fn an_agents_file_that_cannot_be_read_is_offered_for_fixing_in_the_new_thread_me
     fs::write(project_agents_file(&project.root), "{ not json").unwrap();
     let mut harness = project.harness(&[]);
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
 
     assert!(harness.bounds("new-thread-problem-0").is_some());
 }
@@ -294,7 +294,7 @@ fn the_new_thread_menu_labels_its_agents_apart_from_its_problems() {
     fs::write(user_file, "{ not json").unwrap();
     let mut harness = project.harness(&[]);
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
 
     let start = harness.ui().text_bounds("Start with").expect("the agents are labelled");
     let agent = harness.bounds("new-thread-agent-claude").expect("the agent");
@@ -311,7 +311,7 @@ fn aether_found_on_path_is_added_to_the_users_agents_and_becomes_the_default() {
     let user_file = project.user_file();
 
     let mut harness = project.builder(&["s1"]).on_path("aether").build();
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
 
     assert_eq!(agent_of(harness.selected_thread().unwrap()), "aether");
     assert_eq!(
@@ -339,7 +339,7 @@ fn a_project_without_agents_offers_those_found_on_path_and_starts_a_thread_with_
     let user_file = project.user_file();
     let mut harness = project.builder(&["s1"]).on_path("gemini").build();
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
     assert!(harness.bounds("new-thread-add-aether").is_none(), "only agents on PATH are offered");
     harness.click("new-thread-add-gemini").unwrap();
 
@@ -357,7 +357,7 @@ fn a_project_without_agents_offers_the_settings_file_to_define_one_in() {
     let user_file = project.user_file();
     let mut harness = project.builder(&[]).build();
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
     harness.click("new-thread-define-agent").unwrap();
 
     assert!(harness.bounds("settings-editor").is_some());
@@ -372,7 +372,7 @@ fn a_problem_with_the_users_agents_opens_the_settings_file_to_fix_it() {
     fs::write(&user_file, json!({ "agents": { "broken": { "type": "carrier-pigeon" } } }).to_string()).unwrap();
     let mut harness = project.harness(&[]);
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
     harness.click("new-thread-problem-0").unwrap();
 
     assert!(harness.bounds("settings-editor").is_some());

@@ -1,6 +1,8 @@
+use rouge_widgets::AvatarSize;
+
 pub use rouge_widgets::tokens::*;
 
-pub const AVATAR_SIZE_SMALL: f32 = 5.0 * UNIT;
+pub const AVATAR_SIZE_SMALL: AvatarSize = AvatarSize::XSmall;
 
 pub const UNREAD_DOT_SIZE: f32 = 2.0 * UNIT;
 

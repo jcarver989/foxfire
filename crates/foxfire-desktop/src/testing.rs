@@ -670,6 +670,11 @@ impl DesktopHarness {
         self.ui.click_on(id)
     }
 
+    pub fn hover_and_click(&mut self, id: &str) -> Result<(), TestError> {
+        self.hover(id)?;
+        self.click(id)
+    }
+
     pub fn click_at(&mut self, point: Point) {
         self.ui.click_at(point.x, point.y);
     }

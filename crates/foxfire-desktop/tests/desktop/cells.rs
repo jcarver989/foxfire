@@ -128,7 +128,7 @@ impl Scene {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "The cells sit inside the small scene.")]
     fn shades(&mut self) -> Result<Vec<u8>, TestError> {
         let image = self.ui.render()?;
-        let cells = self.ui.bounds_of("cells").ok_or_else(|| TestError::NoTestId("cells".to_owned()))?;
+        let cells = self.ui.rect_of("cells")?;
         let pitch = cells.size.width / f32::from(CELLS);
         Ok((0..CELLS)
             .map(|index| {

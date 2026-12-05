@@ -58,7 +58,7 @@ fn a_cloud_thread_browses_and_mentions_the_files_of_its_remote_checkout() {
         .git("/devbox", FakeGit::new("/devbox").with_committed("src/util.rs", UTIL))
         .remote(static_remote("devbox", "/devbox"))
         .build();
-    harness.click("remote-devbox-new-thread").unwrap();
+    harness.hover_and_click("remote-devbox-new-thread").unwrap();
     let thread = harness.connected_thread();
     wait_for_review(&mut harness, thread);
     let cwd = thread.target().cwd().map(Path::to_path_buf);

@@ -10,6 +10,7 @@ use foxfire_ui::thread_list::ThreadList;
 use foxfire_ui::ui::{
     ActiveReviewTheme, ActivityMark, ActivityMotion, ThemeChoice, ThemePair, ThemePreference, ThemeSet, Wording,
 };
+use rouge::core::inspect::Missing;
 use rouge::core::testing::{TestError as UiError, TestUi};
 use rouge::core::{Point, Styled, View, div, dynamic, view};
 use rouge::persist::{MemoryStorage, Storage};
@@ -161,7 +162,8 @@ async fn a_long_sent_comment_wraps_inside_the_window() -> Result<(), TestError> 
     let mut host = HostBuilder::default().with_artifact().await?;
     host.send_comment(&"Make it a nice elegant list without competing for attention. ".repeat(8))?;
 
-    let sent = host.prompt_comment(1).ok_or(UiError::NoText("the sent comment".to_owned()))?;
+    let sent =
+        host.prompt_comment(1).ok_or_else(|| UiError::NoText(Missing::new("the sent comment", &host.ui.texts())))?;
     let window = 0.0..=WINDOW_WIDTH;
     assert!(window.contains(&sent.origin.x) && window.contains(&sent.max().x), "{sent:?}");
     Ok(())
@@ -215,7 +217,10 @@ async fn hovering_and_clicking_a_chip_syncs_hover_and_scrolls_its_artifact_into_
     let mut host = HostBuilder::default().with_artifact().await?;
     host.hear(0, &comment("Friendlier title"));
     let before = host.messages(0).len();
-    let chip = host.ui.text_bounds("Heading “Pricing v1”").ok_or(UiError::NoText("chip".to_owned()))?;
+    let chip = host
+        .ui
+        .text_bounds("Heading “Pricing v1”")
+        .ok_or_else(|| UiError::NoText(Missing::new("Heading “Pricing v1”", &host.ui.texts())))?;
     for step in 0..4u8 {
         host.ui.pointer_moved(chip.center() + Point::new(f32::from(step), 0.0));
     }

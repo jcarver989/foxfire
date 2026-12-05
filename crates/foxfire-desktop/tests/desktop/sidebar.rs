@@ -37,7 +37,7 @@ fn opening_a_thread_in_a_project_adds_the_project_to_the_sidebar() {
 fn removing_a_project_hides_it() {
     let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
 
-    harness.click("project-alpha-actions").unwrap();
+    harness.hover_and_click("project-alpha-actions").unwrap();
     harness.click("menu-remove-project").unwrap();
 
     assert!(harness.bounds("project-alpha").is_none());
@@ -48,7 +48,7 @@ fn removing_a_project_hides_it() {
 #[test]
 fn a_removed_project_can_be_put_back_from_its_toast() {
     let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
-    harness.click("project-alpha-actions").unwrap();
+    harness.hover_and_click("project-alpha-actions").unwrap();
     harness.click("menu-remove-project").unwrap();
     assert!(harness.bounds("project-alpha").is_none());
 
@@ -62,7 +62,7 @@ fn a_removed_project_can_be_put_back_from_its_toast() {
 #[test]
 fn undoing_a_removal_keeps_subsequent_reorders() -> TestResult {
     let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").project("/gamma").build();
-    harness.click("project-alpha-actions")?;
+    harness.hover_and_click("project-alpha-actions")?;
     harness.click("menu-remove-project")?;
     let after_gamma = harness.ui().center_of("project-gamma-grip")? + Point::new(0.0, 2.0);
     harness.drag("project-beta-grip", after_gamma)?;
@@ -114,7 +114,7 @@ fn a_projects_plus_starts_a_selected_thread_under_it() {
     let mut harness =
         DesktopHarnessBuilder::default().agent("/alpha", replying("alpha-session", "hello")).project("/beta").build();
 
-    harness.click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
 
     let thread = harness.connected_thread();
     assert_eq!(thread.target().cwd().map(Path::to_path_buf), Some("/alpha".into()));
@@ -126,8 +126,8 @@ fn a_projects_plus_starts_a_selected_thread_under_it() {
 #[test]
 fn clicking_a_live_row_selects_its_thread() {
     let mut harness = alpha_and_beta();
-    harness.click("project-alpha-new-thread").unwrap();
-    harness.click("project-beta-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-beta-new-thread").unwrap();
     assert_eq!(selected_cwd(&harness), Path::new("/beta"));
 
     harness.click("thread-row-0").unwrap();
@@ -142,7 +142,7 @@ fn the_new_thread_shortcut_starts_a_thread_in_the_selected_threads_project() {
         .agent("/beta", replying("beta-session", "hello"))
         .agent("/beta", replying("second-beta-session", "hello"))
         .build();
-    harness.click("project-beta-new-thread").unwrap();
+    harness.hover_and_click("project-beta-new-thread").unwrap();
 
     harness.press("secondary-n");
 

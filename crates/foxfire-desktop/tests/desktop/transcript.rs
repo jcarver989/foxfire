@@ -51,10 +51,10 @@ fn a_reply_streamed_in_chunks_is_as_tall_as_the_same_reply_sent_whole() {
 fn a_prompt_or_reply_copies_its_text() {
     let mut harness = answered(vec![message("Some **bold** advice.")]);
 
-    harness.click("copy-message-1").unwrap();
+    harness.hover_and_click("copy-message-1").unwrap();
     assert_eq!(harness.platform().copied_text().as_deref(), Some("Some **bold** advice."));
 
-    harness.click("copy-message-0").unwrap();
+    harness.hover_and_click("copy-message-0").unwrap();
     assert_eq!(harness.platform().copied_text().as_deref(), Some("go"));
 }
 
@@ -682,7 +682,7 @@ fn the_plan_shows_its_progress_while_it_has_work_left_and_hides_once_finished() 
     assert!(harness.bounds("plan-entry-0").is_some());
     assert!(harness.bounds("plan-entry-1").is_some());
 
-    harness.click("plan-toggle").unwrap();
+    harness.press("escape");
     assert!(harness.bounds("plan-entry-0").is_none(), "the plan folds back to its progress");
 
     let beta = harness.start_thread("/beta");

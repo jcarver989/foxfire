@@ -37,7 +37,7 @@ fn the_editor_fills_nearly_all_of_the_window_and_follows_its_size() -> TestResul
 fn a_remotes_menu_opens_the_settings_file() -> TestResult {
     let mut harness = patchwave();
 
-    harness.click("remote-patchwave-actions")?;
+    harness.hover_and_click("remote-patchwave-actions")?;
     harness.click("menu-edit-remotes")?;
 
     assert!(editor_text(&mut harness).contains("\"name\": \"patchwave\""));

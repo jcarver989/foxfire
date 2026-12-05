@@ -16,17 +16,17 @@ agent-client-protocol-rmcp = { version = "=5.6.1", features = ["rmcp_3", "unstab
 base64 = "0.23"
 bytes = "1.12"
 chrono = { version = "0.4.45", features = ["serde"] }
-clankerdiff-client = { version = "0.10.9", default-features = false }
-clankerdiff-core = "0.10.9"
-clankerdiff-git = "0.10.9"
-clankerdiff-lspd = "0.10.9"
-clankerdiff-markdown = "0.10.9"
-clankerdiff-protocol = "0.10.9"
-clankerdiff-ratatui = { version = "0.10.9", features = ["crossterm-backend"] }
-clankerdiff-rouge = "0.10.9"
-clankerdiff-server = "0.10.10"
-clankerdiff-symbols = "0.10.9"
-clankerdiff-ui-core = "0.10.9"
+clankerdiff-client = { version = "0.10.10", default-features = false }
+clankerdiff-core = "0.10.10"
+clankerdiff-git = "0.10.10"
+clankerdiff-lspd = "0.10.10"
+clankerdiff-markdown = "0.10.10"
+clankerdiff-protocol = "0.10.10"
+clankerdiff-ratatui = { version = "0.10.10", features = ["crossterm-backend"] }
+clankerdiff-rouge = "0.10.10"
+clankerdiff-server = "0.10.11"
+clankerdiff-symbols = "0.10.10"
+clankerdiff-ui-core = "0.10.10"
 clap = { version = "4.6", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 foxfire-artifacts = { path = "crates/foxfire-artifacts", version = "0.1.4" }
@@ -45,9 +45,9 @@ mimalloc = { version = "0.1.52", default-features = false }
 mime_guess = "2"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "scrolling-regions"] }
 regex = "1.12.4"
-rouge = "0.9.1"
-rouge-syntax = "0.9.1"
-rouge-widgets = "0.9.1"
+rouge = "0.11.2"
+rouge-syntax = "0.9.5"
+rouge-widgets = "0.12.0"
 schemars = { version = "1.2.1", features = ["derive"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
