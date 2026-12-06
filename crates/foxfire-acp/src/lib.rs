@@ -23,6 +23,9 @@ pub mod websocket;
 #[cfg(feature = "client")]
 pub mod client;
 
+#[cfg(feature = "client")]
+pub mod v1_adapter;
+
 #[cfg(feature = "testing")]
 pub mod testing;
 

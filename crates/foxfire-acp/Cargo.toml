@@ -19,7 +19,7 @@ workspace = true
 [features]
 default = ["client"]
 protocol = ["dep:agent-client-protocol", "dep:base64", "dep:bytes", "dep:clankerdiff-protocol", "dep:sha2"]
-client = ["protocol", "dep:futures", "dep:tokio", "dep:tokio-util", "dep:tracing", "dep:wasm-bindgen-futures"]
+client = ["protocol", "dep:futures", "dep:similar", "dep:tokio", "dep:tokio-util", "dep:tracing", "dep:wasm-bindgen-futures"]
 testing = ["client", "agent-client-protocol/unstable_mcp_over_acp"]
 websocket = ["client", "dep:gloo-net", "dep:tokio-tungstenite"]
 
@@ -43,6 +43,7 @@ schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true, optional = true }
+similar = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt", "macros", "sync", "io-util", "time"], optional = true }
 tracing = { workspace = true, optional = true }
 thiserror = { workspace = true }

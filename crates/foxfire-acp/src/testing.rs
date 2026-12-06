@@ -24,7 +24,7 @@ use agent_client_protocol::v2::schema::{
 };
 use agent_client_protocol::{
     self as acp, Agent, Client, ConnectionTo, HandleConnectionClose, HandleDispatchFrom, NullRun, Responder,
-    RunWithConnectionTo, v2,
+    RunWithConnectionTo, on_receive_request, v1::schema as v1, v2,
 };
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -317,6 +317,38 @@ impl<R: acp::Role> RunWithConnectionTo<R> for CaptureConnection<R> {
         cx.incoming_closed().await;
         Ok(())
     }
+}
+
+/// An SDK v1 agent with HTTP MCP support and a legacy mode, for connection tests.
+pub fn v1_agent(session: &str) -> Channel {
+    let session = v1::NewSessionResponse::new(session.to_owned())
+        .modes(v1::SessionModeState::new("ask", vec![v1::SessionMode::new("ask", "Ask")]));
+    let agent = Agent
+        .v1()
+        .on_receive_request(
+            async |_: v1::InitializeRequest, responder, _| {
+                let caps = v1::AgentCapabilities::new()
+                    .prompt_capabilities(v1::PromptCapabilities::new().image(true))
+                    .mcp_capabilities(v1::McpCapabilities::new().http(true));
+                responder.respond(
+                    v1::InitializeResponse::new(ProtocolVersion::V1)
+                        .agent_capabilities(caps)
+                        .agent_info(v1::Implementation::new("fake-v1-agent", "1.0.0"))
+                        .auth_methods(vec![v1::AuthMethod::Agent(v1::AuthMethodAgent::new(
+                            "google",
+                            "Log in with Google",
+                        ))]),
+                )
+            },
+            on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |_: v1::NewSessionRequest, responder, _| responder.respond(session.clone()),
+            on_receive_request!(),
+        );
+    let (server, client) = Channel::duplex();
+    spawn_local(agent.connect_to(server));
+    client
 }
 
 /// Initialization request from an in-memory v2 client.
