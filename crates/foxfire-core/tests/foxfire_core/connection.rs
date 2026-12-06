@@ -2,16 +2,17 @@ use crate::support::{LiveSession, client_info, next_result, run_local};
 use agent_client_protocol::Error;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::schema::{
-    AgentCapabilities, AuthMethodId, ContentBlock, ContentChunk, IdempotencyKey, Implementation, NewSessionResponse,
-    PromptCapabilities, PromptImageCapabilities, PromptRequest, PromptResponse, ReplayFrom, ResumeSessionRequest,
-    ResumeSessionResponse, SessionCapabilities, SessionConfigId, SessionConfigOption, SessionConfigOptionValue,
-    SessionId, SessionUpdate, StopReason, TextContent, UpdateSessionNotification,
+    AgentCapabilities, AuthMethod, AuthMethodAgent, AuthMethodId, ContentBlock, ContentChunk, IdempotencyKey,
+    Implementation, NewSessionResponse, PromptCapabilities, PromptImageCapabilities, PromptRequest, PromptResponse,
+    ReplayFrom, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities, SessionConfigId, SessionConfigOption,
+    SessionConfigOptionValue, SessionId, SessionUpdate, StopReason, TextContent, UpdateSessionNotification,
 };
 use foxfire_acp::aether::{AetherCapabilities, RemoteServerInfo};
 use foxfire_acp::client::{AcpClientError, AcpEvent};
 use foxfire_acp::conversation::Conversation;
 use foxfire_acp::testing::{
     FakeAgent, FakeAgentRequests, idle_notification, model_select, running_notification, session_preview, texts,
+    v1_agent,
 };
 use foxfire_core::command::RequestId;
 use foxfire_core::command::{AgentCommand, Command, CommandResult, PromptRejection, Reply};
@@ -294,6 +295,52 @@ fn shutting_down_ends_the_connection_without_cancelling_or_closing_the_session()
         assert!(requests.cancel.try_recv().is_err(), "shutting down is not cancelling");
         assert!(requests.close_session.try_recv().is_err(), "shutting down is not closing the session");
     });
+}
+
+#[test]
+fn an_agent_that_needs_signing_in_refuses_a_session_and_says_how_to_sign_in() -> Result<(), ConnectionError> {
+    run_local(async {
+        for resume in [None, Some(SessionId::new("saved"))] {
+            let agent = FakeAgent::new("new").signed_out("google", "Log in with Google");
+            let connection = Connection::connect_to(client_info(), agent.serve()).await?;
+
+            let Err(ConnectionError::SignInRequired(methods)) = connection.open(resume, PathBuf::from(".")).await
+            else {
+                panic!("the agent let a session open without signing in");
+            };
+            assert_eq!(methods, [AuthMethod::Agent(AuthMethodAgent::new("google", "Log in with Google"))]);
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn signing_in_before_opening_starts_a_session() -> Result<(), ConnectionError> {
+    run_local(async {
+        let (agent, mut requests) = FakeAgent::new("new").signed_out("google", "Log in with Google").capture();
+        let connection = Connection::connect_to(client_info(), agent.serve()).await?;
+
+        let session = connection.sign_in(AuthMethodId::new("google")).await?.open(None, PathBuf::from(".")).await?;
+
+        assert_eq!(session.session_id(), &SessionId::new("new"));
+        assert_eq!(requests.login.recv().await.map(|login| login.method_id), Some(AuthMethodId::new("google")));
+        Ok(())
+    })
+}
+
+#[test]
+fn a_connection_to_an_agent_that_speaks_only_v1_opens_a_v2_session() -> Result<(), ConnectionError> {
+    run_local(async {
+        let connection = Connection::connect_to(client_info(), v1_agent("v1-session")).await?;
+
+        let (config, mut runtime) = connection.open(None, PathBuf::from("/workspace")).await?.into_core();
+
+        assert_eq!(config.initialize_response.protocol_version, ProtocolVersion::V2);
+        assert_eq!(config.session_response.session_id, SessionId::new("v1-session"));
+        assert_eq!(config.session_response.config_options[0].config_id, SessionConfigId::new("mode"));
+        runtime.shutdown().await;
+        Ok(())
+    })
 }
 
 fn prompt(request_id: RequestId, text: &str, idempotency_key: IdempotencyKey) -> Command {

@@ -27,6 +27,7 @@ host = [
     "dep:agent-client-protocol-rmcp",
     "dep:futures",
     "dep:schemars",
+    "foxfire-acp/client",
     "dep:serde",
     "dep:url",
     "dep:uuid",

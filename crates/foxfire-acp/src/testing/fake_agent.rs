@@ -9,15 +9,16 @@ use crate::chat::{ChatChannelJoinParams, ChatChannelJoinResponse, FoxfireCapabil
 use crate::client::replay_complete;
 use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
-    AgentAuthCapabilities, AgentCapabilities, AuthStatusCapabilities, AuthStatusRequest, AuthStatusResponse,
-    CancelSessionNotification, CloseSessionRequest, CloseSessionResponse, CompactionStatus, CompactionUpdate,
-    CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, ElicitationUrlMode,
-    Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse, LoginAuthRequest,
-    LoginAuthResponse, McpAcpCapabilities, McpCapabilities, McpHttpCapabilities, McpServer, MessageMcpRequest,
-    MessageMcpResponse, NewSessionRequest, NewSessionResponse, PermissionOption, PromptRequest, PromptResponse,
-    RequestPermissionRequest, ResumeSessionRequest, ResumeSessionResponse, SessionConfigKind, SessionConfigOption,
-    SessionConfigOptionValue, SessionId, SessionInfo, SessionListCursor, SessionUpdate, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, StopReason, StringPropertySchema, UpdateSessionNotification,
+    AgentAuthCapabilities, AgentCapabilities, AuthMethod, AuthMethodAgent, AuthStatusCapabilities, AuthStatusRequest,
+    AuthStatusResponse, CancelSessionNotification, CloseSessionRequest, CloseSessionResponse, CompactionStatus,
+    CompactionUpdate, CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope,
+    ElicitationUrlMode, Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest,
+    ListSessionsResponse, LoginAuthRequest, LoginAuthResponse, McpAcpCapabilities, McpCapabilities,
+    McpHttpCapabilities, McpServer, MessageMcpRequest, MessageMcpResponse, NewSessionRequest, NewSessionResponse,
+    PermissionOption, PromptRequest, PromptResponse, RequestPermissionRequest, ResumeSessionRequest,
+    ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionConfigOptionValue, SessionId, SessionInfo,
+    SessionListCursor, SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, StopReason,
+    StringPropertySchema, UpdateSessionNotification,
 };
 use agent_client_protocol::{
     self as acp, Agent, Client, ConnectionTo, Dispatch, HandleDispatchFrom, Handled, JsonRpcRequest, NullRun,
@@ -39,7 +40,8 @@ pub struct FakeAgent {
     session_page_size: Option<usize>,
     previews: Vec<SessionPreviewResponse>,
     prompt_history: Vec<String>,
-    login_method: Option<String>,
+    login_methods: Vec<String>,
+    signed_in: bool,
     auth_status: Option<AuthStatusResponse>,
     chat: Option<ChatChannelJoinResponse>,
     config_options: Vec<SessionConfigOption>,
@@ -106,7 +108,8 @@ impl Default for FakeAgent {
             session_page_size: None,
             previews: Vec::new(),
             prompt_history: Vec::new(),
-            login_method: None,
+            login_methods: Vec::new(),
+            signed_in: true,
             auth_status: None,
             chat: None,
             config_options: Vec::new(),
@@ -189,8 +192,16 @@ impl FakeAgent {
     }
 
     pub fn login_method(mut self, method: &str) -> Self {
-        self.login_method = Some(method.into());
+        self.login_methods.push(method.into());
         self
+    }
+
+    /// Offers `method` to log in with, and refuses sessions until a client logs in with it, as an agent does before
+    /// its user has an account on this machine.
+    pub fn signed_out(mut self, method: &str, name: &str) -> Self {
+        self.initialize.auth_methods.push(AuthMethod::Agent(AuthMethodAgent::new(method, name)));
+        self.signed_in = false;
+        self.login_method(method)
     }
     pub fn auth_status(mut self, status: AuthStatusResponse) -> Self {
         self.initialize.capabilities.auth = Some(AgentAuthCapabilities::new().status(AuthStatusCapabilities::new()));
@@ -523,10 +534,7 @@ impl HandleDispatchFrom<Client> for FakeAgent {
                 responder.respond(self.initialize.clone())
             })
             .await
-            .if_request(async |request: NewSessionRequest, responder| {
-                let _ = self.recorder.new_session.send(request.clone());
-                self.answer_scripted(request, responder, |_| self.new_session.clone())
-            })
+            .if_request(async |request: NewSessionRequest, responder| self.new_session(request, responder))
             .await
             .if_request(async |request: SessionPreviewParams, responder| {
                 let advertised = self.aether_capabilities().session_preview || self.remote_info().is_some();
@@ -583,7 +591,8 @@ impl HandleDispatchFrom<Client> for FakeAgent {
                 let Some((request, responder)) = self.holds.hand_over(request, responder) else {
                     return Ok(());
                 };
-                if self.login_method.as_deref() == Some(request.method_id.0.as_ref()) {
+                if self.login_methods.iter().any(|method| method.as_str() == request.method_id.0.as_ref()) {
+                    self.signed_in = true;
                     responder.respond(LoginAuthResponse::new())
                 } else {
                     responder.respond_with_error(acp::Error::invalid_params())
@@ -739,6 +748,18 @@ impl FakeAgent {
         Some(ListSessionsResponse::new(page).next_cursor(next_cursor))
     }
 
+    fn new_session(
+        &self,
+        request: NewSessionRequest,
+        responder: Responder<NewSessionResponse>,
+    ) -> Answered<NewSessionRequest> {
+        let _ = self.recorder.new_session.send(request.clone());
+        if !self.signed_in {
+            return responder.respond_with_error(acp::Error::auth_required()).map(|()| Handled::Yes);
+        }
+        self.answer_scripted(request, responder, |_| self.new_session.clone())
+    }
+
     fn resume(
         &mut self,
         request: ResumeSessionRequest,
@@ -746,6 +767,9 @@ impl FakeAgent {
         cx: &ConnectionTo<Client>,
     ) -> Result<(), acp::Error> {
         let _ = self.recorder.resume.send(request.clone());
+        if !self.signed_in {
+            return responder.respond_with_error(acp::Error::auth_required());
+        }
         self.session_cwds.insert(request.session_id.to_string(), request.cwd.0.clone());
         let Some((request, responder)) = self.holds.hand_over(request, responder) else {
             return Ok(());

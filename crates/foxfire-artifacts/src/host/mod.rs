@@ -18,6 +18,7 @@ use agent_client_protocol_polyfill::mcp_over_acp::McpOverAcpPolyfill;
 use artifacts::{Artifacts, ArtifactsHandle};
 use foxfire_acp::artifact::comment::{ResolveCommentParams, ResolveCommentResponse, comment_number};
 use foxfire_acp::artifact::{ArtifactFetchParams, ArtifactFetchResponse};
+use foxfire_acp::v1_adapter::V1Adapter;
 use futures::StreamExt;
 use futures::channel::mpsc::unbounded;
 use mcp::tool;
@@ -69,7 +70,7 @@ impl<T: ConnectTo<Client>, U: ArtifactStore> ConnectTo<Client> for ArtifactHost<
             .on_receive_request_from(Client, async move |r, resp, cx| p5.prompt(r, resp, &cx), on_receive_request!())
             .on_receive_request_from(Client, async move |r, resp, cx| p.resolve(r, resp, &cx), on_receive_request!())
             .with_spawned(move |cx| Artifacts::new(cx, self.store).run(inbox));
-        let (agent, driver) = self.agent.into_channel_and_future();
+        let (agent, driver) = V1Adapter::new(self.agent).into_channel_and_future();
         let (tx, rx) = unbounded();
         let chain = ProxiesAndAgent::new(Channel::new(rx, agent.tx)).proxy(proxy).proxy(McpOverAcpPolyfill::http());
         tokio::select! {
