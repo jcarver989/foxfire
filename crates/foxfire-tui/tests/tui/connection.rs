@@ -1,8 +1,12 @@
-use agent_client_protocol::v2::schema::PromptRequest;
-use foxfire_acp::testing::FakeAgent;
+use agent_client_protocol::v2::schema::{AuthMethodId, PromptRequest, SessionId};
+use foxfire_acp::testing::{FakeAgent, run_local};
+use foxfire_core::connection::ConnectionError;
 use foxfire_core::testing::SessionCoreConfigBuilder;
 use foxfire_tui::error::AppError;
+use foxfire_tui::open_session;
 use foxfire_tui::testing::TestUiBuilder;
+use std::cell::Cell;
+use std::path::PathBuf;
 
 #[test]
 fn remote_connection_loss_exits_with_error_without_resending() {
@@ -24,4 +28,39 @@ fn remote_connection_loss_exits_with_error_without_resending() {
     assert_eq!(std::iter::from_fn(|| ui.agent().prompt.try_recv().ok()).count(), 1, "the prompt is sent once");
     assert!(ui.agent().cancel.try_recv().is_err());
     assert!(ui.agent().close_session.try_recv().is_err());
+}
+
+#[test]
+fn terminal_sign_in_uses_the_selected_method_and_only_retries_on_acceptance() -> Result<(), AppError> {
+    run_local(async {
+        for (input, accepts) in [("2\n", true), ("\n", false)] {
+            let starts = Cell::new(0);
+            let captured = Cell::new(None);
+            let start = || {
+                starts.set(starts.get() + 1);
+                let (agent, requests) = FakeAgent::new("signed-in")
+                    .signed_out("google", "Log in with Google")
+                    .signed_out("gemini-api-key", "Gemini API key")
+                    .capture();
+                captured.set(Some(requests.login));
+                agent.serve()
+            };
+            let mut output = Vec::new();
+            let result = open_session(start, PathBuf::from("."), input.as_bytes(), &mut output).await;
+            let menu = String::from_utf8_lossy(&output);
+            assert!(menu.contains("1. Log in with Google") && menu.contains("2. Gemini API key"), "{menu}");
+            if accepts {
+                assert_eq!(result?.session_id(), &SessionId::new("signed-in"));
+                assert_eq!(starts.get(), 2);
+                assert_eq!(
+                    captured.take().and_then(|mut rx| rx.try_recv().ok()).map(|r| r.method_id),
+                    Some(AuthMethodId::new("gemini-api-key"))
+                );
+            } else {
+                assert!(matches!(result, Err(AppError::Client(ConnectionError::SignInRequired(_)))));
+                assert_eq!(starts.get(), 1);
+            }
+        }
+        Ok(())
+    })
 }

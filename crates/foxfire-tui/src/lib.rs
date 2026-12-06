@@ -14,9 +14,9 @@ pub mod testing;
 pub mod theme;
 pub mod view;
 
-use agent_client_protocol::v2::schema::{Implementation, SessionId};
+use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodId, Implementation, SessionId};
 use agent_client_protocol::{AcpAgent, Client, ConnectTo};
-use foxfire_core::connection::{Connection, Session};
+use foxfire_core::connection::{Connection, ConnectionError, Session, agent_sign_in_methods};
 
 use app::{App, AppConfig};
 use error::AppError;
@@ -24,6 +24,7 @@ use renderer::Renderer;
 use settings::UiSettings;
 use std::env::current_dir;
 use std::fs::create_dir_all;
+use std::io::{BufRead, Write, stderr, stdin};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -37,8 +38,27 @@ pub async fn run_tui(agent_command: &str, settings: UiSettings, log_dir: Option<
     setup_logging(log_dir.map(Path::new));
     let agent = AcpAgent::from_str(agent_command).map_err(AppError::InvalidAgentCommand)?;
     let working_dir = current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let session = Connection::connect_to(client_info(), agent).await?.open(None, working_dir).await?;
+    let session = open_session(|| AcpAgent::new(agent.config().clone()), working_dir, stdin().lock(), stderr()).await?;
     run_with_session(session, settings).await
+}
+
+/// Opens a new session on an agent that `start` launches. When the agent needs its user to sign in first, asks on
+/// `output` which of its methods to sign in with, then launches it again to sign in and open the session.
+pub async fn open_session<T: ConnectTo<Client> + 'static>(
+    start: impl Fn() -> T,
+    working_dir: PathBuf,
+    input: impl BufRead,
+    output: impl Write,
+) -> Result<Session, AppError> {
+    let refused = match Connection::connect_to(client_info(), start()).await?.open(None, working_dir.clone()).await {
+        Err(ConnectionError::SignInRequired(methods)) => methods,
+        opened => return Ok(opened?),
+    };
+    let Some(method) = choose_sign_in(&refused, input, output)? else {
+        return Err(ConnectionError::SignInRequired(refused).into());
+    };
+    let connection = Connection::connect_to(client_info(), start()).await?.sign_in(method).await?;
+    Ok(connection.open(None, working_dir).await?)
 }
 
 /// Launch the TUI attached to an Aether remote host over an established transport.
@@ -84,4 +104,26 @@ async fn run_with_session(session: Session, settings: UiSettings) -> Result<(), 
 
 fn setup_logging(log_dir: Option<&Path>) {
     init_file_logging(log_dir.unwrap_or(Path::new(DEFAULT_LOG_DIR)), "foxfire.log", "info");
+}
+
+/// Only methods the agent carries out itself are offered, since the others need a terminal of their own.
+fn choose_sign_in(
+    methods: &[AuthMethod],
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> Result<Option<AuthMethodId>, std::io::Error> {
+    let offered: Vec<_> = agent_sign_in_methods(methods).collect();
+    if offered.is_empty() {
+        return Ok(None);
+    }
+    writeln!(output, "The agent needs you to sign in before it starts a session.")?;
+    for (number, method) in offered.iter().enumerate() {
+        writeln!(output, "  {}. {}", number + 1, method.name)?;
+    }
+    write!(output, "Sign in with [1-{}], or press Enter to quit: ", offered.len())?;
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    let chosen = answer.trim().parse::<usize>().ok().and_then(|number| offered.get(number.checked_sub(1)?));
+    Ok(chosen.map(|method| method.method_id.clone()))
 }
