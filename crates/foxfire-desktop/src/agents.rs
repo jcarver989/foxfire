@@ -25,6 +25,8 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
     KnownAgent { name: "claude-code-acp", command: "claude-code-acp", args: &[] },
     KnownAgent { name: "gemini", command: "gemini", args: &["--experimental-acp"] },
     KnownAgent { name: "codex-acp", command: "codex-acp", args: &[] },
+    // `agy` takes HTTP MCP servers, the only way the artifacts host can reach it, only with a process per session.
+    KnownAgent { name: "antigravity", command: "agy", args: &["acp", "--process-per-session"] },
 ];
 
 pub struct Agents {

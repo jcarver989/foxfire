@@ -7,6 +7,7 @@ use foxfire_desktop::agents::{
 };
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::Thread;
+use rouge::core::testing::TestError;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -334,21 +335,25 @@ fn aether_removed_after_it_was_added_on_its_own_is_not_added_again() {
 }
 
 #[test]
-fn a_project_without_agents_offers_those_found_on_path_and_starts_a_thread_with_the_one_added() {
-    let project = Project::new(&json!({}));
-    let user_file = project.user_file();
-    let mut harness = project.builder(&["s1"]).on_path("gemini").build();
-
-    harness.hover_and_click("project-alpha-new-thread").unwrap();
-    assert!(harness.bounds("new-thread-add-aether").is_none(), "only agents on PATH are offered");
-    harness.click("new-thread-add-gemini").unwrap();
-
-    let thread = harness.connected_thread();
-    assert_eq!(agent_of(thread), "gemini");
-    assert_eq!(
-        read_json(&user_file)["agents"]["gemini"],
-        json!({ "type": "stdio", "command": "gemini", "args": ["--experimental-acp"] })
-    );
+fn a_project_without_agents_offers_those_found_on_path_and_starts_a_thread_with_the_one_added() -> Result<(), TestError>
+{
+    for (agent, command, args) in [
+        ("gemini", "gemini", &["--experimental-acp"][..]),
+        ("antigravity", "agy", &["acp", "--process-per-session"][..]),
+    ] {
+        let project = Project::new(&json!({}));
+        let user_file = project.user_file();
+        let mut harness = project.builder(&["s1"]).on_path(command).build();
+        harness.hover_and_click("project-alpha-new-thread")?;
+        assert!(harness.bounds("new-thread-add-aether").is_none(), "only agents on PATH are offered");
+        harness.click(&format!("new-thread-add-{agent}"))?;
+        assert_eq!(agent_of(harness.connected_thread()), agent);
+        assert_eq!(
+            read_json(&user_file)["agents"][agent],
+            json!({ "type": "stdio", "command": command, "args": args })
+        );
+    }
+    Ok(())
 }
 
 #[test]
