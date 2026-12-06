@@ -1,4 +1,4 @@
-use crate::backend::{SessionLink, ThreadId};
+use crate::backend::{Opening, SessionLink, ThreadId};
 use crate::thread::Thread;
 use agent_client_protocol::v2::schema::SessionId;
 use indexmap::IndexMap;
@@ -41,7 +41,9 @@ impl<T: Copy + 'static> Workspaces<T> {
         let target = id.clone();
         let scope = self.scope.child();
         let opened = scope.run(|| {
-            let thread = Thread::connect(0, None, None, move |resume| self.connect.with(|open| open(&target, resume)));
+            let thread = Thread::connect(0, None, None, move |opening: Opening| {
+                self.connect.with(|open| open(&target, opening.resume))
+            });
             let window = use_context::<WindowHandle>().map(|_| window_focused());
             thread.keep_connected(move || window.is_some_and(|focused| focused.get()));
             Opened { thread, pane: pane(thread), scope }

@@ -1,7 +1,6 @@
 use crate::target::{AgentConnector, SessionTarget};
-use agent_client_protocol::v2::schema::SessionId;
 use foxfire_core::runtime::ReviewOverride;
-use foxfire_ui::backend::SessionLink;
+use foxfire_ui::backend::{Opening, SessionLink};
 use foxfire_ui::driver::{OpenedSession, drive};
 use std::sync::Arc;
 use std::time::Instant;
@@ -11,7 +10,7 @@ pub(super) fn open(
     thread: usize,
     connector: Arc<AgentConnector>,
     mut target: SessionTarget,
-    resume: Option<SessionId>,
+    opening: Opening,
 ) -> SessionLink {
     let span = tracing::debug_span!(target: "foxfire_startup", "thread_startup", thread, agent = target.label(), instance = field::Empty);
     if let Some(instance) = target.instance() {
@@ -26,7 +25,7 @@ pub(super) fn open(
             target.set_instance(launched.clone());
             launches.launched(launched);
         }
-        let session = connector.connect(&target, resume).await?;
+        let session = connector.connect(&target, opening).await?;
         Ok(OpenedSession::from(session).reviewed_at(async move {
             let source = connector.review_override(&target).await;
             source.unwrap_or_else(|error| Some(ReviewOverride::Unavailable(error.to_string())))

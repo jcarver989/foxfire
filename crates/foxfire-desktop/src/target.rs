@@ -1,6 +1,6 @@
 use crate::agents::{AgentProfile, AgentTransport, CommandLine, EndpointSource, expand_command_line, expand_endpoint};
 use crate::variables::VarError;
-use agent_client_protocol::v2::schema::{Implementation, SessionId};
+use agent_client_protocol::v2::schema::{AuthMethodId, Implementation};
 use agent_client_protocol::{self as acp, Agent, ByteStreams, Client, ConnectTo, DynConnectTo};
 use clankerdiff_client::ConnectionHeader;
 use foxfire_acp::chat::Participant;
@@ -11,7 +11,7 @@ use foxfire_core::connection::{ClientInfo, Connection, ConnectionError, Session}
 use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_remote::{AcpTarget, Channel, Invocation, RemoteError, RemoteSpec, Remotes};
-use foxfire_ui::backend::ConnectFailure;
+use foxfire_ui::backend::{ConnectFailure, Opening};
 use serde::de::DeserializeOwned;
 use std::env::var;
 use std::future::Future;
@@ -179,14 +179,12 @@ impl AgentConnector {
         }
     }
 
-    pub async fn connect(
-        &self,
-        target: &SessionTarget,
-        session_id: Option<SessionId>,
-    ) -> Result<Session, ConnectError> {
+    pub async fn connect(&self, target: &SessionTarget, opening: Opening) -> Result<Session, ConnectError> {
+        let Opening { resume: session_id, sign_in } = opening;
         match target {
             SessionTarget::Agent { agent, cwd } => {
-                Ok(self.connect_agent(agent, cwd).await?.open(session_id, cwd.clone()).await?)
+                let connection = signed_in(self.connect_agent(agent, cwd).await?, sign_in).await?;
+                Ok(connection.open(session_id, cwd.clone()).await?)
             }
             SessionTarget::Remote { remote, instance } => {
                 let instance = instance.as_deref().ok_or(ConnectError::NotLaunched)?;
@@ -204,7 +202,7 @@ impl AgentConnector {
                         self.transport.websocket(&endpoint?, startup).await?
                     }
                 };
-                let connection = self.introduce(agent).await?;
+                let connection = signed_in(self.introduce(agent).await?, sign_in).await?;
                 let started = Instant::now();
                 let session = match cwd {
                     Some(cwd) => connection
@@ -213,7 +211,7 @@ impl AgentConnector {
                         .map_err(ConnectError::from),
                     None => connection.open_remote(session_id).await.map_err(|error| match error {
                         ConnectionError::MissingRemoteContract => ConnectError::NoCwd { remote: remote.name.clone() },
-                        error @ ConnectionError::Acp(_) => error.into(),
+                        error @ (ConnectionError::SignInRequired(_) | ConnectionError::Acp(_)) => error.into(),
                     }),
                 };
                 tracing::debug!(target: "foxfire_startup", elapsed_ms = started.elapsed().as_millis(), ok = session.is_ok(), "ACP session open finished");
@@ -387,6 +385,13 @@ fn command(line: &CommandLine, dir: &Path) -> Command {
     let mut command = Command::new(line.command());
     command.args(line.arguments()).envs(line.environment()).current_dir(dir).kill_on_drop(true);
     command
+}
+
+async fn signed_in(connection: Connection, method: Option<AuthMethodId>) -> Result<Connection, ConnectionError> {
+    match method {
+        Some(method) => connection.sign_in(method).await,
+        None => Ok(connection),
+    }
 }
 
 fn review_at(endpoint: Endpoint) -> Result<ReviewOverride, ConnectError> {

@@ -1,3 +1,4 @@
+use crate::backend::ConnectFailure;
 use crate::chat::attachment::{Attachment, chip, chip_icon, thumbnail};
 use crate::thread::{Thread, ThreadStatus};
 use crate::ui::tokens::{HAIRLINE, Pace, Space};
@@ -5,10 +6,12 @@ use crate::ui::{
     ButtonVariant, IconName, Material, MaterialExt, NoticeTone, UiStyles, Wording, backdrop, button, disclosure,
     icon_button, notification, person_avatar,
 };
+use agent_client_protocol::v2::schema::AuthMethodAgent;
 use clankerdiff_rouge::{ReviewHandle, diff_view};
 use foxfire_acp::chat::Participant;
+use foxfire_core::connection::agent_sign_in_methods;
 use rouge::core::{
-    AnyView, Cursor, Div, Fit, ImageSource, Role, Styled, View, WindowHandle, div, image, pct, px, text, view,
+    AnyView, Cursor, Div, Fit, ImageSource, Role, Styled, View, WindowHandle, div, dynamic, image, pct, px, text, view,
 };
 use rouge::reactive::{Callback, Signal};
 use std::sync::Arc;
@@ -139,10 +142,32 @@ pub fn reconnect_banner(thread: Thread, status: ThreadStatus) -> Option<Div> {
     Some(banner)
 }
 
+/// Reconnects the thread, or signs in to its agent when that is what it is waiting for.
 pub(crate) fn reconnect_button(thread: Thread) -> AnyView {
+    let reconnect = Wording::current().reconnect;
+    dynamic(move || {
+        let methods = match thread.error() {
+            Some(ConnectFailure::AgentSignIn(methods)) => methods,
+            _ => Vec::new(),
+        };
+        let buttons: Vec<AnyView> = agent_sign_in_methods(&methods).map(|method| sign_in_button(thread, method)).collect();
+        if !buttons.is_empty() {
+            return div().flex().row().flex_wrap().justify_center().gap(Space::X2).children(buttons).into_any();
+        }
+        view! {
+            <button test_id="transcript-reconnect" label=reconnect icon=IconName::RotateCw variant=ButtonVariant::Primary
+                    on_click={move || thread.reconnect()}/>
+        }
+        .into_any()
+    })
+    .into_any()
+}
+
+fn sign_in_button(thread: Thread, method: &AuthMethodAgent) -> AnyView {
+    let id = method.method_id.clone();
     view! {
-        <button test_id="transcript-reconnect" label={Wording::current().reconnect} icon=IconName::RotateCw variant=ButtonVariant::Primary
-                on_click={move || thread.reconnect()}/>
+        <button test_id={format!("transcript-sign-in-{}", id.0)} label={method.name.clone()} icon=IconName::ExternalLink
+                variant=ButtonVariant::Primary on_click={move || thread.sign_in(id.clone())}/>
     }
     .into_any()
 }

@@ -4,7 +4,7 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, run_local};
 use foxfire_core::composer::submission::Submission;
-use foxfire_ui::backend::ConnectFailure;
+use foxfire_ui::backend::{ConnectFailure, Opening};
 use foxfire_ui::driver::{OpenedSession, drive};
 use foxfire_ui::thread::{Thread, ThreadStatus};
 use rouge::reactive::testing::Driver;
@@ -147,7 +147,8 @@ impl SceneBuilder {
         set_tokio(Handle::current());
         let (resumed, requests) = (Rc::<RefCell<Vec<_>>>::default(), Rc::<RefCell<Vec<_>>>::default());
         let (asked, recording, attempts) = (resumed.clone(), requests.clone(), RefCell::new(self.attempts));
-        let thread = Thread::connect(0, None, None, move |resume| {
+        let thread = Thread::connect(0, None, None, move |opening: Opening| {
+            let resume = opening.resume;
             asked.borrow_mut().push(resume.clone());
             let attempt =
                 attempts.borrow_mut().pop_front().unwrap_or_else(|| Err(ConnectFailure::Other("spent".into())));

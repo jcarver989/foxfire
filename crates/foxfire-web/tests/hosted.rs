@@ -1,7 +1,7 @@
 use foxfire_chat::ChatError;
 use foxfire_core::session_core::ChatChannel;
 use foxfire_ui::ChatPane;
-use foxfire_ui::backend::{BackendError, HostedBackend, Project, ThreadId};
+use foxfire_ui::backend::{BackendError, HostedBackend, Opening, Project, ThreadId};
 use foxfire_ui::memory::MemoryBackend;
 use foxfire_ui::platform::ChatPlatform;
 use foxfire_ui::thread::Thread;
@@ -32,7 +32,8 @@ async fn the_same_composer_uses_host_type_shape_and_live_emphasis() -> Result<()
                 }
                 .provide();
             }
-            let thread = Thread::connect(0, None, None, move |resume| backend.open(id.clone(), resume));
+            let thread =
+                Thread::connect(0, None, None, move |opening: Opening| backend.open(id.clone(), opening.resume));
             let pane = ChatPane::new(thread, Rc::new(NoPlatform), |_| {}, || {});
             let root = div().size_full().bg(Color::RED).p(20.0).child(pane.composer().view());
             (root, Theme::current())
@@ -512,7 +513,7 @@ async fn a_background_thread_does_not_mark_new_posts_read() -> Result<(), ChatTe
     let first = ThreadId("work-1".into());
     let observer = Thread::connect(0, None, None, {
         let (backend, first) = (backend.clone(), first.clone());
-        move |resume| backend.open(first.clone(), resume)
+        move |opening: Opening| backend.open(first.clone(), opening.resume)
     });
     let unread = || observer.with_chat(ChatChannel::unread);
     ui.run(0.0);

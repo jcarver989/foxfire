@@ -12,6 +12,7 @@ use foxfire_desktop::target::{AgentConnector, ConnectError, ProcessTransport, Se
 use foxfire_desktop::testing::{FAKE_AGENT_LOCK_FILE, FakeConnector, launching_remote};
 use foxfire_remote::Invocation;
 use foxfire_remote::testing::FakeRemotes;
+use foxfire_ui::backend::Opening;
 use futures::FutureExt;
 use serde_json::json;
 use std::fs::{File, TryLockError};
@@ -30,7 +31,8 @@ async fn a_stdio_agent_runs_in_the_threads_directory_and_dies_with_its_connectio
     let agent =
         define_agent(cwd.path(), "fake", &json!({ "type": "stdio", "command": env!("CARGO_BIN_EXE_fake-acp-agent") }));
 
-    let (session, runtime) = connector().connect(&target(cwd.path(), agent), None).await.unwrap().into_core();
+    let (session, runtime) =
+        connector().connect(&target(cwd.path(), agent), Opening::default()).await.unwrap().into_core();
 
     assert_eq!(session.session_response.session_id, SessionId::new("local-session"));
     let lock = File::open(cwd.path().join(FAKE_AGENT_LOCK_FILE)).expect("the agent started in the thread's directory");
@@ -53,8 +55,8 @@ async fn only_an_agent_on_this_machine_is_given_the_artifact_tool() -> Result<()
     let stdio = define_agent(cwd, "aether", &json!({ "type": "stdio", "command": "aether" }));
     let websocket = define_agent(cwd, "remote", &json!({ "type": "websocket", "url": server.url }));
 
-    let _local = connector.connect(&target(cwd, stdio), None).await?;
-    let _elsewhere = self::connector().connect(&target(cwd, websocket), None).await?;
+    let _local = connector.connect(&target(cwd, stdio), Opening::default()).await?;
+    let _elsewhere = self::connector().connect(&target(cwd, websocket), Opening::default()).await?;
 
     let opened = asked_locally.new_session.try_recv()?;
     assert!(matches!(&opened.mcp_servers[..], [McpServer::Http(server)] if server.name == "foxfire"));
@@ -72,7 +74,8 @@ async fn a_websocket_agent_is_reached_at_its_url_with_its_headers_expanded() {
         &json!({ "type": "websocket", "url": server.url, "headers": { "X-Workspace": "${WORKSPACE}" } }),
     );
 
-    let (session, _) = connector().connect(&target(workspace.path(), agent), None).await.unwrap().into_core();
+    let (session, _) =
+        connector().connect(&target(workspace.path(), agent), Opening::default()).await.unwrap().into_core();
 
     assert_eq!(session.session_response.session_id, SessionId::new("remote-session"));
     let headers = server.headers.await.unwrap();
@@ -119,7 +122,8 @@ async fn an_aether_remote_server_opens_its_live_session_in_its_own_workspace() {
     let server = serve_websocket(FakeAgent::default().remote_server(&remote)).await;
     let agent = define_agent(workspace.path(), "vm", &json!({ "type": "websocket", "url": server.url }));
 
-    let (session, _) = connector().connect(&target(workspace.path(), agent), None).await.unwrap().into_core();
+    let (session, _) =
+        connector().connect(&target(workspace.path(), agent), Opening::default()).await.unwrap().into_core();
 
     assert_eq!(session.session_response.session_id, SessionId::new("live"));
     assert_eq!(session.working_dir, PathBuf::from("/vm/workspace"));
@@ -143,7 +147,7 @@ async fn a_thread_on_a_remote_launches_an_instance_and_reaches_its_agent_where_t
 
     let launched = connector.launch(&target).await.unwrap();
     target = SessionTarget::Remote { remote, instance: launched.clone() };
-    let (session, _) = connector.connect(&target, None).await.unwrap().into_core();
+    let (session, _) = connector.connect(&target, Opening::default()).await.unwrap().into_core();
 
     assert_eq!(launched.as_deref(), Some("instance-0"));
     assert_eq!(remotes.state_of("patchwave", "instance-0"), Some(InstanceState::Running));
@@ -170,7 +174,7 @@ async fn a_static_remotes_agent_runs_over_stdio_in_the_remotes_directory_without
     let target = SessionTarget::remote(&remote, None);
 
     let launched = connector.launch(&target).await.unwrap();
-    let (session, _runtime) = connector.connect(&target, None).await.unwrap().into_core();
+    let (session, _runtime) = connector.connect(&target, Opening::default()).await.unwrap().into_core();
 
     assert_eq!(launched, None, "a static remote's one instance is always running");
     assert_eq!(target.instance(), Some("devbox"));
@@ -198,7 +202,7 @@ async fn a_remotes_agent_without_a_cwd_must_pick_its_own() {
         ..RemoteSpec::named("devbox")
     };
 
-    let error = connector().connect(&SessionTarget::remote(&remote, None), None).await.err();
+    let error = connector().connect(&SessionTarget::remote(&remote, None), Opening::default()).await.err();
 
     assert!(matches!(error, Some(ConnectError::NoCwd { ref remote }) if remote == "devbox"), "{error:?}");
 }
@@ -213,7 +217,8 @@ async fn an_aether_server_on_a_remote_without_a_cwd_works_in_its_own_workspace()
         ..RemoteSpec::named("devbox")
     };
 
-    let (session, _) = connector().connect(&SessionTarget::remote(&remote, None), None).await.unwrap().into_core();
+    let (session, _) =
+        connector().connect(&SessionTarget::remote(&remote, None), Opening::default()).await.unwrap().into_core();
 
     assert_eq!(session.working_dir, PathBuf::from("/vm/workspace"));
     assert_eq!(session.workspace_access, WorkspaceAccess::Remote);
@@ -224,7 +229,7 @@ async fn a_thread_on_a_remote_cannot_connect_before_its_instance_is_launched() {
     let remote = launching_remote("patchwave", "/patchwave");
 
     let error = AgentConnector::new(Arc::new(FakeRemotes::default()), Arc::new(ProcessTransport))
-        .connect(&SessionTarget::remote(&remote, None), None)
+        .connect(&SessionTarget::remote(&remote, None), Opening::default())
         .await
         .err()
         .unwrap();
@@ -321,7 +326,7 @@ async fn an_agent_that_cannot_be_reached_says_why() {
     for (config, expected) in cases {
         let workspace = tempfile::tempdir().unwrap();
         let target = target(workspace.path(), define_agent(workspace.path(), "agent", &config));
-        let error = connector().connect(&target, None).await.err().unwrap();
+        let error = connector().connect(&target, Opening::default()).await.err().unwrap();
         assert!(expected(&error), "{config}: {error}");
     }
 }

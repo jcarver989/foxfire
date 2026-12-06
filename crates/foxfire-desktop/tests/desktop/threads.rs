@@ -104,6 +104,23 @@ fn a_thread_whose_agent_cannot_start_is_errored_and_gives_a_prompt_back() {
 }
 
 #[test]
+fn a_thread_whose_agent_needs_signing_in_offers_its_methods_and_starts_once_signed_in() -> TestResult {
+    let signed_out = || FakeAgent::new("alpha-session").signed_out("google", "Log in with Google");
+    let mut harness =
+        DesktopHarnessBuilder::default().agent("/alpha", signed_out()).agent("/alpha", signed_out()).build();
+    let thread = harness.new_thread("/alpha");
+    harness.run_until(|_| thread.status() == ThreadStatus::Errored);
+    assert!(matches!(thread.error(), Some(ConnectFailure::AgentSignIn(_))), "{:?}", thread.error());
+    assert!(harness.bounds("transcript-reconnect").is_none(), "reconnecting would only be refused again");
+
+    harness.click("transcript-sign-in-google")?;
+    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+
+    assert_eq!(thread.session_id(), Some(SessionId::new("alpha-session")));
+    Ok(())
+}
+
+#[test]
 fn resuming_a_session_that_is_already_open_selects_its_thread() {
     let mut harness = DesktopHarnessBuilder::default()
         .agent("/alpha", FakeAgent::default().replay_message("saved-session", "an earlier answer"))

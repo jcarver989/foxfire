@@ -1,4 +1,4 @@
-use agent_client_protocol::v2::schema::SessionId;
+use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodId, SessionId};
 use chrono::{DateTime, Utc};
 use foxfire_acp::client::AcpClientError;
 use foxfire_acp::websocket;
@@ -14,6 +14,15 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 pub struct SessionLink {
     pub commands: UnboundedSender<Command>,
     pub events: UnboundedReceiver<SessionEvent>,
+}
+
+/// How a thread asks for its session.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Opening {
+    /// The session to resume, rather than starting a new one.
+    pub resume: Option<SessionId>,
+    /// The method to sign in to the agent with first, once it has asked for one.
+    pub sign_in: Option<AuthMethodId>,
 }
 
 /// Events sent by the backend to the shared thread controller.
@@ -36,6 +45,9 @@ pub enum ConnectFailure {
     /// The user has to sign in first.
     #[error("{0}")]
     Unauthenticated(String),
+    /// The agent opens no session until the user signs in to it, with one of these methods.
+    #[error("Sign in to the agent to start this thread")]
+    AgentSignIn(Vec<AuthMethod>),
     /// The session is over, and cannot be opened again.
     #[error("{0}")]
     Ended(String),
@@ -144,6 +156,7 @@ impl From<websocket::ConnectError> for ConnectFailure {
 impl From<ConnectionError> for ConnectFailure {
     fn from(error: ConnectionError) -> Self {
         let reason = match &error {
+            ConnectionError::SignInRequired(methods) => return Self::AgentSignIn(methods.clone()),
             ConnectionError::Acp(AcpClientError::AgentCrashed(_)) => Self::Retryable,
             ConnectionError::Acp(AcpClientError::InvalidAgentCommand(_) | AcpClientError::Protocol(_))
             | ConnectionError::MissingRemoteContract => Self::Other,

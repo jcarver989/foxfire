@@ -1,5 +1,5 @@
-use crate::backend::{ConnectFailure, SessionEvent, SessionLink};
-use agent_client_protocol::v2::schema::SessionId;
+use crate::backend::{ConnectFailure, Opening, SessionEvent, SessionLink};
+use agent_client_protocol::v2::schema::{AuthMethodId, SessionId};
 use clankerdiff_client::{ClientError, ClientState, LookupReply};
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::content::{first_text, prompt_title};
@@ -56,7 +56,7 @@ pub struct Thread {
     scope: Scope,
 }
 
-type Connect = Box<dyn Fn(Option<SessionId>) -> SessionLink>;
+type Connect = Box<dyn Fn(Opening) -> SessionLink>;
 
 struct Driver {
     commands: UnboundedSender<Command>,
@@ -89,7 +89,7 @@ impl Thread {
         number: usize,
         cwd: Option<PathBuf>,
         session_id: Option<SessionId>,
-        open: impl Fn(Option<SessionId>) -> SessionLink + 'static,
+        open: impl Fn(Opening) -> SessionLink + 'static,
     ) -> Self {
         let thread = Self {
             number,
@@ -106,7 +106,7 @@ impl Thread {
             listeners: stored(Vec::new()),
             scope: Scope::new(),
         };
-        thread.open_session(session_id);
+        thread.open_session(Opening { resume: session_id, sign_in: None });
         thread
     }
 
@@ -270,11 +270,24 @@ impl Thread {
     }
 
     pub fn reconnect(&self) {
-        let session_id = self.state.with_untracked(|state| {
-            matches!(state.link, Link::Failed(_) | Link::Closed | Link::Stopped).then(|| state.session_id.clone())
+        self.reopen(None);
+    }
+
+    /// Retries an agent sign-in challenge with the selected method.
+    pub fn sign_in(&self, method_id: AuthMethodId) {
+        self.reopen(Some(method_id));
+    }
+
+    fn reopen(&self, sign_in: Option<AuthMethodId>) {
+        let resume = self.state.with_untracked(|state| {
+            let allowed = match sign_in {
+                Some(_) => matches!(state.link, Link::Failed(ConnectFailure::AgentSignIn(_))),
+                None => matches!(state.link, Link::Failed(_) | Link::Closed | Link::Stopped),
+            };
+            allowed.then(|| state.session_id.clone())
         });
-        if let Some(session_id) = session_id {
-            self.open_session(session_id);
+        if let Some(resume) = resume {
+            self.open_session(Opening { resume, sign_in });
         }
     }
 
@@ -347,12 +360,12 @@ impl Thread {
         });
     }
 
-    fn open_session(&self, session_id: Option<SessionId>) {
+    fn open_session(&self, opening: Opening) {
         let started = Instant::now();
         self.state.update(|state| state.link = Link::Connecting);
         let thread = *self;
         let driver = self.scope.run(|| {
-            let SessionLink { commands, mut events } = self.connect.with(|open| open(session_id));
+            let SessionLink { commands, mut events } = self.connect.with(|open| open(opening));
             let receive = spawn(async move {
                 while let Some(event) = events.recv().await {
                     let batch = std::iter::once(event).chain(std::iter::from_fn(|| events.try_recv().ok()));
