@@ -4,12 +4,10 @@ use foxfire_ui::ui::tokens::{
     HEADER_HEIGHT, ICON_SIZE, PANEL_GUTTER, Pace, ROW_HEIGHT, Space, TWO_LINE_ROW_HEIGHT, UNIT,
 };
 use foxfire_ui::ui::{
-    ActivityState, FontRole, Icon, IconName, ListRow, PanelWidth, Side, StyledExt, UiStyles, activity, beside_room,
-    chord, empty_state, hint, icon_button, icon_slot, list_row, section_header, selection, tree_row,
+    ActivityState, FontRole, Icon, IconName, ListRow, PanelWidth, Side, Slotted, StyledExt, UiStyles, activity,
+    beside_room, chord, empty_state, hint, icon_button, icon_slot, list_row, section_header, selection, tree_row,
 };
-use rouge::core::{
-    AnyView, Div, Motion, Role, Styled, View, div, dynamic, motion, presentation, scroll, show, text, view,
-};
+use rouge::core::{AnyView, Div, Motion, Role, Styled, View, div, dynamic, input, motion, scroll, show, text, view};
 use rouge::reactive::{Callback, Memo, signal, untrack};
 
 pub const TOGGLE_SIDEBAR_KEYS: &str = "secondary-b";
@@ -169,7 +167,7 @@ pub fn sidebar_group(
 ) -> Div {
     let muted = Role::TextMuted;
     let hovered = signal(false);
-    let touch = presentation().get_untracked().is_touch();
+    let touch = input().get_untracked().is_touch();
     let leading = view! { <div test_id={icon.0} flex>{Icon::new(icon.1, muted)}</div> }.into_any();
     let toggle = Callback::from(toggle);
     let row = view! {

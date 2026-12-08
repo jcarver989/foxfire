@@ -4,17 +4,17 @@ use crate::ui::popping;
 use crate::ui::tokens::Space;
 use crate::{ChatRoom, Composer, ElicitationCard, SessionOptions, StatusLine, Transcript, reconnect_banner};
 use agent_client_protocol::v2::schema::ToolCallLocation;
-use rouge::core::{Rect, Styled, View};
-use rouge::reactive::{Memo, Signal, memo, signal};
+use rouge::core::{Anchor, Styled, View, anchor};
+use rouge::reactive::{Memo, memo};
 use std::rc::Rc;
 
 /// The parts of a conversation and what connects them, for a host to lay out. Each part is drawn at most once.
 #[derive(Clone, Copy)]
 pub struct ChatPane {
     thread: Thread,
-    stage: Signal<Rect>,
-    dock: Signal<Rect>,
-    composer_bounds: Signal<Rect>,
+    stage: Anchor,
+    dock: Anchor,
+    composer_bounds: Anchor,
     transcript: Transcript,
     composer: Composer,
     room: ChatRoom,
@@ -31,7 +31,7 @@ impl ChatPane {
         open_location: impl Fn(ToolCallLocation) + 'static,
         open_review: impl Fn() + 'static,
     ) -> Self {
-        let (dock, stage) = (signal(Rect::ZERO), signal(Rect::ZERO));
+        let (dock, stage) = (anchor(), anchor());
         let room = ChatRoom::new(thread, platform.clone());
         let composer = Composer::new(thread, platform.clone(), room);
         let transcript = Transcript::new(thread, platform.clone(), room, composer, dock, stage, open_location);
@@ -39,7 +39,7 @@ impl ChatPane {
             thread,
             stage,
             dock,
-            composer_bounds: signal(Rect::ZERO),
+            composer_bounds: anchor(),
             transcript,
             options: SessionOptions::new(thread),
             status: StatusLine::new(thread),
@@ -54,17 +54,17 @@ impl ChatPane {
     }
 
     /// Where the host draws the conversation, which it tracks the bounds of.
-    pub fn stage(self) -> Signal<Rect> {
+    pub fn stage(self) -> Anchor {
         self.stage
     }
 
     /// Where the host draws whatever covers the end of the transcript, which it tracks the bounds of.
-    pub fn dock(self) -> Signal<Rect> {
+    pub fn dock(self) -> Anchor {
         self.dock
     }
 
     /// Where the host draws the composer, which it tracks the bounds of.
-    pub fn composer_bounds(self) -> Signal<Rect> {
+    pub fn composer_bounds(self) -> Anchor {
         self.composer_bounds
     }
 

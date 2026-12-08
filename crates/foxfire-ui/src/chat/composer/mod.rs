@@ -28,7 +28,7 @@ use foxfire_core::session_model::WorkspaceAccess;
 use queued::queued_prompts;
 use rouge::core::{
     AnyView, Apply, ClipboardMedia, Color, Cursor, Editable, Fill, FocusHandle, FocusPolicy, Key, KeyEvent, Modifiers,
-    Role, Styled, View, div, dynamic, editable, focus_handle, presentation, px, show, view,
+    Role, Styled, View, div, dynamic, editable, focus_handle, input, px, show, view,
 };
 use rouge::reactive::{Callback, Scope, Signal, Stored, batch, effect, memo, signal, stored, untrack};
 use std::ops::Range;
@@ -192,7 +192,7 @@ impl Composer {
     }
 
     fn input(self) -> impl View {
-        let touch = presentation().get_untracked().is_touch();
+        let touch = input().get_untracked().is_touch();
         let field = editable(self.text)
             .test_id("composer-text")
             .multiline()
@@ -239,7 +239,7 @@ impl Composer {
 
     fn actions(self) -> impl View {
         let thread = self.thread;
-        let touch = presentation().get_untracked().is_touch();
+        let touch = input().get_untracked().is_touch();
         let empty = memo(move || {
             self.text.with(|text| text.trim().is_empty())
                 && self.media.with(Vec::is_empty)

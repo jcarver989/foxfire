@@ -5,9 +5,9 @@ use foxfire_ui::ui::{
     ThemeSet, UiStyles, button, icon_button, key_hints, modal, number_field, search_picker, segment, segmented_control,
     text_input, theme_picker, toggle,
 };
-use rouge::core::{AnyView, Div, Styled, View, div, dynamic, pct, presentation, scroll, text, view};
+use rouge::core::{AnyView, Div, Placement, Styled, View, div, dynamic, input, pct, scroll, text, view};
 use rouge::reactive::{Callback, Memo, Signal, Stored, effect, memo, signal, stored, untrack};
-use rouge::widgets::{Placement, list_group, popover};
+use rouge::widgets::{Slotted, list_group, popover};
 
 /// A setting read from and committed to the host's state.
 pub struct SettingsField<T: 'static> {
@@ -75,45 +75,51 @@ pub fn settings_button(on_open: impl Fn() + 'static) -> IconButton {
 pub fn settings(model: SettingsModel, on_close: impl Fn() + 'static) -> impl View {
     let appearance = model.appearance;
     let active = ActiveReviewTheme::current();
-    let touch = presentation().get_untracked().is_touch();
+    let touch = input().get_untracked().is_touch();
     let on_close = Callback::from(on_close);
     let close = move || {
         appearance.restore(active);
         on_close.call();
     };
-    let body = if touch {
-        let selected = signal(None);
-        dynamic(move || {
-            if let Some(slot) = selected.get() {
-                let back = move || {
-                    appearance.restore(active);
-                    selected.set(None);
-                };
-                view! {
-                    <div flex col flex_1 min_h=0.0>
-                        <button test_id="settings-back" label="Back" variant=ButtonVariant::Secondary
-                                self_start flex_none on_click=back/>
-                        {picker(appearance, active, slot, true, back)}
-                    </div>
+    let body = move || {
+        if touch {
+            let selected = signal(None);
+            dynamic(move || {
+                if let Some(slot) = selected.get() {
+                    let back = move || {
+                        appearance.restore(active);
+                        selected.set(None);
+                    };
+                    view! {
+                        <div flex col flex_1 min_h=0.0>
+                            <button test_id="settings-back" label="Back" variant=ButtonVariant::Secondary
+                                    self_start flex_none on_click=back/>
+                            {picker(appearance, active, slot, true, back)}
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    scroll().flex_1().min_h(0.0).child(overview(model, active, Some(selected))).into_any()
                 }
-                .into_any()
-            } else {
-                scroll().flex_1().min_h(0.0).child(overview(model, active, Some(selected))).into_any()
-            }
-        })
-        .into_any()
-    } else {
-        overview(model, active, None).into_any()
+            })
+            .into_any()
+        } else {
+            overview(model, active, None).into_any()
+        }
     };
-    let panel = modal("Settings".to_owned())
-        .test_id("settings")
-        .modal_size(ModalSize::Compact)
-        .on_dismiss(close)
-        .child(body)
-        .child(view! {
+    let open = signal(true);
+    effect(move || {
+        if !open.get() {
+            close();
+        }
+    });
+    let panel = view! {
+        <modal open test_id="settings" title="Settings" modal_size=ModalSize::Compact>
+            {body()}
             <button test_id="settings-done" label="Done" variant=ButtonVariant::Secondary
                     flex_none self_end on_click=close/>
-        });
+        </modal>
+    };
     if touch { panel.height(pct(90.0)) } else { panel.hint("Esc to close") }
 }
 

@@ -7,8 +7,8 @@ use crate::threads::{Thread, ThreadManager};
 use crate::ui::tokens::{COMPOSER_POPUP_HEIGHT, ICON_SIZE_SMALL, Pace, ROW_HEIGHT, Space};
 use crate::ui::{
     ActivityState, Hint, Icon, IconName, Material, MaterialExt, NoticeTone, PickerItem, SearchPickerEvent,
-    SearchPickerHandle, UiStyles, activity, badge, list_row, search_picker, segment, segmented_control, selection,
-    skeleton,
+    SearchPickerHandle, Slotted, UiStyles, activity, badge, list_row, search_picker, segment, segmented_control,
+    selection, skeleton,
 };
 use chrono::{DateTime, Utc};
 use clankerdiff_core::format_age;

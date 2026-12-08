@@ -496,12 +496,12 @@ fn draft_pairs(told: &Value) -> Vec<(u64, String)> {
 
 fn lay_out(pane: &ChatPane, sidebar: bool) -> impl View + use<> {
     let conversation = view! {
-        <div flex_1 min_w=0.0 h_full flex col track_bounds={pane.stage()}>
+        <div flex_1 min_w=0.0 h_full flex col anchor={pane.stage()}>
             <div relative flex_1 min_h=0.0>{pane.transcript()}</div>
-            <div flex_none flex col track_bounds={pane.dock()}>
+            <div flex_none flex col anchor={pane.dock()}>
                 {pane.reconnect_banner()}
                 {pane.elicitation()}
-                <div track_bounds={pane.composer_bounds()}>{pane.composer().view()}</div>
+                <div anchor={pane.composer_bounds()}>{pane.composer().view()}</div>
                 <div flex items_center>{pane.options()}{pane.status()}</div>
             </div>
         </div>

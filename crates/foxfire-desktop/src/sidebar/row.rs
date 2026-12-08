@@ -4,8 +4,8 @@ use crate::remotes::{InstanceState, Lifecycle};
 use crate::threads::ThreadStatus;
 use crate::ui::tokens::{ICON_SIZE, Radius, UNREAD_DOT_SIZE};
 use crate::ui::{
-    ActivityState, Icon, IconName, UiStyles, activity, hint, icon_button, inline_edit, people_avatars, row_action,
-    sidebar_thread_row, thread_status_icon,
+    ActivityState, Icon, IconName, Slotted, UiStyles, activity, hint, icon_button, inline_edit, people_avatars,
+    row_action, sidebar_thread_row, thread_status_icon,
 };
 use rouge::core::{AnyView, MenuItem as WindowMenuItem, Role, Styled, View, div, text, view};
 use rouge::widgets::context_menu;

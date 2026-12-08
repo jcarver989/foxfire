@@ -40,8 +40,8 @@ use message::{
 };
 use projection::{Fold, FoldAction, Part, ProjectedRow, Summary};
 use rouge::core::{
-    Align, AnyView, Div, FocusHandle, KeyEvent, Mask, Point, Rect, Role, RowKey, Styled, TextAlign, View,
-    VirtualListHandle, WindowHandle, div, dynamic, each, focus_handle, px, show, text, view, virtual_list,
+    Align, Anchor, AnyView, Div, FocusHandle, KeyEvent, Mask, Point, Role, Styled, TextAlign, View, VirtualListHandle,
+    VirtualSource, WindowHandle, div, dynamic, each, focus_handle, px, show, text, view, virtual_list,
     virtual_list_handle, window_handle,
 };
 use rouge::markdown::MarkdownDocument;
@@ -61,7 +61,7 @@ pub struct Transcript {
     list: VirtualListHandle,
     following: Signal<bool>,
     composer: Composer,
-    dock: Signal<Rect>,
+    dock: Anchor,
     header_inset: f32,
     gutter: Memo<f32>,
     reading: Memo<u16>,
@@ -92,20 +92,21 @@ impl Transcript {
         platform: Rc<dyn ChatPlatform>,
         room: ChatRoom,
         composer: Composer,
-        dock: Signal<Rect>,
-        stage: Signal<Rect>,
+        dock: Anchor,
+        stage: Anchor,
         on_location: impl Fn(acp::ToolCallLocation) + 'static,
     ) -> Self {
         let summary = memo(move || thread.with_core(|core| Summary::new(core.conversation())).unwrap_or_default());
         let unfolded: Signal<HashSet<Fold>> = signal(HashSet::new());
         let projection = memo(move || summary.with(|summary| unfolded.with(|folds| summary.visible(folds))));
         let list = virtual_list_handle();
-        let scroll = list.scroll_state();
+        let scroll = list.scroll_handle();
         let gutter = memo(move || {
-            let overflows = scroll.with(|scroll| scroll.content.height > scroll.viewport.height + 0.5);
+            let extent = scroll.extent();
+            let overflows = extent.content.height > extent.viewport.height + 0.5;
             if overflows { SCROLLBAR_WIDTH } else { 0.0 }
         });
-        let reading = memo(move || reading_span(stage.get().size.width - gutter.get(), CONTENT_MAX_WIDTH));
+        let reading = memo(move || reading_span(stage.size().width - gutter.get(), CONTENT_MAX_WIDTH));
         let transcript = Self {
             thread,
             list,
@@ -153,7 +154,7 @@ impl Transcript {
         effect(move || {
             let Some((index, align)) = self.sought.get() else { return };
             let row = self.projection.with(|rows| rows.iter().position(|row| row.is_item() && row.index == index));
-            let laid_out = list.scroll_state().with(|scroll| scroll.content.height);
+            let laid_out = list.scroll_handle().extent().content.height;
             // Scrolling past what is laid out would pass for reaching the end, and follow it.
             if let Some(row) = row.filter(|&row| list.row_top(row) < laid_out) {
                 self.sought.set(None);
@@ -253,28 +254,33 @@ impl Transcript {
     fn list(self) -> impl View {
         let (projection, list, dock) = (self.projection, self.list, self.dock);
         let at = move |index: usize| projection.with(|rows| rows.get(index).copied());
-        let rows = virtual_list(
-            move || projection.with(|rows| rows.len() + 1),
-            ROW_ESTIMATE,
-            move |index| untrack(|| self.row(at(index))),
-        )
-        .row_identity(move |index| {
-            let row = at(index);
-            let item = row.filter(|row| row.is_item());
-            let folds = item.map(|row| (self.expanded(Fold::Item(row.id)), self.expanded(Fold::Full(row.id))));
-            let revision = hash(&(self.summary.with(|s| s.conversation), &row, folds));
-            RowKey::new(row.map(|r| (r.id, r.part)), revision)
-        })
-        .measure_rows(|| 0)
-        .row_text(move |index| {
-            let item = at(index).filter(|row| row.is_item());
-            item.map_or_else(String::new, |row| self.row_text(row.index))
-        })
-        .handle(list)
-        .follow_end(self.following)
-        .size_full();
+        let source = (move || projection.with(|rows| rows.len() + 1))
+            .keyed(
+                move |index| at(index).map(|row| (row.id, row.part)),
+                move |key| {
+                    projection.with_untracked(|rows| match key {
+                        Some((id, part)) => rows.iter().position(|row| row.id == *id && row.part == *part),
+                        None => Some(rows.len()),
+                    })
+                },
+            )
+            .revised(move |index| {
+                let row = at(index);
+                let item = row.filter(|row| row.is_item());
+                let folds = item.map(|row| (self.expanded(Fold::Item(row.id)), self.expanded(Fold::Full(row.id))));
+                hash(&(self.summary.with(|s| s.conversation), &row, folds))
+            });
+        let rows = virtual_list(source, ROW_ESTIMATE, move |index| untrack(|| self.row(at(index))))
+            .measure_rows()
+            .row_text(move |index| {
+                let item = at(index).filter(|row| row.is_item());
+                item.map_or_else(String::new, |row| self.row_text(row.index))
+            })
+            .handle(list)
+            .follow_end(self.following)
+            .size_full();
         let following = self.following;
-        let bottom_inset = move || px(dock.get().size.height);
+        let bottom_inset = move || px(dock.size().height);
         let (reading, gutter) = (self.reading, self.gutter);
         let jump = move || {
             let latest = move || {
@@ -304,7 +310,7 @@ impl Transcript {
                 </div>
                 <show when={move || gutter.get() > 0.0}>
                     <div test_id="transcript-scrollbar" relative flex_none w=SCROLLBAR_WIDTH h_full>
-                        {vertical_scrollbar(list.scroll_state())}
+                        {vertical_scrollbar(list.scroll_handle())}
                     </div>
                 </show>
             </div>
@@ -361,14 +367,13 @@ impl Transcript {
 
     fn unobscured(self, content: impl View) -> AnyView {
         let dock = self.dock;
-        view! { <div size_full pt={self.header_inset} pb={move || px(dock.get().size.height)}>{content}</div> }
-            .into_any()
+        view! { <div size_full pt={self.header_inset} pb={move || px(dock.size().height)}>{content}</div> }.into_any()
     }
 
     fn row(self, projected: Option<ProjectedRow>) -> AnyView {
         let Some(ProjectedRow { index, id, part, first }) = projected else {
             let dock = self.dock;
-            return view! { <div pt=FADE_HEIGHT><div h={move || px(dock.get().size.height)}/></div> }.into_any();
+            return view! { <div pt=FADE_HEIGHT><div h={move || px(dock.size().height)}/></div> }.into_any();
         };
         let top = if first { HEADER_HEIGHT } else { 0.0 };
         let of_turn = match part {

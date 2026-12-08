@@ -529,14 +529,18 @@ impl DesktopApp {
                         self.close_modal();
                     }
                 });
-                view! {
-                    <backdrop test_id="switcher-backdrop" align_top on_dismiss={move || self.close_modal()}>
+                let picker = move || {
+                    view! {
                         <search_picker test_id="switcher" handle material={Material::Glass} searchable="Search threads…"
                                        empty="No matching threads" footer={key_hints([("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close")])} w={px(MODAL_WIDTH)}
                                        h={px(PICKER_LIST_HEIGHT)}/>
-                    </backdrop>
-                }
-                .into_any()
+                    }
+                };
+                backdrop(|| true, picker)
+                    .test_id("switcher-backdrop")
+                    .align_top()
+                    .on_dismiss(move || self.close_modal())
+                    .into_any()
             }
             Modal::Files(thread) => file_picker(thread, move |picked: Option<RepoPath>| {
                 self.close_modal();

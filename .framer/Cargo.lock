@@ -981,9 +981,9 @@ dependencies = [
 
 [[package]]
 name = "rouge-framer"
-version = "0.10.0"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "152bce406db584e0bbe74175dfd291d3c97e77a7a047fc1ca9b1524a8c3374db"
+checksum = "a1c0b48ae33347ec9bb9041ca0056aa3215151a1a367352389d90cd34efdbf40"
 dependencies = [
  "base64",
  "cargo_metadata",

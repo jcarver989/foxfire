@@ -15,8 +15,8 @@ use crate::tasks::spawn_in;
 use crate::threads::{Thread, ThreadManager};
 use crate::ui::tokens::{HAIRLINE, ICON_SIZE_SMALL, Radius, Space};
 use crate::ui::{
-    IconName, ListRow, MenuItem, NoticeTone, Toasts, UiStyles, cloud_section, context_menu, dispatch, icon_button,
-    icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
+    IconName, ListRow, MenuItem, NoticeTone, Slotted, Toasts, UiStyles, cloud_section, context_menu, dispatch,
+    icon_button, icon_slot, list_row, section_header, settings_button, sidebar_group, toast,
 };
 use listing::{Listing, RemoteSection, Row, Section};
 use rouge::core::{
@@ -592,7 +592,7 @@ fn gripped<T>(handle: SortHandle, id: &str, label: impl IntoProp<String, T>, bod
 }
 
 fn placeholder(id: impl Into<String>, label: impl Into<String>) -> ListRow {
-    let label = label.into();
+    let (id, label): (String, String) = (id.into(), label.into());
     view! {
         <list_row test_id=id depth=1>
             {icon_slot()}

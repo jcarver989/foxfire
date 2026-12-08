@@ -17,7 +17,7 @@ use foxfire_ui::ui::{
     ActiveReviewTheme, ActivityMotion, ButtonVariant, FontRole, IconName, InterfaceSize, PanelWidth, ThemeSet, Toasts,
     UiStyles, appearance, breadcrumb, button, empty_state, icon_button, people_avatars, row_action, thread_header,
 };
-use rouge::core::{AnyView, Div, Role, Styled, View, div, dynamic, each, presentation, show, text, view};
+use rouge::core::{AnyView, Div, Role, Styled, View, div, dynamic, each, input, show, text, view};
 use rouge::persist::{Storage, persisted, provide_storage};
 use rouge::reactive::{ReadSignal, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
 use std::collections::HashSet;
@@ -222,7 +222,7 @@ impl HostedApp {
 
     fn view(self) -> impl View {
         let overlays = self.overlays();
-        let root = if presentation().get_untracked().is_touch() {
+        let root = if input().get_untracked().is_touch() {
             div()
                 .test_id("hosted")
                 .relative()

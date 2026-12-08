@@ -5,13 +5,13 @@ use crate::ui::tokens::{HAIRLINE, Radius, Space};
 use crate::ui::typography::BODY;
 use crate::ui::{FontRole, IconName, Material, MaterialExt, format_names, icon_button};
 use foxfire_core::session_core::ChatChannel;
-use rouge::core::{Apply, Cursor, Editable, Key, Role, Styled, View, div, dynamic, editable, presentation, view};
+use rouge::core::{Apply, Cursor, Editable, Key, Role, Styled, View, div, dynamic, editable, input, view};
 use rouge::reactive::memo;
 use std::mem::take;
 
 impl ChatRoom {
     pub(super) fn composer(self) -> impl View {
-        let (thread, touch) = (self.thread, presentation().get_untracked().is_touch());
+        let (thread, touch) = (self.thread, input().get_untracked().is_touch());
         let placeholder = memo(move || {
             format!("Message {}…", format_names(&thread.with_chat(ChatChannel::others).unwrap_or_default()))
         });

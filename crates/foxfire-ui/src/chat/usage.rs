@@ -2,9 +2,9 @@ use crate::ui::tokens::{Space, UNIT};
 use crate::ui::{UiStyles, cells, list_row, selection};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_core::format::{cost, token_count};
-use rouge::core::{Fill, Role, Styled, View, div, dynamic, text, view};
+use rouge::core::{Fill, Placement, Role, Styled, View, div, dynamic, text, view};
 use rouge::reactive::{Memo, memo, signal};
-use rouge::widgets::{Placement, popover, tooltip};
+use rouge::widgets::{Slotted, popover, tooltip};
 
 pub(crate) fn usage_meter(usage: Memo<Option<acp::UsageUpdate>>, working: Memo<bool>) -> impl View {
     let open = signal(false);

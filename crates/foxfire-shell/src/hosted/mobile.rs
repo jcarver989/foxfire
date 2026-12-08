@@ -9,11 +9,11 @@ use foxfire_ui::thread_list::ThreadList;
 use foxfire_ui::ui::tokens::Space;
 use foxfire_ui::ui::{IconName, UiStyles, button, empty_state, icon_button, list_row, row_action};
 use rouge::core::{
-    AnyView, Div, Role, ScrollState, Scrollable, Styled, View, WindowHandle, div, dynamic, each, keyboard_inset, route,
-    scroll, show, text, view, window_handle,
+    AnyView, Div, Role, Scrollable, Styled, View, WindowHandle, div, dynamic, each, keyboard_inset, route, scroll,
+    scroll_handle, show, text, view, window_handle,
 };
 use rouge::reactive::{ReadSignal, memo, signal, stored, untrack};
-use rouge::widgets::{alert, list_group, nav_bar, nav_stack};
+use rouge::widgets::{Slotted, alert, list_group, nav_bar, nav_stack};
 
 pub(super) fn view(app: HostedApp) -> impl View {
     let nav = MobileNav { window: window_handle(), route: route() };
@@ -73,7 +73,7 @@ fn decode_id(encoded: &str) -> Option<ThreadId> {
 }
 
 fn threads(app: HostedApp, nav: MobileNav, confirm_end: impl Fn(ThreadId) + Copy + 'static) -> impl View {
-    let state = signal(ScrollState::default());
+    let state = scroll_handle();
     let header = nav_bar("Threads".to_owned()).test_id("threads-nav").large().scroll(state).trailing(app.controls());
     let projects = view! {
         <div w_full max_w=INBOX_MAX_WIDTH flex col gap=Space::X4 p=Space::X4>
@@ -88,7 +88,7 @@ fn threads(app: HostedApp, nav: MobileNav, confirm_end: impl Fn(ThreadId) + Copy
     view! {
         <div test_id="threads-screen" size_full flex col>
             {header}
-            <scroll test_id="threads-list" flex_1 min_h=0.0 w_full scroll_state=state items_center>{projects}</scroll>
+            <scroll test_id="threads-list" flex_1 min_h=0.0 w_full scroll_handle=state items_center>{projects}</scroll>
         </div>
     }
 }

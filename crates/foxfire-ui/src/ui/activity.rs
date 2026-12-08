@@ -1,5 +1,5 @@
 use super::tokens::{Pace, Radius};
-use rouge::core::{AnyView, Div, Fill, IntoProp, PaintRegion, Prop, Styled, View, div, view, window_focused};
+use rouge::core::{Anchor, AnyView, Div, Fill, IntoProp, Prop, Styled, View, anchor, div, view, window_focused};
 use rouge::reactive::{Memo, Signal, expect_context, memo, provide_context, signal, stored, use_context};
 use std::rc::Rc;
 
@@ -41,11 +41,11 @@ pub fn activity<T>(size: f32, tint: impl IntoProp<Fill, T>, state: impl Fn() -> 
 }
 
 /// Whether something that moves should: its window has focus, it is in view and motion is not reduced.
-pub fn may_animate(region: Signal<PaintRegion>) -> Memo<bool> {
+pub fn may_animate(frame: Anchor) -> Memo<bool> {
     let focused = window_focused();
     let motion = use_context::<ActivityMotion>();
     memo(move || {
-        focused.get() && !motion.is_some_and(ActivityMotion::reduced) && region.with(|region| !region.bounds.is_empty())
+        focused.get() && !motion.is_some_and(ActivityMotion::reduced) && !frame.paint_region().bounds.is_empty()
     })
 }
 
@@ -96,12 +96,12 @@ impl ActivityMark {
 /// What a host without a mark shows.
 fn dot(activity: Activity) -> AnyView {
     let Activity { size, tint, state } = activity;
-    let region = signal(PaintRegion::default());
-    let allowed = may_animate(region);
+    let frame = anchor();
+    let allowed = may_animate(frame);
     let active = memo(move || allowed.get() && state.get() != ActivityState::Waiting);
     let lit = move || if active.get() { 1.0 } else { STILL };
     view! {
-        <div size_full flex items_center justify_center track_paint_region=region>
+        <div size_full flex items_center justify_center anchor=frame>
             <div size={size / 2.0} rounded=Radius::Full bg={move || tint()} opacity=lit transition=Pace::Move/>
         </div>
     }

@@ -1,9 +1,7 @@
 use super::may_animate;
 use rouge::core::access::Role;
-use rouge::core::{
-    Corners, Div, Ease, Fill, IntoProp, Keyframes, PaintRegion, Prop, Styled, component, div, switch, view,
-};
-use rouge::reactive::{memo, signal, stored};
+use rouge::core::{Corners, Div, Ease, Fill, IntoProp, Keyframes, Prop, Styled, anchor, component, div, switch, view};
+use rouge::reactive::{memo, stored};
 
 #[component]
 pub fn cells<T>(
@@ -14,8 +12,8 @@ pub fn cells<T>(
     let tint = stored(tint.into_prop());
     let fill = move || tint.with(Prop::get);
     let share = memo(move || share().clamp(0.0, 1.0));
-    let region = signal(PaintRegion::default());
-    let animated = may_animate(region);
+    let frame = anchor();
+    let animated = may_animate(frame);
     let breathing = memo(move || live() && animated.get());
     let cells = (0..CELLS).map(move |index| {
         let lit = move || lit(share.get(), index);
@@ -30,7 +28,7 @@ pub fn cells<T>(
     });
     view! {
         <div role=Role::ProgressIndicator value_range=(0.0, 1.0) numeric_value={move || f64::from(share.get())}
-             flex_none flex items_center gap=GAP track_paint_region=region>
+             flex_none flex items_center gap=GAP anchor=frame>
             {..cells}
         </div>
     }

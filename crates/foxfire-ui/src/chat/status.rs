@@ -6,11 +6,11 @@ use crate::ui::{ActivityMotion, ActivityState, Hint, Icon, IconName, Theme, UiSt
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::conversation::{Activity, Conversation, ConversationContent, ToolStatus, is_plan_entry_finished};
 use rouge::core::{
-    Cursor, Div, Ease, Keyframes, PaintRegion, Pose, Role, Styled, View, div, dynamic, show, switch, text, view,
+    Cursor, Div, Ease, Keyframes, Placement, Pose, Role, Styled, View, anchor, div, dynamic, show, switch, text, view,
     window_focused,
 };
 use rouge::reactive::{Memo, Scope, Signal, effect, memo, signal, sleep, stored, untrack};
-use rouge::widgets::{Placement, popover};
+use rouge::widgets::popover;
 use std::cell::Cell;
 use std::time::Duration;
 use web_time::Instant;
@@ -258,7 +258,7 @@ fn indicator(doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>
     let theme = Theme::current();
     let motion = ActivityMotion::current();
     let focused = window_focused();
-    let region = signal(PaintRegion::default());
+    let frame = anchor();
     let previous = stored(None::<Vec<acp::PlanEntry>>);
     let completed = Cell::new(0_u64);
     let milestones = memo(move || {
@@ -286,7 +286,7 @@ fn indicator(doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>
         let fresh = milestone > seen.replace(milestone);
         let allowed = !motion.reduced()
             && focused.get()
-            && region.with(|region| !region.bounds.is_empty())
+            && !frame.paint_region().bounds.is_empty()
             && doing.get().is_some_and(|doing| doing != Doing::Waiting);
         let generation = if !allowed {
             None
@@ -322,7 +322,7 @@ fn indicator(doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>
     );
     let tint = move || if doing.get() == Some(Doing::Waiting) { theme.get().warning } else { theme.get().info };
     view! {
-        <div test_id="activity" flex_none relative size=ICON_SIZE_SMALL flex items_center justify_center track_paint_region=region>
+        <div test_id="activity" flex_none relative size=ICON_SIZE_SMALL flex items_center justify_center anchor=frame>
             {activity(ICON_SIZE_SMALL, tint, move || doing.get().unwrap_or(Doing::Waiting).state())}
             {cue}
             <dynamic>{doing.get().map(|doing| view! {

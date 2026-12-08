@@ -9,7 +9,7 @@ use rouge::core::{Color, FocusHandle, Role, Styled, Theme, View, div, dynamic, f
 use rouge::reactive::{Memo, Scope, Signal, Stored, effect, memo, signal, stored, untrack};
 use rouge::webview::{WebContent, WebPage, WebViewOptions};
 use rouge_widgets::tokens::MotionScale;
-use rouge_widgets::{Materials, UiStyle};
+use rouge_widgets::{Materials, Slotted, UiStyle};
 use serde::Deserialize;
 use serde_json::json;
 use std::fmt::Write;

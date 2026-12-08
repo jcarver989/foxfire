@@ -1,7 +1,7 @@
 use foxfire_ui::ui::tokens::Pace;
 use foxfire_ui::ui::{Activity, ActivityState, may_animate};
-use rouge::core::{Corners, Div, Fill, Keyframes, PaintRegion, Pose, Styled, View, div, each, switch, view};
-use rouge::reactive::{memo, signal, stored};
+use rouge::core::{Corners, Div, Fill, Keyframes, Pose, Styled, View, anchor, div, each, switch, view};
+use rouge::reactive::{memo, stored};
 use std::f32::consts::TAU;
 
 /// A quiet activity mark: a 3×3 matrix of cells, lit in a different pattern for each state.
@@ -11,8 +11,8 @@ pub fn foxfire(activity: Activity) -> Div {
     let Activity { size, tint, state } = activity;
     let tint = stored(tint);
     let fill = move || tint.with(|tint| tint());
-    let region = signal(PaintRegion::default());
-    let allowed = may_animate(region);
+    let frame = anchor();
+    let allowed = may_animate(frame);
     let animated = memo(move || state.get() != ActivityState::Waiting && allowed.get());
     let mark = move |animated| {
         if animated {
@@ -34,7 +34,7 @@ pub fn foxfire(activity: Activity) -> Div {
         }
     };
     view! {
-        <div flex_none relative size=size pass_through track_paint_region=region>
+        <div flex_none relative size=size pass_through anchor=frame>
             <switch on={move || animated.get()} children=mark/>
         </div>
     }

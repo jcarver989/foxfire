@@ -6,9 +6,9 @@ use crate::ui::{
 };
 use agent_client_protocol::v2::schema as acp;
 use foxfire_core::session_config_view::LocalConfigOption;
-use rouge::core::{AnyView, Role, Styled, View, div, dynamic, px, show, text, view};
+use rouge::core::{AnyView, Placement, Role, Styled, View, div, dynamic, px, show, text, view};
 use rouge::reactive::{memo, signal};
-use rouge::widgets::{Placement, popover};
+use rouge::widgets::{Slotted, popover};
 
 #[derive(Clone, Copy)]
 pub struct SessionOptions {

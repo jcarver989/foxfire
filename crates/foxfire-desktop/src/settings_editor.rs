@@ -28,35 +28,38 @@ pub(crate) fn settings_editor(file: SettingsFile, actions: EditorActions) -> Any
     let path = file.path().display().to_string();
     let close = actions.close;
     match SettingsEditor::open(file, actions) {
-        Ok(editor) => panel(path, move || editor.dismiss(), editor.view()),
+        Ok(editor) => panel(path, move || editor.dismiss(), move || editor.view()),
         Err(problem) => {
-            let body = view! {
-                <div flex col gap=Space::X2>
-                    {notification(problem, NoticeTone::Error, None).test_id("settings-file-problem")}
-                    <button test_id="settings-file-cancel" label="Close" variant=ButtonVariant::Secondary flex_none
-                            self_end on_click={move || close.call()}/>
-                </div>
+            let body = move || {
+                view! {
+                    <div flex col gap=Space::X2>
+                        {notification(problem.clone(), NoticeTone::Error, None).test_id("settings-file-problem")}
+                        <button test_id="settings-file-cancel" label="Close" variant=ButtonVariant::Secondary flex_none
+                                self_end on_click={move || close.call()}/>
+                    </div>
+                }
+                .into_any()
             };
-            panel(path, move || close.call(), body.into_any())
+            panel(path, move || close.call(), body)
         }
     }
 }
 
-fn panel(path: String, dismiss: impl Fn() + 'static, body: AnyView) -> AnyView {
+fn panel(path: String, dismiss: impl Fn() + 'static, body: impl Fn() -> AnyView + 'static) -> AnyView {
     let size = window_size();
     let width = move || px((size.get().width - 2.0 * WINDOW_MARGIN).max(0.0));
     let height = move || px((size.get().height - 2.0 * WINDOW_MARGIN).max(0.0));
-    view! {
-        <backdrop test_id="settings-editor-backdrop" on_dismiss=dismiss>
+    let content = move || {
+        view! {
             <div test_id="settings-editor" role=Role::Dialog access_label=TITLE flex col gap=Space::X2 p=Space::X4
                  w=width h=height overflow_hidden material=Material::Surface>
                 <text heading primary>{TITLE}</text>
-                <muted_text>{path}</muted_text>
-                {body}
+                <muted_text>{path.clone()}</muted_text>
+                {body()}
             </div>
-        </backdrop>
-    }
-    .into_any()
+        }
+    };
+    backdrop(|| true, content).test_id("settings-editor-backdrop").on_dismiss(dismiss).into_any()
 }
 
 #[derive(Clone, Copy)]

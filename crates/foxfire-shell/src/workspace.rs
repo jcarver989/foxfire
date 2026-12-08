@@ -5,8 +5,8 @@ use foxfire_ui::platform::ChatPlatform;
 use foxfire_ui::thread::{Thread, ThreadEvent, ThreadStatus};
 use foxfire_ui::ui::tokens::{GROUP_HEIGHT, HEADER_HEIGHT, Radius, Space, UNREAD_DOT_SIZE};
 use foxfire_ui::ui::{
-    ButtonVariant, ControlSize, IconName, Material, MaterialExt, NoticeTone, Toasts, UiStyles, button, popping,
-    segment, segmented_control, toast,
+    ButtonVariant, ControlSize, IconName, Material, MaterialExt, NoticeTone, Slotted, Toasts, UiStyles, button,
+    popping, segment, segmented_control, toast,
 };
 use foxfire_ui::{ArtifactReview, ChatPane, Files};
 use rouge::core::{AnyView, Color, Div, Motion, Role, Styled, View, div, dynamic, motion, show, text, view};
@@ -108,7 +108,7 @@ impl Workspace {
             (ThreadTab::Review, _) => below(header, untrack(|| self.review.view())),
         });
         view! {
-            <div test_id="conversation-surface" relative size_full min_h=0.0 track_bounds={self.chat.stage()}>
+            <div test_id="conversation-surface" relative size_full min_h=0.0 anchor={self.chat.stage()}>
                 {content}
                 {self.review_pill()}
                 <show when={move || fresh.get()}>{fire(&self.chat, reveal)}</show>

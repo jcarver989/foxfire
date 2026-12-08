@@ -1,7 +1,7 @@
 use foxfire_ui::ui::tokens::Radius;
 use foxfire_ui::ui::{ActivityMotion, Theme};
 use rouge::core::{
-    Div, Ease, Inputs, Motion, PaintRegion, Rect, Role, ShaderEffect, Styled, Tween, div, switch, window_focused,
+    Div, Ease, Inputs, Motion, Rect, Role, ShaderEffect, Styled, Tween, anchor, div, switch, window_focused,
 };
 use rouge::reactive::{effect, memo, on_cleanup, signal, untrack, use_context};
 
@@ -15,11 +15,11 @@ use rouge::reactive::{effect, memo, on_cleanup, signal, untrack, use_context};
 pub fn kindling(composer: impl Fn() -> Rect + 'static, reveal: Motion) -> Div {
     let composer = memo(composer);
     let theme = Theme::current();
-    let region = signal(PaintRegion::default());
+    let frame = anchor();
     let focused = window_focused();
     let motion = use_context::<ActivityMotion>();
     let reduced = move || motion.is_some_and(ActivityMotion::reduced);
-    let animated = memo(move || focused.get() && !reduced() && region.with(|region| !region.bounds.is_empty()));
+    let animated = memo(move || focused.get() && !reduced() && !frame.paint_region().bounds.is_empty());
     let veiled = focused.get_untracked() && !untrack(reduced);
     reveal.set(if veiled { HIDDEN } else { 1.0 });
     let started = signal(false);
@@ -42,15 +42,13 @@ pub fn kindling(composer: impl Fn() -> Rect + 'static, reveal: Motion) -> Div {
         canvas: theme.get().canvas.to_array(),
         settled: !clock || untrack(|| kindled.get()),
     };
-    div().test_id("kindling").absolute().top(0.0).left(0.0).size_full().pass_through().track_paint_region(region).child(
-        switch(
-            move || animated.get(),
-            move |animated| {
-                let art = div().size_full().pass_through().bg(Role::Canvas);
-                if animated { art.effect(move || Burning(fire(true))) } else { art.effect(move || Still(fire(false))) }
-            },
-        ),
-    )
+    div().test_id("kindling").absolute().top(0.0).left(0.0).size_full().pass_through().anchor(frame).child(switch(
+        move || animated.get(),
+        move |animated| {
+            let art = div().size_full().pass_through().bg(Role::Canvas);
+            if animated { art.effect(move || Burning(fire(true))) } else { art.effect(move || Still(fire(false))) }
+        },
+    ))
 }
 
 #[derive(Clone, Copy)]

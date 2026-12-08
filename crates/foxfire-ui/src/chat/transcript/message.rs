@@ -14,6 +14,7 @@ use rouge::core::{
     AnyView, Cursor, Div, Fit, ImageSource, Role, Styled, View, WindowHandle, div, dynamic, image, pct, px, text, view,
 };
 use rouge::reactive::{Callback, Signal};
+use rouge::widgets::Slotted;
 use std::sync::Arc;
 
 pub(crate) fn prompt(
@@ -78,26 +79,29 @@ pub(crate) fn message_actions(row: usize, text: String, hovered: Signal<bool>, w
 }
 
 pub(crate) fn image_preview(bytes: Arc<[u8]>, on_close: Callback) -> impl View {
-    view! {
-        <backdrop test_id="image-preview" on_dismiss=on_close>
+    let preview = move || {
+        view! {
             <div w=pct(100.0) h=pct(100.0) min_h=0.0 cursor=Cursor::Pointer on_click={move |_| on_close.call()}>
-                {image(ImageSource::Bytes(bytes)).fit(Fit::Contain).size_full()}
+                {image(ImageSource::Bytes(bytes.clone())).fit(Fit::Contain).size_full()}
             </div>
-        </backdrop>
-    }
+        }
+    };
+    backdrop(|| true, preview).test_id("image-preview").on_dismiss(on_close)
 }
 
 pub(crate) fn full_diff(handle: &ReviewHandle, on_close: Callback) -> impl View + use<> {
-    view! {
-        <backdrop test_id="full-diff" on_dismiss=on_close>
+    let handle = *handle;
+    let panel = move || {
+        view! {
             <div test_id="full-diff-panel" w=pct(100.0) h=pct(100.0) min_h=0.0 flex col overflow_hidden material=Material::Glass>
                 <div flex justify_end p=Space::X1>
                     <icon_button test_id="close-full-diff" icon=IconName::X label="Close" on_click=on_close/>
                 </div>
-                <div flex_1 min_h=0.0>{diff_view(*handle)}</div>
+                <div flex_1 min_h=0.0>{diff_view(handle)}</div>
             </div>
-        </backdrop>
-    }
+        }
+    };
+    backdrop(|| true, panel).test_id("full-diff").on_dismiss(on_close)
 }
 
 pub(crate) fn thinking_block(

@@ -108,7 +108,12 @@ async fn the_touch_sheet_scrolls_and_leaves_the_conversation_draft_intact() -> R
     let option = ["nord", "one-dark", "solarized-dark", "tokyo-night", "vesper"]
         .into_iter()
         .find(|id| ui.bounds_of(id).is_some_and(|row| list.contains(row.center())))
-        .ok_or_else(|| TestError::NoTestId(Missing::new("visible selectable dark theme", &ui.test_ids())))?;
+        .ok_or_else(|| {
+            TestError::NoTestId(Missing::new(
+                "visible selectable dark theme",
+                &ui.outline().test_ids().map(str::to_owned).collect::<Vec<_>>(),
+            ))
+        })?;
     ui.tap_on(option)?;
     assert_eq!(theme_id(theme), option);
     assert!(ui.bounds_of("dark-themes").is_none());

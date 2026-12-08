@@ -9,7 +9,7 @@ use chrono::{DateTime, Local};
 use foxfire_acp::chat::{ChatChannelAnchor, ChatMessage, ChatMessageKind, Participant};
 use foxfire_acp::content::prompt_title;
 use foxfire_core::session_core::{ChatChannel, Earlier, PendingPost, SessionCore};
-use rouge::core::{AnyView, Color, Cursor, Div, Role, RowKey, Styled, Theme, View, div, dynamic, show, text, view};
+use rouge::core::{AnyView, Color, Cursor, Div, Role, Styled, Theme, View, div, dynamic, show, text, view};
 use rouge::markdown::MarkdownDocument;
 use rouge::reactive::{memo, signal};
 
@@ -78,12 +78,16 @@ pub(crate) fn ask_summary(core: &SessionCore, chat: &ChatChannel, ask: &ChatMess
 }
 
 impl Row {
-    pub(super) fn key(&self) -> RowKey<String> {
+    pub(super) fn key(&self) -> String {
+        self.id.clone()
+    }
+
+    pub(super) fn revision(&self) -> u64 {
         let error = match &self.content {
             Content::Pending(pending) => pending.error.as_deref(),
             _ => None,
         };
-        RowKey::new(self.id.clone(), hash(&(self.grouped, &self.author.name, error)))
+        hash(&(self.grouped, &self.author.name, error))
     }
 
     pub(super) fn is_message(&self, seq: i64) -> bool {

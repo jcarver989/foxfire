@@ -13,11 +13,11 @@ use crate::ui::{
 use foxfire_acp::chat::{ChatChannelAnchor, ChatChannelPostParams};
 use foxfire_core::session_core::{ChatChannel, SessionCore};
 use rouge::core::{
-    Align, AnyView, FocusHandle, Role, Styled, View, VirtualListHandle, div, dynamic, focus_handle, presentation, show,
-    text, view, virtual_list, virtual_list_handle, window_focused,
+    Align, AnyView, FocusHandle, Role, Styled, View, VirtualItems, VirtualListHandle, VirtualSource, div, dynamic,
+    focus_handle, input, show, text, view, virtual_list, virtual_list_handle, window_focused,
 };
 use rouge::reactive::{Memo, Signal, Stored, batch, effect, memo, signal, stored, untrack};
-use row::rows;
+use row::{Row, rows};
 use std::collections::BTreeSet;
 use std::mem::{replace, take};
 use std::ops::Range;
@@ -67,7 +67,7 @@ impl ChatRoom {
             list: virtual_list_handle(),
             following: signal(true),
         };
-        let touch = presentation().get_untracked().is_touch();
+        let touch = input().get_untracked().is_touch();
         let crowded = memo(move || thread.with_chat(|chat| !chat.others().is_empty()) == Some(true));
         effect(move || {
             if crowded.get() && !touch && !room.chosen.update(|chosen| replace(chosen, true)) {
@@ -195,13 +195,12 @@ impl ChatRoom {
         });
         let wording = Wording::current();
         let rows = memo(move || thread.with_core(rows).unwrap_or_default());
-        let list = virtual_list(
-            move || rows.with(Vec::len),
-            ROW_HEIGHT,
-            move |index| untrack(|| rows.with(|rows| rows.get(index).map(|row| row.view(&self)))),
-        )
-        .row_identity(move |index| rows.with(|rows| rows[index].key()))
-        .measure_rows(|| 0)
+        let source =
+            rows.keyed_by(Row::key).revised(move |index| rows.with(|rows| rows.get(index).map_or(0, Row::revision)));
+        let list = virtual_list(source, ROW_HEIGHT, move |index| {
+            untrack(|| rows.with(|rows| rows.get(index).map(|row| row.view(&self))))
+        })
+        .measure_rows()
         .handle(self.list)
         .follow_end(self.following)
         .size_full();
