@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.10...foxfire-tui-v0.1.11) - 2026-12-08
+
+### Added
+
+- *(tui)* prompt for agent sign-in before opening a session
+
 ## [0.1.10](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.9...foxfire-tui-v0.1.10) - 2026-12-05
 
 ### Other
