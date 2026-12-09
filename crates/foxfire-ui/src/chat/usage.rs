@@ -2,7 +2,7 @@ use crate::ui::tokens::{Space, UNIT};
 use crate::ui::{UiStyles, cells, list_row, selection};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_core::format::{cost, token_count};
-use rouge::core::{Fill, Placement, Role, Styled, View, div, dynamic, text, view};
+use rouge::core::{Fill, Ground, Placement, Styled, View, div, dynamic, text, view};
 use rouge::reactive::{Memo, memo, signal};
 use rouge::widgets::{Slotted, popover, tooltip};
 
@@ -16,7 +16,7 @@ pub(crate) fn usage_meter(usage: Memo<Option<acp::UsageUpdate>>, working: Memo<b
     let trigger = view! {
         <tooltip label="Context used" content={move || view! { <text small primary no_wrap>{move || counts.get()}</text> }}>
             <list_row test_id="context-meter" selection={move || selection(open.get())} on_click={move || open.set(true)}>
-                <cells share={move || share.get()} tint={move || Fill::Role(level.get())} live={move || working.get()}
+                <cells share={move || share.get()} tint={move || Fill::Ground(level.get())} live={move || working.get()}
                        test_id="context-cells" access_label="Context used"/>
                 <dynamic>{spent.get().map(|spent| view! {
                     <div test_id="session-cost" flex_none><text body_strong primary no_wrap>{spent}</text></div>
@@ -51,13 +51,13 @@ fn share(usage: &acp::UsageUpdate) -> f32 {
     if usage.size == 0 { 0.0 } else { usage.used.min(usage.size) as f32 / usage.size as f32 }
 }
 
-fn level(share: f32) -> Role {
+fn level(share: f32) -> Ground {
     if share >= FULL {
-        Role::Destructive
+        Ground::Destructive
     } else if share >= NEARLY_FULL {
-        Role::Warning
+        Ground::Warning
     } else {
-        Role::Accent
+        Ground::Accent
     }
 }
 

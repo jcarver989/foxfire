@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use foxfire_acp::artifact::comment::comment_number;
 use foxfire_acp::chat::CHAT_MESSAGES_URI;
 use foxfire_core::composer::attachment::{AttachmentKind, PromptAttachment, classify_attachment};
-use rouge::core::{AnyView, Div, Fit, ImageSource, Role, Styled, View, div, image, text, view};
+use rouge::core::{AnyView, Div, Fit, Ground, ImageSource, Ink, Styled, View, div, image, text, view};
 use std::sync::Arc;
 
 #[derive(Clone, PartialEq)]
@@ -39,7 +39,7 @@ impl Attachment {
 pub(crate) fn chip(id: String, preview: impl View, name: &str) -> Div {
     view! {
         <div test_id=id flex items_center gap=Space::X1 min_w=0.0 px=Space::X2 py=Space::X1 rounded=Radius::Inner
-             bg=Role::SurfaceSelected unselectable>
+             bg=Ground::SurfaceSelected unselectable>
             {preview}
             <div min_w=0.0 overflow_hidden><text small secondary no_wrap>{name.to_owned()}</text></div>
         </div>
@@ -47,13 +47,13 @@ pub(crate) fn chip(id: String, preview: impl View, name: &str) -> Div {
 }
 
 pub(crate) fn chip_icon(icon: IconName) -> Icon {
-    Icon::new(icon, Role::TextMuted).size(ICON_SIZE_SMALL)
+    Icon::new(icon, Ink::Muted).size(ICON_SIZE_SMALL)
 }
 
 pub(crate) fn thumbnail(id: String, source: ImageSource, size: f32) -> Div {
     view! {
         <div test_id=id flex_none size=size rounded=Radius::Inner overflow_hidden border=HAIRLINE
-             border_color=Role::Border>
+             border_color=Ink::Border>
             {image(source).fit(Fit::Cover).size_full()}
         </div>
     }

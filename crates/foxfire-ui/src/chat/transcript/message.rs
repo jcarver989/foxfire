@@ -1,7 +1,7 @@
 use crate::backend::ConnectFailure;
 use crate::chat::attachment::{Attachment, chip, chip_icon, thumbnail};
 use crate::thread::{Thread, ThreadStatus};
-use crate::ui::tokens::{HAIRLINE, Pace, Space};
+use crate::ui::tokens::{Pace, Space};
 use crate::ui::{
     ButtonVariant, IconName, Material, MaterialExt, NoticeTone, UiStyles, Wording, backdrop, button, disclosure,
     icon_button, notification, person_avatar,
@@ -11,7 +11,7 @@ use clankerdiff_rouge::{ReviewHandle, diff_view};
 use foxfire_acp::chat::Participant;
 use foxfire_core::connection::agent_sign_in_methods;
 use rouge::core::{
-    AnyView, Cursor, Div, Fit, ImageSource, Role, Styled, View, WindowHandle, div, dynamic, image, pct, px, text, view,
+    AnyView, Cursor, Div, Fit, ImageSource, Ink, Styled, View, WindowHandle, div, dynamic, image, pct, px, text, view,
 };
 use rouge::reactive::{Callback, Signal};
 use rouge::widgets::Slotted;
@@ -47,8 +47,8 @@ pub(crate) fn prompt(
     let body = (!body.is_empty()).then(|| view! { <text reading>{body}</text> });
     let files = (!attachments.is_empty()).then(|| view! { <div flex flex_wrap gap=Space::X2>{..attachments}</div> });
     view! {
-        <div test_id={format!("prompt-{row}")} px={Space::X4.px() - HAIRLINE} py={Space::X2.px() - HAIRLINE} flex col gap=Space::X2
-             max_w=pct(100.0) material=Material::Surface>
+        <div test_id={format!("prompt-{row}")} px=Space::X4 py=Space::X2 flex col gap=Space::X2
+             max_w=pct(100.0) material=Material::Foam>
             {body}
             {comments}
             {files}
@@ -93,7 +93,7 @@ pub(crate) fn full_diff(handle: &ReviewHandle, on_close: Callback) -> impl View 
     let handle = *handle;
     let panel = move || {
         view! {
-            <div test_id="full-diff-panel" w=pct(100.0) h=pct(100.0) min_h=0.0 flex col overflow_hidden material=Material::Glass>
+            <div test_id="full-diff-panel" w=pct(100.0) h=pct(100.0) min_h=0.0 flex col overflow_hidden material=Material::SeaGlass>
                 <div flex justify_end p=Space::X1>
                     <icon_button test_id="close-full-diff" icon=IconName::X label="Close" on_click=on_close/>
                 </div>
@@ -113,7 +113,7 @@ pub(crate) fn thinking_block(
 ) -> AnyView {
     let body = expanded.then(|| {
         view! {
-            <div test_id={format!("thinking-text-{index}")} pl=Space::X3 border_l=px(2.0) border_color=Role::BorderSubtle>
+            <div test_id={format!("thinking-text-{index}")} pl=Space::X3 border_l=px(2.0) border_color=Ink::BorderSubtle>
                 <text body muted>{thought}</text>
             </div>
         }
@@ -140,8 +140,8 @@ pub(crate) fn error(index: usize, text: &str) -> AnyView {
 pub fn reconnect_banner(thread: Thread, status: ThreadStatus) -> Option<Div> {
     let problem = Wording::current().problem(status)?;
     let banner = notification(problem.to_owned(), NoticeTone::Warning, None)
-        .material(Material::Surface)
-        .p(Space::X2.px() - HAIRLINE)
+        .material(Material::Foam)
+        .p(Space::X2)
         .child(reconnect_button(thread));
     Some(banner)
 }

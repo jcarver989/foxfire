@@ -17,7 +17,7 @@ use foxfire_ui::ui::{
     ActiveReviewTheme, ActivityMotion, ButtonVariant, FontRole, IconName, InterfaceSize, PanelWidth, ThemeSet, Toasts,
     UiStyles, appearance, breadcrumb, button, empty_state, icon_button, people_avatars, row_action, thread_header,
 };
-use rouge::core::{AnyView, Div, Role, Styled, View, div, dynamic, each, input, show, text, view};
+use rouge::core::{AnyView, Div, Ground, Ink, Styled, View, div, dynamic, each, input, show, text, view};
 use rouge::persist::{Storage, persisted, provide_storage};
 use rouge::reactive::{ReadSignal, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
 use std::collections::HashSet;
@@ -229,8 +229,8 @@ impl HostedApp {
                 .size_full()
                 .flex()
                 .col()
-                .bg(Role::Canvas)
-                .text_color(Role::Text)
+                .bg(Ground::Canvas)
+                .text_color(Ink::Text)
                 .font(FontRole::Ui)
                 .body()
                 .child(mobile::view(self))
@@ -256,7 +256,7 @@ impl HostedApp {
             let list = self.list.catalog()?;
             list.error().map(|error| {
                 view! {
-                    <div absolute bottom=Space::X4 left=Space::X4 right=Space::X4 p=Space::X2 bg=Role::Chrome
+                    <div absolute bottom=Space::X4 left=Space::X4 right=Space::X4 p=Space::X2 bg=Ground::Chrome
                          flex items_center gap=Space::X2>
                         <div flex_1><text>{error.to_string()}</text></div>
                         <icon_button icon=IconName::X label="Dismiss" on_click={move || list.dismiss_error()}/>

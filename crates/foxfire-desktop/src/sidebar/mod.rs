@@ -20,7 +20,7 @@ use crate::ui::{
 };
 use listing::{Listing, RemoteSection, Row, Section};
 use rouge::core::{
-    AnyView, Color, Div, DragPhase, IntoProp, Path as IconPath, Point, PointerButton, Role, Styled, View, div, dynamic,
+    AnyView, Color, Div, DragPhase, Ink, IntoProp, Path as IconPath, Point, PointerButton, Styled, View, div, dynamic,
     each, icon, show, text, view,
 };
 use rouge::reactive::{Callback, Memo, ReadSignal, Scope, Signal, Stored, memo, signal, stored, untrack};
@@ -563,7 +563,7 @@ fn gripped<T>(handle: SortHandle, id: &str, label: impl IntoProp<String, T>, bod
             path = path.circle(Point::new(x, y), 1.15);
         }
     }
-    let color = move || if dragging.get() { Role::Accent } else { Role::TextMuted };
+    let color = move || if dragging.get() { Ink::Accent } else { Ink::Muted };
     let dots = view! {
         <div pass_through size=ICON_SIZE_SMALL invisible group_hover=(GROUP, Styled::visible)
              when=(move || focused.get() || dragging.get(), Styled::visible)>

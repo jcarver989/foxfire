@@ -1,7 +1,7 @@
 use foxfire_ui::ui::tokens::Radius;
 use foxfire_ui::ui::{ActivityMotion, Theme};
 use rouge::core::{
-    Div, Ease, Inputs, Motion, Rect, Role, ShaderEffect, Styled, Tween, anchor, div, switch, window_focused,
+    Div, Ease, Ground, Inputs, Motion, Rect, ShaderEffect, Styled, Tween, anchor, div, switch, window_focused,
 };
 use rouge::reactive::{effect, memo, on_cleanup, signal, untrack, use_context};
 
@@ -45,7 +45,7 @@ pub fn kindling(composer: impl Fn() -> Rect + 'static, reveal: Motion) -> Div {
     div().test_id("kindling").absolute().top(0.0).left(0.0).size_full().pass_through().anchor(frame).child(switch(
         move || animated.get(),
         move |animated| {
-            let art = div().size_full().pass_through().bg(Role::Canvas);
+            let art = div().size_full().pass_through().bg(Ground::Canvas);
             if animated { art.effect(move || Burning(fire(true))) } else { art.effect(move || Still(fire(false))) }
         },
     ))
@@ -108,7 +108,7 @@ impl Fire {
 }
 
 /// Matches the composer's rounded glass, so the snowflake and fire follow its outline.
-const CORNER_RADIUS: f32 = Radius::Floating.px();
+const CORNER_RADIUS: f32 = Radius::Panel.px();
 /// The composer fades in over `REVEAL_FOR` from the moment its outline catches, `CATCH_AT` in `kindling.wgsl`.
 const REVEAL_AT: f32 = 0.7;
 const REVEAL_FOR: f32 = 0.3;

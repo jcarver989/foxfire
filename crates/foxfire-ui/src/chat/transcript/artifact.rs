@@ -8,7 +8,7 @@ use foxfire_acp::conversation::{ConversationContent, ConversationItem};
 use rouge::core::{AnyView, Styled, View, div, dynamic, switch, text, view};
 use rouge::reactive::{Memo, Scope, Stored, memo, stored, untrack};
 use rouge::webview::WebContent;
-use rouge_widgets::{Artboard, board};
+use rouge_widgets::{Artboard, Chromed, board};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
@@ -99,9 +99,10 @@ impl Transcript {
                 </div>
             })
         });
+        let name = untrack(|| set.get()).map_or_default(|s| s.first.name);
         view! {
             <div flex col w_full test_id={format!("artifact-{index}")}>
-                <board artboards=cards h=420.0 w_full test_id={format!("artifact-{index}-board")}/>
+                <board artboards=cards name h=420.0 w_full test_id={format!("artifact-{index}-board")}/>
                 {controls}
             </div>
         }

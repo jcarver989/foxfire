@@ -1,10 +1,10 @@
 use crate::ui::tokens::{ICON_SIZE_SMALL, Space};
 use crate::ui::{Icon, IconName, Material, MaterialExt, UiStyles};
 use foxfire_core::session_core::QueuedPrompt;
-use rouge::core::{AnyView, Div, Role, Styled, View, div, text, view};
+use rouge::core::{AnyView, Div, Ink, Styled, View, div, text, view};
 
 pub(crate) fn queued_prompts(prompts: &[QueuedPrompt]) -> Div {
-    let muted = Role::TextMuted;
+    let muted = Ink::Muted;
     let shown = if prompts.len() > MAX_QUEUED_ROWS + 1 { MAX_QUEUED_ROWS } else { prompts.len() };
     let rows: Vec<AnyView> = prompts[..shown]
         .iter()
@@ -24,7 +24,7 @@ pub(crate) fn queued_prompts(prompts: &[QueuedPrompt]) -> Div {
         view! { <div><text small muted>{format!("{} more queued", prompts.len() - shown)}</text></div> }
     });
     view! {
-        <div test_id="queued-prompts" px=Space::X3 py=Space::X2 flex col gap=Space::X1 material=Material::Glass>
+        <div test_id="queued-prompts" px=Space::X3 py=Space::X2 flex col gap=Space::X1 material=Material::SeaGlass>
             {..rows}
             {more}
         </div>

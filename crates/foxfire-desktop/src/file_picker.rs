@@ -35,7 +35,7 @@ pub(crate) fn file_picker(thread: Thread, on_picked: impl Fn(Option<RepoPath>) +
     });
     let picker = move || {
         view! {
-            <search_picker test_id="file-picker" handle material={Material::Glass} searchable="Search files…"
+            <search_picker test_id="file-picker" handle material={Material::SeaGlass} searchable="Search files…"
                            empty="No matching files" footer={key_hints([("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close")])}
                            w={px(MODAL_WIDTH)} h={px(PICKER_LIST_HEIGHT)} status=status/>
         }

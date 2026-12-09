@@ -6,7 +6,7 @@ use crate::ui::{
 };
 use agent_client_protocol::v2::schema as acp;
 use foxfire_core::session_config_view::LocalConfigOption;
-use rouge::core::{AnyView, Placement, Role, Styled, View, div, dynamic, px, show, text, view};
+use rouge::core::{AnyView, Ink, Placement, Styled, View, div, dynamic, px, show, text, view};
 use rouge::reactive::{memo, signal};
 use rouge::widgets::{Slotted, popover};
 
@@ -39,7 +39,7 @@ impl SessionOptions {
         let id = format!("config-{}", option.id);
         let open = signal(false);
         let icon = category_icon(option).map(|icon| {
-            view! { <div test_id={format!("{id}-icon")} flex flex_none>{Icon::new(icon, Role::TextMuted).size(ICON_SIZE_SMALL)}</div> }
+            view! { <div test_id={format!("{id}-icon")} flex flex_none>{Icon::new(icon, Ink::Muted).size(ICON_SIZE_SMALL)}</div> }
         });
         let trigger = view! {
             <list_row test_id={id.clone()} selection={move || selection(open.get())} on_click={move || open.set(true)}>

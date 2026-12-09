@@ -13,8 +13,8 @@ use crate::ui::{
 use foxfire_acp::chat::{ChatChannelAnchor, ChatChannelPostParams};
 use foxfire_core::session_core::{ChatChannel, SessionCore};
 use rouge::core::{
-    Align, AnyView, FocusHandle, Role, Styled, View, VirtualItems, VirtualListHandle, VirtualSource, div, dynamic,
-    focus_handle, input, show, text, view, virtual_list, virtual_list_handle, window_focused,
+    Align, AnyView, FocusHandle, Ground, Ink, Styled, View, VirtualItems, VirtualListHandle, VirtualSource, div,
+    dynamic, focus_handle, input, show, text, view, virtual_list, virtual_list_handle, window_focused,
 };
 use rouge::reactive::{Memo, Signal, Stored, batch, effect, memo, signal, stored, untrack};
 use row::{Row, rows};
@@ -129,10 +129,10 @@ impl ChatRoom {
             move || {
                 view! {
                     <div flex_none flex items_center gap=Space::X2>
-                        <div test_id="thread-presence" h=GROUP_HEIGHT px=Space::X2 flex items_center material=Material::GlassControl>
+                        <div test_id="thread-presence" h=GROUP_HEIGHT px=Space::X2 flex items_center material=Material::Mist>
                             {self.present()}
                         </div>
-                        <div flex_none h=GROUP_HEIGHT px=Space::X1 flex items_center material=Material::GlassControl>
+                        <div flex_none h=GROUP_HEIGHT px=Space::X1 flex items_center material=Material::Mist>
                             {self.toggle_button(IconName::PanelRight)}
                         </div>
                     </div>
@@ -149,7 +149,7 @@ impl ChatRoom {
                              on_click={move || self.toggle()}/>
                 <show when={move || !self.open.get() && unread.get() > 0}>
                     <div test_id="chat-room-unread" absolute top=Space::X1 right=Space::X1 size=UNREAD_DOT_SIZE
-                         rounded=Radius::Full bg=Role::Accent pass_through/>
+                         rounded=Radius::Full bg=Ground::Accent pass_through/>
                 </show>
             </div>
         }
@@ -169,9 +169,9 @@ impl ChatRoom {
 
     pub fn panel(self) -> impl View {
         view! {
-            <div test_id="chat-room-panel" size_full flex col bg=Role::Chrome>
+            <div test_id="chat-room-panel" size_full flex col bg=Ground::Chrome>
                 <div flex_none h=HEADER_HEIGHT pl=Space::X4 pr=Space::X3 flex items_center gap=Space::X2
-                     border_b=HAIRLINE border_color=Role::BorderSubtle>
+                     border_b=HAIRLINE border_color=Ink::BorderSubtle>
                     <text body_strong primary no_wrap>{Wording::current().room}</text>
                     <div flex_1/>
                     {self.present()}
@@ -225,7 +225,7 @@ impl ChatRoom {
         (count > 0).then(|| {
             view! {
                 <div test_id="chat-room-selection-bar" flex_none pl=Space::X4 pr=Space::X2 py=Space::X2
-                     flex items_center gap=Space::X2 bg=Role::Canvas border_t=HAIRLINE border_color=Role::BorderSubtle>
+                     flex items_center gap=Space::X2 bg=Ground::Canvas border_t=HAIRLINE border_color=Ink::BorderSubtle>
                     <text small secondary no_wrap>{format!("{count} selected")}</text>
                     <div flex_1/>
                     <button test_id="chat-room-clear-selection" label="Clear" variant=ButtonVariant::Ghost

@@ -27,8 +27,8 @@ use foxfire_core::session_core::{SessionCore, prompt_suggestion_text};
 use foxfire_core::session_model::WorkspaceAccess;
 use queued::queued_prompts;
 use rouge::core::{
-    AnyView, Apply, ClipboardMedia, Color, Cursor, Editable, Fill, FocusHandle, FocusPolicy, Key, KeyEvent, Modifiers,
-    Role, Styled, View, div, dynamic, editable, focus_handle, input, px, show, view,
+    AnyView, Apply, ClipboardMedia, Color, Cursor, Editable, Fill, FocusHandle, FocusPolicy, Ground, Ink, Key,
+    KeyEvent, Modifiers, Styled, View, div, dynamic, editable, focus_handle, input, px, show, view,
 };
 use rouge::reactive::{Callback, Scope, Signal, Stored, batch, effect, memo, signal, stored, untrack};
 use std::ops::Range;
@@ -205,7 +205,7 @@ impl Composer {
             .font(FontRole::Ui)
             .text_size(READING.size)
             .line_height(READING.line_height)
-            .color(Role::Text)
+            .color(Ink::Text)
             .placeholder(
                 {
                     let (wording, annotating) = (Wording::current(), self.drafts.annotating);
@@ -214,7 +214,7 @@ impl Composer {
                         (if commenting { wording.placeholder_commenting } else { wording.placeholder }).to_owned()
                     }
                 },
-                Role::TextMuted,
+                Ink::Muted,
             )
             .w_full()
             .on_key_down(move |event| {
@@ -257,7 +257,7 @@ impl Composer {
                 <div absolute inset=0.0>
                     {button}
                     <div absolute inset=0.0 flex items_center justify_center pass_through>
-                        <div test_id="stop-glyph" flex_none size=glyph bg=Role::Text pass_through/>
+                        <div test_id="stop-glyph" flex_none size=glyph bg=Ink::Text pass_through/>
                     </div>
                 </div>
             }
@@ -339,7 +339,7 @@ impl Composer {
         let status = self.search_status;
         Some(
             view! {
-                <search_picker test_id="prompt-search" handle material={Material::Glass}
+                <search_picker test_id="prompt-search" handle material={Material::SeaGlass}
                                searchable="Search past prompts…" empty="No matching prompts"
                                max_list_height={px(COMPOSER_POPUP_HEIGHT)} status=status/>
             }
@@ -654,9 +654,11 @@ pub(super) fn round_button(
     on_click: impl Into<Callback>,
 ) -> IconButton {
     let (background, hovered, foreground) = match face {
-        Face::Filled => (Role::Text, Role::TextSecondary, Fill::Role(Role::Canvas)),
-        Face::Idle => (Role::SurfaceHover, Role::SurfaceSelected, Fill::Role(Role::TextMuted)),
-        Face::Busy => (Role::SurfaceSelected, Role::SurfaceHover, Fill::Color(Color::TRANSPARENT)),
+        Face::Filled => (Fill::Ink(Ink::Text), Fill::Ink(Ink::Secondary), Ink::Text),
+        Face::Idle => (Fill::Ground(Ground::SurfaceHover), Fill::Ground(Ground::SurfaceSelected), Ink::Muted),
+        Face::Busy => {
+            (Fill::Ground(Ground::SurfaceSelected), Fill::Ground(Ground::SurfaceHover), Ink::Color(Color::TRANSPARENT))
+        }
     };
     icon_button(icon, label.to_owned())
         .test_id(id)

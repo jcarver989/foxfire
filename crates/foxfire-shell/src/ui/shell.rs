@@ -7,7 +7,9 @@ use foxfire_ui::ui::{
     ActivityState, FontRole, Icon, IconName, ListRow, PanelWidth, Side, Slotted, StyledExt, UiStyles, activity,
     beside_room, chord, empty_state, hint, icon_button, icon_slot, list_row, section_header, selection, tree_row,
 };
-use rouge::core::{AnyView, Div, Motion, Role, Styled, View, div, dynamic, input, motion, scroll, show, text, view};
+use rouge::core::{
+    AnyView, Div, Ground, Ink, Motion, Styled, View, div, dynamic, input, motion, scroll, show, text, view,
+};
 use rouge::reactive::{Callback, Memo, signal, untrack};
 
 pub const TOGGLE_SIDEBAR_KEYS: &str = "secondary-b";
@@ -55,7 +57,7 @@ impl ThreadShell {
         overlays: impl View,
     ) -> Div {
         view! {
-            <div test_id=id relative size_full flex bg=Role::Canvas text_color=Role::Text font=FontRole::Ui body>
+            <div test_id=id relative size_full flex bg=Ground::Canvas text_color=Ink::Text font=FontRole::Ui body>
                 <dynamic>{(!self.collapsed.get()).then(|| untrack(|| self.sidebar(controls(), sections())))}</dynamic>
                 <div test_id="main" relative flex_1 min_w=0.0 h_full>{main}</div>
                 {overlays}
@@ -165,7 +167,7 @@ pub fn sidebar_group(
     toggle: impl Fn() + 'static,
     controls: impl View,
 ) -> Div {
-    let muted = Role::TextMuted;
+    let muted = Ink::Muted;
     let hovered = signal(false);
     let touch = input().get_untracked().is_touch();
     let leading = view! { <div test_id={icon.0} flex>{Icon::new(icon.1, muted)}</div> }.into_any();
@@ -190,7 +192,7 @@ pub fn sidebar_thread_row(
     selected: impl Fn() -> bool + 'static,
     title: impl View,
     icon: impl View,
-    subtitle: Option<(String, Role)>,
+    subtitle: Option<(String, Ink)>,
     open: impl Fn() + 'static,
 ) -> ListRow {
     let two_line = subtitle.is_some();
@@ -221,23 +223,23 @@ pub fn sidebar_thread_row(
 /// A thread status mark for sidebar rows.
 pub fn thread_status_icon(row: &str, status: ThreadStatus) -> AnyView {
     let (name, label, shape, icon, color) = match status {
-        ThreadStatus::Connecting => ("connecting", "Starting agent", "foxfire", None, Role::TextMuted),
-        ThreadStatus::Reconnecting => ("reconnecting", "Reconnecting", "foxfire", None, Role::TextMuted),
-        ThreadStatus::Running => ("running", "Agent working", "foxfire", None, Role::Info),
+        ThreadStatus::Connecting => ("connecting", "Starting agent", "foxfire", None, Ink::Muted),
+        ThreadStatus::Reconnecting => ("reconnecting", "Reconnecting", "foxfire", None, Ink::Muted),
+        ThreadStatus::Running => ("running", "Agent working", "foxfire", None, Ink::Info),
         ThreadStatus::Background => {
-            ("background", "Background task still running", "dot", Some(IconName::CircleDot), Role::TextMuted)
+            ("background", "Background task still running", "dot", Some(IconName::CircleDot), Ink::Muted)
         }
         ThreadStatus::NeedsInput => {
-            ("needs-input", "Waiting for your answer", "speech-bubble", Some(IconName::MessageCircle), Role::Warning)
+            ("needs-input", "Waiting for your answer", "speech-bubble", Some(IconName::MessageCircle), Ink::Warning)
         }
         ThreadStatus::Errored => {
-            ("errored", "Unable to connect", "warning-triangle", Some(IconName::TriangleAlert), Role::Destructive)
+            ("errored", "Unable to connect", "warning-triangle", Some(IconName::TriangleAlert), Ink::Destructive)
         }
         ThreadStatus::Disconnected => {
-            ("disconnected", "Disconnected", "warning-triangle", Some(IconName::TriangleAlert), Role::Destructive)
+            ("disconnected", "Disconnected", "warning-triangle", Some(IconName::TriangleAlert), Ink::Destructive)
         }
         ThreadStatus::Idle | ThreadStatus::Dormant => {
-            return tagged(format!("{row}-conversation-icon"), Icon::new(IconName::MessageSquareText, Role::TextMuted));
+            return tagged(format!("{row}-conversation-icon"), Icon::new(IconName::MessageSquareText, Ink::Muted));
         }
     };
     let id = format!("{row}-status-{name}");

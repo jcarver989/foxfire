@@ -6,8 +6,8 @@ use crate::ui::{ActivityMotion, ActivityState, Hint, Icon, IconName, Theme, UiSt
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::conversation::{Activity, Conversation, ConversationContent, ToolStatus, is_plan_entry_finished};
 use rouge::core::{
-    Cursor, Div, Ease, Keyframes, Placement, Pose, Role, Styled, View, anchor, div, dynamic, show, switch, text, view,
-    window_focused,
+    Cursor, Div, Ease, Ground, Ink, Keyframes, Placement, Pose, Styled, View, anchor, div, dynamic, show, switch, text,
+    view, window_focused,
 };
 use rouge::reactive::{Memo, Scope, Signal, effect, memo, signal, sleep, stored, untrack};
 use rouge::widgets::popover;
@@ -155,7 +155,7 @@ impl StatusLine {
                 }</dynamic>
             </div>
         };
-        let trigger = trigger.focus_visible(move |style| style.bg(Role::SurfaceHover));
+        let trigger = trigger.focus_visible(move |style| style.bg(Ground::SurfaceHover));
         popover(details, trigger, move || {
             view! {
                 <div test_id="activity-details" w=PLAN_PANEL_WIDTH p=Space::X3 flex col gap=Space::X2>
@@ -193,7 +193,7 @@ impl StatusLine {
                          open.update(bool::toggle);
                      }}>
                     <text no_wrap>{format!("{done}/{}", entries.len())}</text>
-                    {Icon::new(chevron, Role::TextMuted).size(ICON_SIZE_SMALL)}
+                    {Icon::new(chevron, Ink::Muted).size(ICON_SIZE_SMALL)}
                 </div>
             }
         });
@@ -308,7 +308,7 @@ fn indicator(doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>
                     .inset(0.0)
                     .rounded(Radius::Full)
                     .border(HAIRLINE)
-                    .border_color(Role::Info)
+                    .border_color(Ink::Info)
                     .pass_through()
                     .animate(
                         Keyframes::new()
@@ -364,17 +364,17 @@ fn activity_detail(thread: Thread, doing: Memo<Option<Doing>>, plan: Memo<Option
 fn plan_entries(entries: &[acp::PlanEntry]) -> Div {
     let rows = entries.iter().enumerate().map(|(index, entry)| {
         let (icon, color) = match entry.status {
-            acp::PlanEntryStatus::InProgress => (IconName::CircleDot, Role::Accent),
-            acp::PlanEntryStatus::Completed => (IconName::CircleCheck, Role::Positive),
-            acp::PlanEntryStatus::Cancelled => (IconName::CircleSlash, Role::TextMuted),
-            _ => (IconName::Circle, Role::TextMuted),
+            acp::PlanEntryStatus::InProgress => (IconName::CircleDot, Ink::Accent),
+            acp::PlanEntryStatus::Completed => (IconName::CircleCheck, Ink::Positive),
+            acp::PlanEntryStatus::Cancelled => (IconName::CircleSlash, Ink::Muted),
+            _ => (IconName::Circle, Ink::Muted),
         };
         let done = is_plan_entry_finished(&entry.status);
         view! {
             <div test_id={format!("plan-entry-{index}")} flex items_center gap=Space::X2>
                 {Icon::new(icon, color).size(ICON_SIZE_SMALL)}
                 <div flex_1 min_w=0.0>
-                    <text color={if done { Role::TextMuted } else { Role::TextSecondary }}>{entry.content.clone()}</text>
+                    <text color={if done { Ink::Muted } else { Ink::Secondary }}>{entry.content.clone()}</text>
                 </div>
             </div>
         }

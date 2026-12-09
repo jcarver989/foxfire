@@ -12,7 +12,7 @@ use crate::ui::{
 };
 use chrono::{DateTime, Utc};
 use clankerdiff_core::format_age;
-use rouge::core::{AnyView, Role, Styled, View, auto, div, dynamic, motion, pct, px, show, text, view};
+use rouge::core::{AnyView, Ink, Styled, View, auto, div, dynamic, motion, pct, px, show, text, view};
 use rouge::reactive::{Signal, Stored, effect, memo, signal, stored, untrack};
 use std::sync::Arc;
 
@@ -78,7 +78,7 @@ impl PastSessions {
             <list_row test_id="past-sessions-toggle" flex_none selection={move || selection(open.get())}
                       on_click={move || self.toggle()}>
                 <div test_id="past-sessions-toggle-label"><text no_wrap>"Past sessions"</text></div>
-                <div flex rotate=turn>{Icon::new(IconName::ChevronDown, Role::TextMuted).size(ICON_SIZE_SMALL)}</div>
+                <div flex rotate=turn>{Icon::new(IconName::ChevronDown, Ink::Muted).size(ICON_SIZE_SMALL)}</div>
             </list_row>
         }
         .tooltip("Pick up a past session")
@@ -115,7 +115,7 @@ impl PastSessions {
         });
         let loading = memo(move || rows.with(Vec::is_empty) && listing.get() == Some(Listing::Listing));
         view! {
-            <div test_id="past-sessions" flex col gap=Space::X2 mt=Space::X1 p=Space::X2 material=Material::Glass>
+            <div test_id="past-sessions" flex col gap=Space::X2 mt=Space::X1 p=Space::X2 material=Material::SeaGlass>
                 <dynamic>{self.header(agent.get(), listing.get())}</dynamic>
                 <show when={move || loading.get()}>{loading_rows()}</show>
                 <dynamic>{{
@@ -228,7 +228,7 @@ fn status(agent: &str, listing: Option<Listing>) -> Option<AnyView> {
         Listing::Listing => Some(
             view! {
                 <div test_id="past-sessions-status" flex_none flex items_center gap=Space::X2>
-                    {activity(ICON_SIZE_SMALL, Role::TextMuted, || ActivityState::Connecting)}
+                    {activity(ICON_SIZE_SMALL, Ink::Muted, || ActivityState::Connecting)}
                     <div test_id="past-sessions-status-label"><text small muted no_wrap>{format!("Asking {agent}…")}</text></div>
                 </div>
             }

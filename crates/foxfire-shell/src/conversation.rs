@@ -5,7 +5,7 @@ use foxfire_ui::ChatPane;
 use foxfire_ui::thread::ThreadStatus;
 use foxfire_ui::ui::tokens::{BAR_HEIGHT, CONTROL_HEIGHT_LARGE, ICON_SIZE_SMALL, ROW_HEIGHT, Space, UNIT};
 use foxfire_ui::ui::{ActivityState, UiStyles, Wording, activity, column_grid, reading_cell, scroll_edge};
-use rouge::core::{Div, Motion, Rect, Role, Styled, TextAlign, View, auto, div, input, px, show, text, view};
+use rouge::core::{Div, Ink, Motion, Rect, Styled, TextAlign, View, auto, div, input, px, show, text, view};
 use rouge::reactive::memo;
 
 /// The composer and what surrounds it, with optional host-specific controls. A fresh thread centers it under a
@@ -68,7 +68,7 @@ pub fn fire(pane: &ChatPane, reveal: Motion) -> Div {
 }
 
 fn connecting_message() -> impl View {
-    let muted = Role::TextMuted;
+    let muted = Ink::Muted;
     view! {
         <div test_id="new-thread-connecting" flex_none px=Space::X2 flex items_center gap=Space::X2>
             {activity(ICON_SIZE_SMALL, muted, || ActivityState::Connecting)}

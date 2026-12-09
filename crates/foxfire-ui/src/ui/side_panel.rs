@@ -1,7 +1,7 @@
 use super::tokens::UNIT;
 use super::{ResizablePanel, Side, resizable_panel};
 use crate::ChatRoom;
-use rouge::core::{Div, Role, Styled, View, div, show, view, window_size};
+use rouge::core::{Div, Ground, Styled, View, div, show, view, window_size};
 use rouge::reactive::{Callback, Memo, effect, signal};
 
 /// What a panel leaves for the rest of the window.
@@ -57,7 +57,7 @@ impl PanelWidth {
         let on_reset = move || self.set.call(None);
         view! {
             <resizable_panel edge size=width min_size=min max_size=max reset_size=default on_resize=on_resize
-                             on_reset=on_reset h_full flex col bg=Role::Chrome>
+                             on_reset=on_reset h_full flex col bg=Ground::Chrome>
                 {content}
             </resizable_panel>
         }

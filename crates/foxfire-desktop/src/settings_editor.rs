@@ -52,7 +52,7 @@ fn panel(path: String, dismiss: impl Fn() + 'static, body: impl Fn() -> AnyView 
     let content = move || {
         view! {
             <div test_id="settings-editor" role=Role::Dialog access_label=TITLE flex col gap=Space::X2 p=Space::X4
-                 w=width h=height overflow_hidden material=Material::Surface>
+                 w=width h=height overflow_hidden material=Material::Foam>
                 <text heading primary>{TITLE}</text>
                 <muted_text>{path.clone()}</muted_text>
                 {body()}

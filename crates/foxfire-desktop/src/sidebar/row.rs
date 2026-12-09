@@ -7,7 +7,7 @@ use crate::ui::{
     ActivityState, Icon, IconName, Slotted, UiStyles, activity, hint, icon_button, inline_edit, people_avatars,
     row_action, sidebar_thread_row, thread_status_icon,
 };
-use rouge::core::{AnyView, MenuItem as WindowMenuItem, Role, Styled, View, div, text, view};
+use rouge::core::{AnyView, Ground, Ink, MenuItem as WindowMenuItem, Styled, View, div, text, view};
 use rouge::widgets::context_menu;
 
 #[derive(Clone, PartialEq)]
@@ -39,7 +39,7 @@ pub(super) fn row(sidebar: &Sidebar, row: &Row) -> AnyView {
         });
     let title = if editing { rename_editor(&sidebar, &row.title) } else { title(&selector, row) };
     let unread = row.unread.then(|| {
-        let dot = view! { <div size=UNREAD_DOT_SIZE rounded=Radius::Full bg=Role::Accent/> };
+        let dot = view! { <div size=UNREAD_DOT_SIZE rounded=Radius::Full bg=Ground::Accent/> };
         hint(format!("{selector}-unread"), "Unread response", dot)
     });
     let title: Vec<_> = std::iter::once(title).chain(unread).collect();
@@ -50,7 +50,7 @@ pub(super) fn row(sidebar: &Sidebar, row: &Row) -> AnyView {
     let (subtitle, age) = match &row.kind {
         RowKind::Local { age, .. } => (None, age.clone()),
         RowKind::Cloud { subtitle, expiring, .. } => {
-            let color = if *expiring { Role::Warning } else { Role::TextMuted };
+            let color = if *expiring { Ink::Warning } else { Ink::Muted };
             (Some((subtitle.clone(), color)), None)
         }
     };
@@ -153,7 +153,7 @@ fn open_row(row: &Row, sidebar: &Sidebar) {
 
 fn title(selector: &str, row: &Row) -> AnyView {
     let muted = matches!(row.icon, RowIcon::Status(ThreadStatus::Dormant) | RowIcon::Instance(_));
-    let color = if muted { Role::TextMuted } else { Role::Text };
+    let color = if muted { Ink::Muted } else { Ink::Text };
     view! {
         <div test_id={format!("{selector}-title")} min_w=0.0 overflow_hidden>
             <text body no_wrap color=color>{row.title.clone()}</text>
@@ -177,7 +177,7 @@ fn age_label(selector: &str, age: String) -> AnyView {
 }
 
 fn instance_icon(row: &str, state: Option<InstanceState>) -> AnyView {
-    let muted = Role::TextMuted;
+    let muted = Ink::Muted;
     let (name, label, icon) = match state {
         Some(InstanceState::Suspended) => ("suspended", "Suspended", Some(IconName::Pause)),
         Some(InstanceState::Running) | None => ("unattached", "Running, with no thread on it", Some(IconName::Unplug)),

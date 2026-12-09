@@ -290,14 +290,14 @@ pub(super) fn theme_css() -> String {
     ] {
         let _ = write!(css, "--rouge-{name}:{};", hex(theme.color(role).get()));
     }
-    let tint = if matches!(style.materials, Materials::Glass) { 0.5 } else { 1.0 };
+    let tint = if matches!(style.materials, Materials::Water) { 0.5 } else { 1.0 };
     let _ = write!(
         css,
         "--rouge-glass-tint:{};--rouge-font:\"{}\",system-ui,sans-serif;--rouge-font-code:\"{}\",ui-monospace,monospace;--rouge-radius-floating:{}px;{}",
         hex(theme.color(Role::Elevated).get().with_alpha(tint)),
         style.fonts.ui,
         style.fonts.code,
-        style.radii.floating,
+        style.radii.panel,
         if MotionScale::current() == MotionScale::None { "--rouge-pace-enter-duration:0s;" } else { "" },
     );
     css

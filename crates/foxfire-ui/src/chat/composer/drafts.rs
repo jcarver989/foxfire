@@ -5,7 +5,7 @@ use agent_client_protocol::v2::schema::ContentBlock;
 use foxfire_acp::artifact::ArtifactSlot;
 use foxfire_acp::artifact::comment::{ArtifactComment, comment_number};
 use foxfire_acp::conversation::{Conversation, ConversationContent};
-use rouge::core::{AnyView, Cursor, Div, FocusHandle, Role, Styled, View, div, show, text, view};
+use rouge::core::{AnyView, Cursor, Div, FocusHandle, Ground, Ink, Styled, View, div, show, text, view};
 use rouge::reactive::{Memo, Signal, batch, memo, signal};
 
 /// Comments on artifacts waiting to be sent, each a chip above the composer's text.
@@ -138,7 +138,7 @@ impl CommentDrafts {
                     </div>
                 };
                 view! {
-                    <div test_id={id.clone()} flex items_center min_w=0.0 rounded=Radius::Inner bg=Role::SurfaceSelected unselectable>
+                    <div test_id={id.clone()} flex items_center min_w=0.0 rounded=Radius::Inner bg=Ground::SurfaceSelected unselectable>
                         {self.link(named, c.slot, number)}
                         <icon_button test_id={format!("{id}-remove")} icon=IconName::X label="Remove comment"
                                      on_click={move || self.remove(number)}/>
@@ -198,8 +198,8 @@ impl CommentDrafts {
 
 fn badge(number: u32) -> Div {
     view! {
-        <div flex_none px=Space::X1 rounded=Radius::Inner bg=Role::Accent>
-            <text small color=Role::AccentForeground>{number.to_string()}</text>
+        <div flex_none px=Space::X1 rounded=Radius::Inner bg=Ground::Accent>
+            <text small color=Ink::Text>{number.to_string()}</text>
         </div>
     }
 }

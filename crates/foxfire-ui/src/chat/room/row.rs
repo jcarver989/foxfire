@@ -9,7 +9,7 @@ use chrono::{DateTime, Local};
 use foxfire_acp::chat::{ChatChannelAnchor, ChatMessage, ChatMessageKind, Participant};
 use foxfire_acp::content::prompt_title;
 use foxfire_core::session_core::{ChatChannel, Earlier, PendingPost, SessionCore};
-use rouge::core::{AnyView, Color, Cursor, Div, Role, Styled, Theme, View, div, dynamic, show, text, view};
+use rouge::core::{AnyView, Color, Cursor, Div, Ground, Ink, Styled, Theme, View, div, dynamic, show, text, view};
 use rouge::markdown::MarkdownDocument;
 use rouge::reactive::{memo, signal};
 
@@ -113,7 +113,7 @@ impl Row {
             quote(&anchor.excerpt)
                 .test_id(format!("chat-anchor-{seq}"))
                 .rounded(Radius::Inner)
-                .bg(Role::SurfaceHover)
+                .bg(Ground::SurfaceHover)
                 .cursor(Cursor::Pointer)
                 .on_click(move |event| {
                     event.stop_propagation();
@@ -155,7 +155,7 @@ impl Row {
             .child(view! {
                 <show when=selected>
                     <div absolute left=0.0 top=Space::X1 bottom=Space::X1 w=SELECTED_BAR_WIDTH rounded=Radius::Inner
-                         bg=Role::Accent/>
+                         bg=Ground::Accent/>
                 </show>
             })
             .child(view! {
@@ -176,7 +176,7 @@ impl Row {
             let dismiss = move || room.thread.update_core(|core| core.dismiss_chat(&key));
             view! {
                 <div flex items_center gap=Space::X2 flex_wrap>
-                    <text caption color=Role::Destructive>{format!("Failed: {error}")}</text>
+                    <text caption color=Ink::Destructive>{format!("Failed: {error}")}</text>
                     <button test_id="chat-retry" label="Retry" variant=ButtonVariant::Ghost
                             control_size=ControlSize::Small on_click=retry/>
                     <button test_id="chat-dismiss" label="Dismiss" variant=ButtonVariant::Ghost
@@ -214,7 +214,7 @@ impl Row {
 pub(super) fn quote(excerpt: &str) -> Div {
     view! {
         <div px=Space::X2 py=Space::X1 flex items_center gap=Space::X1 min_w=0.0>
-            {activity(ICON_SIZE_SMALL, Role::Accent, || ActivityState::Waiting)}
+            {activity(ICON_SIZE_SMALL, Ground::Accent, || ActivityState::Waiting)}
             <div flex_1 min_w=0.0 overflow_hidden><text small secondary no_wrap>{prompt_title(Some(excerpt))}</text></div>
         </div>
     }
@@ -239,7 +239,7 @@ fn ask(room: &ChatRoom, id: &str, summary: &str, prompt: &str) -> Div {
         .test_id(format!("chat-ask-{id}"))
         .rounded(Radius::Inner)
         .cursor(Cursor::Pointer)
-        .hover(|style| style.bg(Role::SurfaceHover))
+        .hover(|style| style.bg(Ground::SurfaceHover))
         .on_click(move |_| room.sought.set(Some(prompt.clone())))
 }
 

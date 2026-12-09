@@ -531,7 +531,7 @@ impl DesktopApp {
                 });
                 let picker = move || {
                     view! {
-                        <search_picker test_id="switcher" handle material={Material::Glass} searchable="Search threads…"
+                        <search_picker test_id="switcher" handle material={Material::SeaGlass} searchable="Search threads…"
                                        empty="No matching threads" footer={key_hints([("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close")])} w={px(MODAL_WIDTH)}
                                        h={px(PICKER_LIST_HEIGHT)}/>
                     }

@@ -9,7 +9,7 @@ use foxfire_ui::ui::{
     popping, segment, segmented_control, toast,
 };
 use foxfire_ui::{ArtifactReview, ChatPane, Files};
-use rouge::core::{AnyView, Color, Div, Motion, Role, Styled, View, div, dynamic, motion, show, text, view};
+use rouge::core::{AnyView, Color, Div, Ground, Motion, Styled, View, div, dynamic, motion, show, text, view};
 use rouge::reactive::{Callback, Signal, effect, memo, signal, untrack};
 use std::rc::Rc;
 
@@ -137,11 +137,11 @@ impl Workspace {
         let reviewing = memo(move || thread.has_pending_review());
         let choose = move |value: ThreadTab| move || self.show(value);
         let working_dot = dynamic(move || {
-            working.get().map(|id| corner_dot(id, if id == "chat-waiting" { Role::Warning } else { Role::Info }))
+            working.get().map(|id| corner_dot(id, if id == "chat-waiting" { Ground::Warning } else { Ground::Info }))
         });
-        let unseen_dot = move || dynamic(move || unseen.get().then(|| corner_dot("changes-unseen", Role::Accent)));
+        let unseen_dot = move || dynamic(move || unseen.get().then(|| corner_dot("changes-unseen", Ground::Accent)));
         view! {
-            <div test_id="view-switch" flex_none material=Material::GlassControl>
+            <div test_id="view-switch" flex_none material=Material::Mist>
                 <segmented_control bg=Color::TRANSPARENT>
                     <segment test_id="tab-chat" label="Chat" icon=IconName::MessageSquareText labelled
                              selected={move || tab.get() == ThreadTab::Chat} badge=working_dot
@@ -171,7 +171,7 @@ impl Workspace {
             let label = if comments == 1 { "1 comment".to_owned() } else { format!("{comments} comments") };
             view! {
                 <div absolute left=0.0 right=0.0 bottom=Space::X4 flex justify_center>
-                    <div test_id="review-pill" h=GROUP_HEIGHT p=Space::X1 pl=Space::X3 flex items_center gap=Space::X1 material=Material::Glass
+                    <div test_id="review-pill" h=GROUP_HEIGHT p=Space::X1 pl=Space::X3 flex items_center gap=Space::X1 material=Material::SeaGlass
                          rounded=Radius::Control small>
                         <div test_id="review-comments" mr=Space::X2><text no_wrap secondary>{label}</text></div>
                         {pill_button("review-copy", "Copy", false, Callback::from(move || files.copy()))}
@@ -218,16 +218,16 @@ fn below(header: Header, content: impl View) -> AnyView {
     view! { <div size_full pt=top>{content}</div> }.into_any()
 }
 
-fn corner_dot(id: &'static str, color: Role) -> AnyView {
+fn corner_dot(id: &'static str, color: Ground) -> AnyView {
     view! { <div test_id=id size=UNREAD_DOT_SIZE rounded=Radius::Full bg=color/> }.into_any()
 }
 
 fn pill_button(id: &'static str, label: &'static str, primary: bool, on_click: Callback) -> AnyView {
     let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Ghost };
-    let button = view! {
+    view! {
         <button test_id=id label variant=variant control_size=ControlSize::Small rounded=Radius::Inner on_click=on_click/>
-    };
-    if primary { button.ripple().into_any() } else { button.into_any() }
+    }
+    .into_any()
 }
 
 fn changed_files(thread: Thread) -> Option<usize> {

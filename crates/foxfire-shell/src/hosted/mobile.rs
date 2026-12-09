@@ -9,7 +9,7 @@ use foxfire_ui::thread_list::ThreadList;
 use foxfire_ui::ui::tokens::Space;
 use foxfire_ui::ui::{IconName, UiStyles, button, empty_state, icon_button, list_row, row_action};
 use rouge::core::{
-    AnyView, Div, Role, Scrollable, Styled, View, WindowHandle, div, dynamic, each, keyboard_inset, route, scroll,
+    AnyView, Div, Ground, Scrollable, Styled, View, WindowHandle, div, dynamic, each, keyboard_inset, route, scroll,
     scroll_handle, show, text, view, window_handle,
 };
 use rouge::reactive::{ReadSignal, memo, signal, stored, untrack};
@@ -204,7 +204,7 @@ fn conversation(app: HostedApp, id: Option<ThreadId>, confirm_end: impl Fn(Threa
     });
     let keyboard = keyboard_inset();
     view! {
-        <div test_id="conversation-screen" size_full flex col focus_scope bg=Role::Canvas>
+        <div test_id="conversation-screen" size_full flex col focus_scope bg=Ground::Canvas>
             {nav_bar(title).test_id("conversation-nav").trailing(view! { <div flex items_center gap=Space::X1>{people}{end}</div> })}
             <div flex_1 min_h=0.0 pb={move || keyboard.get()}>{main}</div>
             {sheet}

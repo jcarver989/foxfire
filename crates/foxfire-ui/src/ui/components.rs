@@ -5,7 +5,7 @@ use super::tokens::{
 use super::{ActivityState, Hint, Material, MaterialExt, SearchPickerEvent, SelectionState, UiStyles, activity};
 use rouge::core::Chord;
 use rouge::core::{
-    AnyView, Div, Mask, MenuItem as WindowMenuItem, Point, Pose, Role, Styled, View, div, dynamic, px, show, text,
+    AnyView, Div, Ground, Mask, MenuItem as WindowMenuItem, Point, Pose, Styled, View, div, dynamic, px, show, text,
     view, window_handle,
 };
 use rouge::reactive::{Memo, Signal, effect, signal, untrack, use_context};
@@ -24,7 +24,7 @@ impl<T: Styled> StyledExt for T {}
 pub fn scroll_edge(top: bool, solid: f32, reach: f32) -> Div {
     let (from, to) = if top { (0.0, 1.0) } else { (1.0, 0.0) };
     let fade = Mask::linear_gradient(Point::new(0.0, from), Point::new(0.0, to)).stops(solid / (solid + reach), 1.0);
-    let edge = div().absolute().left(0.0).right(0.0).h(solid + reach).pass_through().bg(Role::Canvas).mask(fade);
+    let edge = div().absolute().left(0.0).right(0.0).h(solid + reach).pass_through().bg(Ground::Canvas).mask(fade);
     if top { edge.top(0.0) } else { edge.bottom(0.0) }
 }
 
@@ -42,11 +42,11 @@ pub fn thread_header(
             {scroll_edge(true, PANEL_INSET, HEADER_HEIGHT)}
             <div flex_1 min_w=0.0 flex pass_through>
                 <div test_id="thread-heading" min_w=0.0 h=GROUP_HEIGHT px=Space::X3 flex items_center gap=Space::X2
-                     material=Material::GlassControl>
+                     material=Material::Mist>
                     {leading}{path}
                     <dynamic>{let name = agent(); (!name.is_empty()).then(|| view! {
                         <div test_id="thread-agent" flex_none flex items_center gap=Space::X1>
-                            {activity(ICON_SIZE_SMALL, Role::Accent, || ActivityState::Waiting)}
+                            {activity(ICON_SIZE_SMALL, Ground::Accent, || ActivityState::Waiting)}
                             <text small muted no_wrap>{name}</text>
                         </div>
                     })}</dynamic>

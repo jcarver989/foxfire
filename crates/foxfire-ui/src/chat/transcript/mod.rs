@@ -40,9 +40,9 @@ use message::{
 };
 use projection::{Fold, FoldAction, Part, ProjectedRow, Summary};
 use rouge::core::{
-    Align, Anchor, AnyView, Div, FocusHandle, KeyEvent, Mask, Point, Role, Styled, TextAlign, View, VirtualListHandle,
-    VirtualSource, WindowHandle, div, dynamic, each, focus_handle, px, show, text, view, virtual_list,
-    virtual_list_handle, window_handle,
+    Align, Anchor, AnyView, Div, FocusHandle, Ground, Ink, KeyEvent, Mask, Point, Styled, TextAlign, View,
+    VirtualListHandle, VirtualSource, WindowHandle, div, dynamic, each, focus_handle, px, show, text, view,
+    virtual_list, virtual_list_handle, window_handle,
 };
 use rouge::markdown::MarkdownDocument;
 use rouge::reactive::{Callback, Memo, Scope, Signal, Stored, effect, memo, signal, stored, untrack};
@@ -288,7 +288,7 @@ impl Transcript {
                 list.scroll_to_row(projection.with_untracked(Vec::len), Align::Bottom);
             };
             view! {
-                <div flex_none material=Material::GlassControl>
+                <div flex_none material=Material::Mist>
                     <icon_button test_id="jump-to-latest" icon=IconName::ArrowDown label="Jump to latest" size=ROW_HEIGHT
                                  on_click=latest/>
                 </div>
@@ -503,7 +503,7 @@ impl Transcript {
         dynamic(move || {
             let anchor = quoted.get()?;
             let button = view! {
-                <div absolute bg=Role::Canvas rounded=Radius::Control transition=Pace::Move unselectable
+                <div absolute bg=Ground::Canvas rounded=Radius::Control transition=Pace::Move unselectable
                      opacity={move || if hovered.get() { 1.0 } else { 0.0 }}>
                     <icon_button test_id={format!("discuss-{index}")} icon=IconName::MessageCircle label="Discuss"
                                  on_click={move || room.discuss(anchor.clone())}/>
@@ -703,7 +703,7 @@ impl Transcript {
             if let Some(problem) = wording.problem(status) {
                 let detail =
                     error.map_or_else(|| wording.disconnected_detail.to_owned(), |failure| failure.to_string());
-                let color = if status == ThreadStatus::Errored { Role::Destructive } else { Role::Warning };
+                let color = if status == ThreadStatus::Errored { Ink::Destructive } else { Ink::Warning };
                 return view! {
                     <div size_full p=Space::X6 flex col items_center justify_center gap=Space::X3>
                         <text heading color=color align=TextAlign::Center>{problem}</text>

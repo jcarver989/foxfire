@@ -5,7 +5,7 @@ use crate::ui::{ButtonVariant, Material, MaterialExt, UiStyles, button, field, p
 use foxfire_core::elicitation::{
     Elicitation, ElicitationAnswer, ElicitationId, FieldInput, FormError, FormField, FormFieldKind, accept_content,
 };
-use rouge::core::{AnyView, Role, Styled, View, div, dynamic, text, view};
+use rouge::core::{AnyView, Ink, Styled, View, div, dynamic, text, view};
 use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, stored, untrack};
 use std::rc::Rc;
 
@@ -86,7 +86,7 @@ impl ElicitationCard {
             }
         };
         view! {
-            <div test_id="elicitation" mt=Space::X2 p={Space::X4.px() - HAIRLINE} flex col gap=Space::X4 material=Material::Glass border=HAIRLINE border_color=Role::Accent>
+            <div test_id="elicitation" mt=Space::X2 p={Space::X4.px() - HAIRLINE} flex col gap=Space::X4 material=Material::SeaGlass border=HAIRLINE border_color=Ink::Accent>
                 <div test_id="elicitation-title"><text title primary>{elicitation.question()}</text></div>
                 {body}
                 {self.actions(elicitation)}
@@ -122,7 +122,7 @@ impl ElicitationCard {
         let (primary_id, primary_label) = primary(elicitation);
         view! {
             <div flex justify_end gap=Space::X2>
-                <button test_id=primary_id label=primary_label variant=ButtonVariant::Primary ripple
+                <button test_id=primary_id label=primary_label variant=ButtonVariant::Primary
                         on_click={move || self.primary_action()}/>
                 {decline("Decline")}
             </div>

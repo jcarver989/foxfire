@@ -16,8 +16,8 @@ use foxfire_acp::conversation::{
     ConversationItem, ConversationItemId, Revision, SubAgent, ToolCall, ToolStatus, diff_change_label,
 };
 use rouge::core::{
-    AnyView, Cursor, Div, FocusHandle, Role, SpanStyle, Styled, TextBreak, View, div, dynamic, rich_text, switch, text,
-    view,
+    AnyView, Cursor, Div, FocusHandle, Ground, Ink, SpanStyle, Styled, TextBreak, View, div, dynamic, rich_text,
+    switch, text, view,
 };
 use rouge::reactive::{Callback, Memo, ReadSignal, memo};
 use rouge::syntax::{SourceSyntax, analyze};
@@ -106,7 +106,7 @@ pub(crate) fn turn_line(
     let chevron = move || {
         dynamic(move || {
             let icon = if expanded.get() { IconName::ChevronDown } else { IconName::ChevronRight };
-            Icon::new(icon, Role::TextMuted).size(ICON_SIZE_SMALL)
+            Icon::new(icon, Ink::Muted).size(ICON_SIZE_SMALL)
         })
     };
     let tint = move || match doing.get() {
@@ -152,7 +152,7 @@ fn line_content(row: usize, work: &Work, review: ReadSignal<ReviewTheme>) -> Div
     let failed = (work.failed > 0).then(|| {
         view! {
             <div test_id={format!("turn-failed-{row}")} flex_none>
-                <text no_wrap color=Role::Destructive>{format!("{} failed", work.failed)}</text>
+                <text no_wrap color=Ink::Destructive>{format!("{} failed", work.failed)}</text>
             </div>
         }
     });
@@ -196,7 +196,7 @@ impl ToolCard<'_> {
             let agents = sub_agents.then(|| self.sub_agent_tree(&tool.sub_agents));
             view! {
                 <div flex col gap=Space::X3 ml=Space::X2 mt=Space::X1 mb=Space::X2 pl=Space::X4 pr=Space::X2 py=Space::X1 border_l=HAIRLINE
-                     border_color=Role::BorderSubtle>
+                     border_color=Ink::BorderSubtle>
                     {details}
                     {changes}
                     {agents}
@@ -213,7 +213,7 @@ impl ToolCard<'_> {
             (Some(command), Some(error)) => Some(
                 view! {
                     <div flex items_center gap=Space::X2 min_w=0.0>
-                        <div min_w=0.0 overflow_hidden text_color=Role::TextMuted>{command}</div>
+                        <div min_w=0.0 overflow_hidden text_color=Ink::Muted>{command}</div>
                         <div min_w=0.0 overflow_hidden>{error}</div>
                     </div>
                 }
@@ -301,7 +301,7 @@ impl ToolCard<'_> {
                 }
                 (None, _) => {
                     let labels = diff.changes.iter().map(|change| {
-                        view! { <text small color=Role::TextSecondary>{diff_change_label(change)}</text> }
+                        view! { <text small color=Ink::Secondary>{diff_change_label(change)}</text> }
                     });
                     view! { <div flex col>{..labels}</div> }.into_any()
                 }
@@ -341,7 +341,7 @@ impl ToolCard<'_> {
         for agent in sub_agents {
             let agent_id = agent.session_id().0.to_string();
             let icon = agent.status().map_or_else(
-                || Icon::new(IconName::Circle, Role::TextMuted).size(ICON_SIZE_SMALL).into_any(),
+                || Icon::new(IconName::Circle, Ink::Muted).size(ICON_SIZE_SMALL).into_any(),
                 |status| status_icon(status, &agent_id),
             );
             let name = agent.title().unwrap_or("sub-agent").to_owned();
@@ -381,17 +381,17 @@ fn tool_line(tool: &ToolCall, id: &str, name: Div, summary: Option<AnyView>) -> 
     let stands_in = summary.is_some() && kind.is_some_and(|(_, says_enough)| says_enough);
     let icon = match kind {
         Some((icon, _)) => {
-            let icon = Icon::new(icon, Role::TextMuted).size(ICON_SIZE_SMALL);
+            let icon = Icon::new(icon, Ink::Muted).size(ICON_SIZE_SMALL);
             let icon = view! { <div test_id={format!("tool-kind-{id}")} flex_none>{icon}</div> };
             if stands_in { icon.tooltip(title(tool)).into_any() } else { icon.into_any() }
         }
         None => status_icon(tool.status, id),
     };
-    let name = (!stands_in).then(|| name.body_strong().text_color(Role::TextSecondary).into_any());
+    let name = (!stands_in).then(|| name.body_strong().text_color(Ink::Secondary).into_any());
     let color = match tool.status {
-        ToolStatus::Failed => Role::Destructive,
-        _ if stands_in => Role::TextSecondary,
-        _ => Role::TextMuted,
+        ToolStatus::Failed => Ink::Destructive,
+        _ if stands_in => Ink::Secondary,
+        _ => Ink::Muted,
     };
     let summary = view! { <div flex_1 min_w=0.0 overflow_hidden body text_color=color>{summary}</div> };
     [Some(icon), name, Some(summary.into_any())].into_iter().flatten().collect()
@@ -477,7 +477,7 @@ fn section(label: &'static str, content: AnyView) -> Div {
     view! {
         <div flex col gap=Space::X1>
             <text label muted unselectable>{label}</text>
-            <div text_color=Role::TextSecondary small font=FontRole::Code>{content}</div>
+            <div text_color=Ink::Secondary small font=FontRole::Code>{content}</div>
         </div>
     }
 }
@@ -505,15 +505,15 @@ fn status_icon(status: ToolStatus, id: &str) -> AnyView {
         ToolStatus::Running => {
             return view! {
                 <div test_id={format!("tool-status-{id}")} flex_none flex items_center gap=Space::X1>
-                    {activity(ICON_SIZE_SMALL, Role::Info, || ActivityState::Working).test_id(format!("tool-activity-{id}"))}
+                    {activity(ICON_SIZE_SMALL, Ground::Info, || ActivityState::Working).test_id(format!("tool-activity-{id}"))}
                     <text small muted>"Running"</text>
                 </div>
             }
             .into_any();
         }
-        ToolStatus::Success => (IconName::Check, Role::TextMuted),
-        ToolStatus::Failed => (IconName::CircleX, Role::Destructive),
-        ToolStatus::Cancelled => (IconName::CircleSlash, Role::TextMuted),
+        ToolStatus::Success => (IconName::Check, Ink::Muted),
+        ToolStatus::Failed => (IconName::CircleX, Ink::Destructive),
+        ToolStatus::Cancelled => (IconName::CircleSlash, Ink::Muted),
     };
     Icon::new(icon, color).size(ICON_SIZE_SMALL).into_any()
 }
@@ -522,7 +522,7 @@ fn disclosure_row(id: String, expanded: bool, on_toggle: Callback, content: impl
     let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
     view! {
         <div test_id=id h=ROW_HEIGHT overflow_hidden flex items_center gap=Space::X2 on_activate={move || on_toggle.call()}>
-            {Icon::new(chevron, Role::TextMuted).size(ICON_SIZE_SMALL)}
+            {Icon::new(chevron, Ink::Muted).size(ICON_SIZE_SMALL)}
             <div>{content}</div>
         </div>
     }
