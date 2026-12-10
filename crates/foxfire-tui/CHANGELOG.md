@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.12](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.11...foxfire-tui-v0.1.12) - 2026-12-10
+
+### Other
+
+- update Cargo.toml dependencies
+
 ## [0.1.11](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.10...foxfire-tui-v0.1.11) - 2026-12-08
 
 ### Added
