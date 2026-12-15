@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.12](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.11...foxfire-core-v0.1.12) - 2026-12-15
+
+### Added
+
+- complete commands after a slash anywhere in the agent session prompt ([#299](https://github.com/jcarver989/foxfire/pull/299))
+- attach files to agent session prompts ([#305](https://github.com/jcarver989/foxfire/pull/305))
+
 ## [0.1.11](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.10...foxfire-core-v0.1.11) - 2026-12-08
 
 ### Added

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.10...foxfire-acp-v0.1.11) - 2026-12-15
+
+### Fixed
+
+- *(acp)* time out stalled WebSocket handshakes on native and web
+
+### Other
+
+- *(deps)* bump gloo-net from 0.7.0 to 0.8.0 ([#265](https://github.com/jcarver989/foxfire/pull/265))
+
 ## [0.1.10](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.9...foxfire-acp-v0.1.10) - 2026-12-08
 
 ### Added
