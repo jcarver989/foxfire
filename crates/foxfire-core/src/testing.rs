@@ -59,6 +59,12 @@ impl FakeGit {
         git
     }
 
+    #[must_use]
+    pub fn with_branch_review(self, document: Arc<DiffDocument>) -> Self {
+        self.mutate(|state| state.branch = Some(document));
+        self
+    }
+
     pub fn set_repository_available(&self, available: bool) {
         self.mutate(|state| state.is_repo = available);
     }
@@ -264,6 +270,11 @@ impl FakeGit {
         if !state.is_repo {
             return Err(not_repository_error());
         }
+        if *target == ReviewTarget::Branch
+            && let Some(branch) = &state.branch
+        {
+            return Ok(branch.as_ref().clone());
+        }
         let Some(scope) = target.scope() else {
             return Err(git_error(format!("no commit {target:?} in the fake repository")));
         };
@@ -304,7 +315,7 @@ impl FakeGit {
         Ok(DiffDocument {
             repo_root: state.root.to_string_lossy().into_owned(),
             target: target.clone(),
-            commits: None,
+            commits: state.branch.as_ref().and_then(|doc| doc.commits.clone()),
             files,
         })
     }
@@ -321,6 +332,7 @@ struct FakeGitState {
     root: PathBuf,
     files: BTreeMap<String, FakeGitFile>,
     commits: Vec<String>,
+    branch: Option<Arc<DiffDocument>>,
     is_repo: bool,
 }
 

@@ -62,7 +62,7 @@ tokio = { workspace = true, features = ["rt", "macros", "sync", "process", "io-s
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 foxfire-core = { path = ".", features = ["testing"] }
 foxfire-acp = { workspace = true, features = ["client", "testing"] }
-clankerdiff-core = { workspace = true }
+clankerdiff-core = { workspace = true, features = ["test-support"] }
 foxfire-remote = { workspace = true }
 clankerdiff-git = { workspace = true }
 serde_json = { workspace = true }

@@ -4,7 +4,8 @@ use agent_client_protocol::v2::schema::{
     ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, ImageContent, NewSessionResponse,
     SessionConfigOption, SessionId, SessionUpdate, StopReason,
 };
-use clankerdiff_core::RepoPath;
+use clankerdiff_client::{ClientState, ConnectionState};
+use clankerdiff_core::{BaseSelection, DiffReviewEvent, RepoPath, testing::DocumentBuilder};
 use foxfire_acp::aether::{WorkspaceEntry, WorkspaceListResponse, WorkspaceMoveResponse, WorkspaceMoveTarget};
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{ConversationItem, NoticeLevel};
@@ -373,6 +374,32 @@ fn a_git_review_reads_the_diff_the_agent_serves_or_else_the_working_tree_it_shar
     assert!(matches!(served, Some(ReviewSource::Agent { session_id }) if session_id == SessionId::new("test-session")));
     assert!(matches!(shared, Some(ReviewSource::Local(path)) if path == Path::new("/repo")));
     assert!(matches!(remote, Some(ReviewSource::Unavailable(_))));
+}
+
+#[test]
+fn an_agent_review_redetects_a_stale_remote_base_once_and_leaves_pins_alone() {
+    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().git_diff().remote_workspace().build());
+    core.open_git_review();
+    let mut refreshes = |document: DocumentBuilder| {
+        let state = ClientState {
+            snapshot: Some(document.build()),
+            connection: ConnectionState::Connected,
+            ..ClientState::default()
+        };
+        deliver(&mut core, CommandResult::GitReview(state.into()));
+        core.take_effects().into_iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Dispatch(Command::GitReview(GitReviewCommand::Event(DiffReviewEvent::SetBase(
+                    BaseSelection::Auto
+                ))))
+            )
+        })
+    };
+    assert!(refreshes(DocumentBuilder::stale_review()));
+    assert!(!refreshes(DocumentBuilder::stale_review()));
+    assert!(!refreshes(DocumentBuilder::stale_review().pinned_to("agent/old")));
+    assert!(refreshes(DocumentBuilder::stale_review()));
 }
 
 #[test]

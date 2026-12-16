@@ -13,7 +13,8 @@ use crate::composer::submission::Submission;
 use crate::elicitation::{Elicitation, ElicitationAnswer, ElicitationId, PendingElicitation};
 use crate::session_model::{SessionModel, SessionSetting, WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::v2::schema as acp;
-use clankerdiff_client::{ClientState, DiffReviewEvent};
+use clankerdiff_client::{ClientState, ConnectionState, DiffReviewEvent};
+use clankerdiff_core::{BaseHealth, BaseSelection};
 use foxfire_acp::aether::WorkspaceEntry;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
@@ -342,6 +343,12 @@ impl SessionCore {
             }
             CommandResult::GitReview(state) => {
                 if self.git_review != GitReview::Closed {
+                    if self.session.capabilities().git_diff
+                        && stale_remote_base(&state)
+                        && !self.git_review().is_some_and(|previous| stale_remote_base(previous))
+                    {
+                        self.send_review_event(DiffReviewEvent::SetBase(BaseSelection::Auto));
+                    }
                     self.git_review = GitReview::Open(state);
                     self.effects.push(Effect::GitReviewChanged);
                 }
@@ -438,6 +445,14 @@ enum GitReview {
     Closed,
     Opening,
     Open(Arc<ClientState>),
+}
+
+fn stale_remote_base(state: &ClientState) -> bool {
+    state.connection == ConnectionState::Connected
+        && state.snapshot.as_ref().and_then(|doc| doc.commits.as_ref()).is_some_and(|stack| {
+            stack.base_health() == BaseHealth::Stale
+                && stack.candidates.iter().any(|base| base.default && base.name.starts_with("origin/"))
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
