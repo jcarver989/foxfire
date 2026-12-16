@@ -34,15 +34,22 @@ fn a_repository_is_reviewed_and_reported_over_the_acp_socket() -> Result<(), Tes
         let target = ReviewTarget::WorkingTree(DiffScope::Both);
         let command = ClientCommand::Initialize { protocol_version: LIVE_PROTOCOL_VERSION, target };
         client.handle.notify(GitDiffCommandPayload { session_id: "any".to_owned(), command })?;
-        let changed = until(&mut client, |event| match event {
+        let document = |event| match event {
             AcpEvent::GitDiffEvent(payload) => match payload.event {
-                Event::Document(document) => Some(document.files.len()),
+                Event::Document(document) => Some(document),
                 _ => None,
             },
             _ => None,
-        })
-        .await?;
-        assert_eq!(changed, 1);
+        };
+        let initial = until(&mut client, document).await?;
+        assert_eq!(initial.files.len(), 1);
+        assert!(initial.commits.as_ref().is_some_and(|stack| stack.base_commit.is_some()));
+
+        let command = ClientCommand::SetTarget(ReviewTarget::Branch);
+        client.handle.notify(GitDiffCommandPayload { session_id: "any".to_owned(), command })?;
+        let branch =
+            until(&mut client, |event| document(event).filter(|doc| doc.target == ReviewTarget::Branch)).await?;
+        assert_eq!(branch.files.len(), 1);
         Ok(())
     })
 }
