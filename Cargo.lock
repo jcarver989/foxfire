@@ -1812,9 +1812,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-client"
-version = "0.10.13"
+version = "0.10.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3cce794c092941abb91eef236f35d0df5c0df43b51fe8ebf76e0d3cb53c3787"
+checksum = "249db0e7c4281de61a45d79b3ffe9527693823d264d47d3ffbf0a73a25bf3f6a"
 dependencies = [
  "async-channel",
  "clankerdiff-core",
@@ -1833,9 +1833,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-core"
-version = "0.10.13"
+version = "0.10.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b84591d73655863a9331bbd6c8368614b3379611e68cdf5d8261e332d54dada"
+checksum = "040dbcbb7c2fe1c50a3355cbd59db9aca6a45cc52c1a857e50f97c0737fbf6bb"
 dependencies = [
  "clankerdiff-fingerprint",
  "clankerdiff-ui-core",
@@ -1858,9 +1858,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-fswatch"
-version = "0.10.10"
+version = "0.10.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c5488497502b9d1a18bec4e6fe44e58890722935f0138b3e74d89f6823afd78"
+checksum = "eefbddcd320e927d97250194678decedd4fe743519464714c2b0a336a536d47f"
 dependencies = [
  "ignore",
  "notify",
@@ -1870,9 +1870,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-git"
-version = "0.10.13"
+version = "0.10.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c251932082607d01ebd6930b1775c7b0850b592e48f711858051cd65e934440"
+checksum = "f77bd68acb9b91f6a7eb2382a6d6cd72ad05f4c3ead0e69a818a02270e21beda"
 dependencies = [
  "clankerdiff-core",
  "tempfile",
@@ -1882,9 +1882,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-lspd"
-version = "0.10.11"
+version = "0.10.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97e52f961a48c5a282f7e1424490c3e8d239ab6ca1fd43d7347e6f9a29904c19"
+checksum = "8c0634277464e95c20a70fe0ec957c791b57f8b69538e847455e6f12223a2270"
 dependencies = [
  "clankerdiff-fswatch",
  "clap",
@@ -1906,9 +1906,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-markdown"
-version = "0.10.13"
+version = "0.10.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0a08ebe86cd3090ed4c03c85c16797e325e9225f422e7798f4ad397573b8265"
+checksum = "f112f399b794815526440fbcdb9f942390893a18a8f24453c060ee741157581b"
 dependencies = [
  "clankerdiff-core",
  "clankerdiff-fingerprint",
@@ -1919,9 +1919,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-protocol"
-version = "0.10.13"
+version = "0.10.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abd28cd6a459e1828e707e10c81a8165a8cbcf1545d69bddfe71c2a7424768e5"
+checksum = "fdf91b613697a089d160856163d07c58ad8de0560e9673a276bfe832418d3e25"
 dependencies = [
  "async-channel",
  "clankerdiff-core",
@@ -1934,9 +1934,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-ratatui"
-version = "0.10.13"
+version = "0.10.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5ab8aa5b89168aacc8cb4bc7fd28b437768252f7729d4d3c966befc465b545a"
+checksum = "0f57029d95dfb3f3bdf3ac8a866c14a27fcab24536e588deb7fe6100a91dd907"
 dependencies = [
  "bitflags 2.13.2",
  "clankerdiff-client",
@@ -1957,9 +1957,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-rouge"
-version = "0.10.13"
+version = "0.10.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29bd681425bd2cc0348c092d1ddbdce581229eebdbc712c015bfc4d0d8d90469"
+checksum = "d004dba24866f73f81195273144492db746dcfe338ad1fc0cae154c289b65470"
 dependencies = [
  "clankerdiff-client",
  "clankerdiff-core",
@@ -1975,9 +1975,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-server"
-version = "0.10.15"
+version = "0.10.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c94783b6ab6e7c5d1ef52b269bc73d6d37f204f02f1875a01279a076c2457006"
+checksum = "cf30c8c991472466dd5b90f0ceef9c1f301fe67d445c49a0179cbaf4fbebf9cb"
 dependencies = [
  "axum",
  "clankerdiff-core",
@@ -1994,9 +1994,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-symbols"
-version = "0.10.13"
+version = "0.10.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d584e80a3dd3af9b2c2b9da22628e8dfe71584ac6439b64f31e0f2c873e1fa5a"
+checksum = "5f98eb552a1418660406f8552f290480b20994f304c6868c9f3f8426a5a1513e"
 dependencies = [
  "clankerdiff-core",
  "rouge-syntax",
@@ -2020,9 +2020,9 @@ dependencies = [
 
 [[package]]
 name = "clankerdiff-watch"
-version = "0.10.15"
+version = "0.10.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13ab0d0e1c2bfa4a21b7c62ef2a72ba3e3b8b82cdf9d053f374e5249cbf680a9"
+checksum = "08ce85f4ccf7a51e44e3e7c10714616bcc28114b94b4d9a897673bc326a90212"
 dependencies = [
  "clankerdiff-core",
  "clankerdiff-fswatch",
