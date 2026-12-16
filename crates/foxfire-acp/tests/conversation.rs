@@ -125,6 +125,7 @@ fn first_tool_update_creates_and_later_patches_replace_or_clear() {
         acp::ToolCallUpdate::new("tool")
             .title("Bash")
             .raw_input(json!({"command":"first"}))
+            .raw_output(json!({"exitCode": 0}))
             .status(acp::ToolCallStatus::Completed),
     ));
     conversation.apply_event(&tool_update(acp::ToolCallUpdate::new("tool")));
@@ -132,13 +133,18 @@ fn first_tool_update_creates_and_later_patches_replace_or_clear() {
 
     conversation.apply_event(&tool_update(acp::ToolCallUpdate::new("tool").raw_input(json!({"command":"second"}))));
     assert_eq!(tool(&conversation, 0).bash_command(), Some("second"));
+    assert_eq!(tool(&conversation, 0).raw_output(), Some(&json!({"exitCode": 0})));
 
     conversation.apply_event(&tool_update(
-        acp::ToolCallUpdate::new("tool").title(MaybeUndefined::Null).raw_input(MaybeUndefined::Null),
+        acp::ToolCallUpdate::new("tool")
+            .title(MaybeUndefined::Null)
+            .raw_input(MaybeUndefined::Null)
+            .raw_output(MaybeUndefined::Null),
     ));
     assert_eq!(conversation.items().len(), 1);
     assert_eq!(tool(&conversation, 0).title(), "");
     assert_eq!(tool(&conversation, 0).raw_input(), "");
+    assert!(tool(&conversation, 0).raw_output().is_none());
 }
 
 #[test]

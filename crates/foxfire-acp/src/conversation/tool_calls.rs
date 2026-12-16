@@ -50,6 +50,10 @@ impl ToolCall {
         self.protocol.raw_input.value().map_or_else(String::new, raw_input_text)
     }
 
+    pub fn raw_output(&self) -> Option<&serde_json::Value> {
+        self.protocol.raw_output.value()
+    }
+
     pub fn display_value(&self) -> Option<&str> {
         self.meta_str("display_value")
     }
