@@ -245,10 +245,16 @@ impl Conversation {
     }
 
     fn update_usage(&mut self, mut usage: acp::UsageUpdate) {
-        if usage.cost.is_undefined()
-            && let Some(previous) = &self.context_usage
-        {
-            usage.cost = previous.cost.clone();
+        if let Some(previous) = &self.context_usage {
+            if usage.used.is_undefined() {
+                usage.used = previous.used;
+            }
+            if usage.size.is_undefined() {
+                usage.size = previous.size;
+            }
+            if usage.cost.is_undefined() {
+                usage.cost = previous.cost.clone();
+            }
         }
         if self.context_usage.as_ref() != Some(&usage) {
             self.context_usage = Some(usage);

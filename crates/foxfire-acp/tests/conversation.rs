@@ -674,22 +674,24 @@ fn plan_and_usage_updates_replace_the_previous_ones() {
     assert_eq!(plan.plan_id, acp::PlanId::new("b"));
     assert_eq!(plan.entries, [entry("two")]);
 
-    conversation.apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(10, 100))));
-    conversation.apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(20, 100))));
-    assert_eq!(conversation.context_usage().map(|usage| usage.used), Some(20));
+    conversation
+        .apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(10_u64).size(100_u64))));
+    conversation
+        .apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(20_u64).size(100_u64))));
+    assert_eq!(conversation.context_usage().and_then(|usage| usage.used.value()), Some(&20));
 }
 
 #[test]
 fn a_usage_update_without_a_cost_keeps_the_last_one_until_an_update_clears_it() {
     let mut conversation = conversation();
-    let usage = |used| acp::UsageUpdate::new(used, 100);
+    let usage = |used: u64| acp::UsageUpdate::new().used(used).size(100_u64);
     let spent = |conversation: &Conversation| {
         conversation.context_usage().and_then(|usage| usage.cost.value()).map(|cost| cost.amount)
     };
 
     conversation.apply_event(&update(acp::SessionUpdate::UsageUpdate(usage(10).cost(acp::Cost::new(2.5, "USD")))));
     conversation.apply_event(&update(acp::SessionUpdate::UsageUpdate(usage(20))));
-    assert_eq!(conversation.context_usage().map(|usage| usage.used), Some(20));
+    assert_eq!(conversation.context_usage().and_then(|usage| usage.used.value()), Some(&20));
     assert_eq!(spent(&conversation), Some(2.5), "an omitted cost is unchanged");
     assert!(!changes(&mut conversation, &update(acp::SessionUpdate::UsageUpdate(usage(20)))));
 
@@ -700,12 +702,35 @@ fn a_usage_update_without_a_cost_keeps_the_last_one_until_an_update_clears_it() 
 }
 
 #[test]
+fn partial_usage_updates_keep_omitted_counts_and_clear_null_counts() {
+    let mut conversation = conversation();
+    let usage = |usage| update(acp::SessionUpdate::UsageUpdate(usage));
+
+    conversation.apply_event(&usage(acp::UsageUpdate::new().used(10_u64).size(100_u64)));
+    conversation.apply_event(&usage(acp::UsageUpdate::new().used(20_u64)));
+    assert_eq!(conversation.context_usage(), Some(&acp::UsageUpdate::new().used(20_u64).size(100_u64)));
+    conversation.apply_event(&usage(acp::UsageUpdate::new().size(200_u64)));
+    assert_eq!(conversation.context_usage(), Some(&acp::UsageUpdate::new().used(20_u64).size(200_u64)));
+    assert!(!changes(&mut conversation, &usage(acp::UsageUpdate::new())));
+
+    conversation.apply_event(&usage(acp::UsageUpdate::new().used(MaybeUndefined::Null)));
+    assert_eq!(conversation.context_usage(), Some(&acp::UsageUpdate::new().used(MaybeUndefined::Null).size(200_u64)));
+
+    conversation.apply_event(&usage(acp::UsageUpdate::new().size(MaybeUndefined::Null)));
+    assert_eq!(
+        conversation.context_usage(),
+        Some(&acp::UsageUpdate::new().used(MaybeUndefined::Null).size(MaybeUndefined::Null))
+    );
+}
+
+#[test]
 fn clear_replaces_identity_and_resets_everything() {
     let mut conversation = conversation();
     let previous_id = conversation.id();
     conversation.apply_event(&running());
     conversation.apply_event(&user_message("user", "before"));
-    conversation.apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(10, 100))));
+    conversation
+        .apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(10_u64).size(100_u64))));
     conversation.apply_event(&plan_notification("session", "a", vec![]).into());
 
     conversation.clear();
@@ -780,7 +805,7 @@ fn items_serialize_with_their_kind_and_protocol_content() {
 fn revision_advances_only_when_something_observable_changes() {
     let mut conversation = conversation();
     let commands = update(acp::SessionUpdate::AvailableCommandsUpdate(acp::AvailableCommandsUpdate::new(vec![])));
-    let usage = update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(10, 100)));
+    let usage = update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(10_u64).size(100_u64)));
 
     assert!(!changes(&mut conversation, &commands));
     assert!(changes(&mut conversation, &agent_chunk("reply", "hello")));
