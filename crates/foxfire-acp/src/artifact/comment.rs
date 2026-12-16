@@ -1,7 +1,7 @@
 //! Comments a person pins to an artifact's page, and the threads the agent answers them in.
 
 use super::{ArtifactSet, ArtifactSlot};
-use crate::chat::FoxfireMeta;
+use crate::meta::{from_meta, to_meta};
 use agent_client_protocol::v2::schema::{
     ContentBlock, EmbeddedResource, EmbeddedResourceResource, SessionId, TextResourceContents,
 };
@@ -117,15 +117,13 @@ struct CommentMeta {
     comment: Option<ArtifactComment>,
 }
 
-impl FoxfireMeta for CommentMeta {}
-
 impl ArtifactComment {
     /// The content block a prompt carries this comment in.
     pub fn to_block(&self) -> ContentBlock {
         let uri = format!("{COMMENT_URI}{}/comments/{}", self.slot.as_str(), self.number);
         let resource = TextResourceContents::new(self.describe(), uri)
             .mime_type("text/markdown")
-            .meta(CommentMeta { comment: Some(self.clone()) }.to_meta());
+            .meta(to_meta(&CommentMeta { comment: Some(self.clone()) }, Some(META_NAMESPACE)));
         ContentBlock::Resource(EmbeddedResource::new(EmbeddedResourceResource::TextResourceContents(resource)))
     }
 
@@ -133,7 +131,7 @@ impl ArtifactComment {
     pub fn from_block(block: &ContentBlock) -> Option<Self> {
         let resource = text_resource(block)?;
         comment_number(block)?;
-        CommentMeta::from_meta(resource.meta.as_ref()).comment
+        from_meta::<CommentMeta>(resource.meta.as_ref(), Some(META_NAMESPACE)).comment
     }
 
     /// What the agent reads.
@@ -285,3 +283,4 @@ fn text_resource(block: &ContentBlock) -> Option<&TextResourceContents> {
 }
 
 const COMMENT_URI: &str = "foxfire://artifacts/";
+const META_NAMESPACE: &str = "foxfire";

@@ -1,5 +1,5 @@
 use super::Task;
-use crate::command::{AgentCommand, ChatCommand, ChatReply, CommandResult, PromptRejection, Reply};
+use crate::command::{AgentCommand, CommandResult, PromptRejection, Reply};
 use crate::connection::{list_sessions, resume_request};
 use crate::session_model::initial_workspace_status;
 use agent_client_protocol::v2::schema::{AuthStatusRequest, LoginAuthRequest, NewSessionRequest};
@@ -87,28 +87,6 @@ pub(super) fn execute(
                 CommandResult::WorkspaceResolved { cwd, status }
             });
         }
-        AgentCommand::Chat(ChatCommand::Join(params)) => {
-            let session_id = params.session_id.clone();
-            submit_request(handle, requests, params, move |result| CommandResult::Chat {
-                session_id,
-                reply: ChatReply::Joined(result),
-            });
-        }
-        AgentCommand::Chat(ChatCommand::Post(params)) => {
-            let (session_id, key) = (params.session_id.clone(), params.key.clone());
-            submit_request(handle, requests, params, move |result| CommandResult::Chat {
-                session_id,
-                reply: ChatReply::Posted { key, result },
-            });
-        }
-        AgentCommand::Chat(ChatCommand::History(params)) => {
-            let session_id = params.session_id.clone();
-            submit_request(handle, requests, params, move |result| CommandResult::Chat {
-                session_id,
-                reply: ChatReply::History(result),
-            });
-        }
-        AgentCommand::Chat(ChatCommand::Read(params)) => return Some(CommandResult::Notified(handle.notify(params))),
         AgentCommand::ResolveComment(params) => {
             submit_request(handle, requests, params, |result| CommandResult::Notified(result.map(|_| ())));
         }

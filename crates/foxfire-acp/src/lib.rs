@@ -5,8 +5,6 @@ pub mod aether;
 #[cfg(feature = "protocol")]
 pub mod artifact;
 pub mod artifact_review;
-#[cfg(feature = "protocol")]
-pub mod chat;
 pub mod config_option_id;
 #[cfg(feature = "protocol")]
 pub mod content;
@@ -15,6 +13,7 @@ pub mod conversation;
 pub mod display_meta;
 #[cfg(feature = "protocol")]
 pub mod enqueue_prompt;
+#[cfg(feature = "protocol")]
 pub mod mcp_status;
 mod meta;
 pub mod reasoning;

@@ -17,7 +17,6 @@ Utilities for the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP
 ## Key Types
 
 - **`aether`** -- The `_aether/*` requests and notifications, `AetherCapabilities`, and the `_meta` Aether reads and writes
-- **`chat`** -- Request, notification and metadata types for `_foxfire/channel_*`
 - **`enqueue_prompt`** -- The `_foxfire/enqueue_prompt` request and the capability that offers it
 - **`artifact`** -- The `_foxfire/artifact` announcement and `_foxfire/artifact_fetch` request for what an agent shows inline, and the content they name; `foxfire-artifacts` serves, fetches and keeps it
 - **`artifact::comment`** -- Comments pinned to an artifact's page as prompts carry them, the threads `_foxfire/artifact` carries on each artifact, and `_foxfire/artifact_comment_resolve`
@@ -32,7 +31,7 @@ Utilities for the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP
 
 | Feature | Description | Default |
 |---------|-------------|---------|
-| `protocol` | The `aether`, `chat`, `artifact` and `enqueue_prompt` extension messages and `content` helpers, built on `agent-client-protocol` | via `client` |
+| `protocol` | The `aether`, `artifact` and `enqueue_prompt` extension messages and `content` helpers, built on `agent-client-protocol` | via `client` |
 | `client` | ACP client and conversation model (for UIs connecting to agents); enables `protocol` | yes |
 | `websocket` | Message-oriented WebSocket transport; enables `client` | no |
 | `testing` | Public in-memory ACP test peers and transport helpers (enables `client`) | no |

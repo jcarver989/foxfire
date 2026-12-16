@@ -5,7 +5,6 @@ use crate::aether::{
     WorkspaceStatusPayload, WorkspaceStatusResponse,
 };
 use crate::artifact_review::{ArtifactReviewDecision, ArtifactReviewElicitationMeta};
-use crate::chat::{ChatChannelJoinParams, ChatChannelJoinResponse, FoxfireCapabilities, FoxfireMeta};
 use crate::client::replay_complete;
 use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
@@ -43,7 +42,6 @@ pub struct FakeAgent {
     login_methods: Vec<String>,
     signed_in: bool,
     auth_status: Option<AuthStatusResponse>,
-    chat: Option<ChatChannelJoinResponse>,
     config_options: Vec<SessionConfigOption>,
     workspace_statuses: HashMap<String, WorkspaceStatusResponse>,
     session_cwds: HashMap<String, std::path::PathBuf>,
@@ -111,7 +109,6 @@ impl Default for FakeAgent {
             login_methods: Vec::new(),
             signed_in: true,
             auth_status: None,
-            chat: None,
             config_options: Vec::new(),
             workspace_statuses: HashMap::new(),
             session_cwds: HashMap::new(),
@@ -175,14 +172,6 @@ impl FakeAgent {
         self.initialize.capabilities = capabilities;
         self
     }
-    /// Serves every client `channel`, as a relay does.
-    pub fn chat(mut self, channel: ChatChannelJoinResponse) -> Self {
-        let session = self.initialize.capabilities.session.take().unwrap_or_default();
-        self.initialize.capabilities.session = Some(session.meta(Some(FoxfireCapabilities { chat: true }.to_meta())));
-        self.chat = Some(channel);
-        self
-    }
-
     pub fn mcp_http(self) -> Self {
         self.mcp(|mcp| mcp.http(McpHttpCapabilities::new()))
     }
@@ -576,10 +565,6 @@ impl HandleDispatchFrom<Client> for FakeAgent {
                 self.answer_extension(advertised, request, responder, |request| {
                     self.workspace_status_of(&request.session_id)
                 })
-            })
-            .await
-            .if_request(async |request: ChatChannelJoinParams, responder| {
-                self.answer_scripted(request, responder, |_| self.chat.clone())
             })
             .await
             .if_request(async |request: AuthStatusRequest, responder| {

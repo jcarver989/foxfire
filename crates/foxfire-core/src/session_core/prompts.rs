@@ -6,7 +6,6 @@ use crate::composer::submission::Submission;
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::aether::PromptSearchParams;
 use foxfire_acp::artifact::comment::ArtifactComment;
-use foxfire_acp::chat::{FoxfireMeta, PromptMeta};
 use std::mem::take;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,10 +114,9 @@ impl SessionCore {
         let (skills, text) = self.invoked_skills(&submission.text);
         let skills = skills.into_iter().map(|name| acp::ContentBlock::Skill(acp::SkillReference::new(name)));
         let text = (!text.trim().is_empty()).then(|| acp::ContentBlock::from(text));
-        let quoted = self.chat.as_ref().and_then(|chat| chat.quote(&submission.sources));
         let comments = submission.comments.iter().map(ArtifactComment::to_block);
         let links = submission.links.iter().cloned().map(acp::ContentBlock::ResourceLink);
-        let content = skills.chain(text).chain(quoted).chain(comments).chain(attachments).chain(links).collect();
+        let content = skills.chain(text).chain(comments).chain(attachments).chain(links).collect();
         self.send_prompt(origin, submission, content, acp::IdempotencyKey::generate());
     }
 
@@ -150,11 +148,8 @@ impl SessionCore {
         idempotency_key: acp::IdempotencyKey,
     ) {
         let request_id = RequestId::next();
-        let mut request = acp::PromptRequest::new(self.session_id().clone(), content.clone())
+        let request = acp::PromptRequest::new(self.session_id().clone(), content.clone())
             .idempotency_key(idempotency_key.clone());
-        if !submission.sources.is_empty() {
-            request = request.meta(PromptMeta { sources: submission.sources.clone() }.to_meta());
-        }
         self.dispatch(AgentCommand::Prompt { request_id, request });
         self.queued_prompts.push(QueuedPrompt { request_id, origin, submission, content, idempotency_key });
     }

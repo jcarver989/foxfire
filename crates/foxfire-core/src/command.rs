@@ -14,10 +14,6 @@ use foxfire_acp::aether::{
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
-use foxfire_acp::chat::{
-    ChatChannelHistoryParams, ChatChannelJoinParams, ChatChannelJoinResponse, ChatChannelPage, ChatChannelPostParams,
-    ChatChannelPostResponse, ChatChannelReadParams,
-};
 use foxfire_acp::client::AcpClientError;
 use foxfire_acp::conversation::ConversationId;
 use foxfire_artifacts::client::{LoadError, Loaded};
@@ -59,16 +55,7 @@ pub enum AgentCommand {
     ListWorkspaces { session_id: SessionId },
     MoveWorkspace { session_id: SessionId, target: WorkspaceMoveTarget },
     FetchWorkspaceStatus { session_id: SessionId, cwd: PathBuf },
-    Chat(ChatCommand),
     ResolveComment(ResolveCommentParams),
-}
-
-#[derive(Debug, Clone)]
-pub enum ChatCommand {
-    Join(ChatChannelJoinParams),
-    Post(ChatChannelPostParams),
-    History(ChatChannelHistoryParams),
-    Read(ChatChannelReadParams),
 }
 
 #[derive(Debug, Clone)]
@@ -132,18 +119,7 @@ pub enum CommandResult {
         id: ArtifactId,
         result: Result<ArtifactContent, LoadError>,
     },
-    Chat {
-        session_id: SessionId,
-        reply: ChatReply,
-    },
     Reply(Option<RequestId>, Reply),
-}
-
-#[derive(Debug)]
-pub enum ChatReply {
-    Joined(Result<ChatChannelJoinResponse, AcpClientError>),
-    Posted { key: String, result: Result<ChatChannelPostResponse, AcpClientError> },
-    History(Result<ChatChannelPage, AcpClientError>),
 }
 
 #[derive(Debug)]

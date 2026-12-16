@@ -1,9 +1,7 @@
 mod acp_reducer;
-mod chat;
 mod prompts;
 mod transitions;
 
-pub use chat::{ChatChannel, Earlier, PendingPost};
 pub use prompts::{QueuedPrompt, prompt_suggestion_text};
 
 use crate::command::{AgentCommand, Command, CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource};
@@ -18,7 +16,6 @@ use clankerdiff_core::{BaseHealth, BaseSelection};
 use foxfire_acp::aether::WorkspaceEntry;
 use foxfire_acp::artifact::ArtifactId;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
-use foxfire_acp::chat::{FoxfireCapabilities, Participant};
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{Conversation, NoticeLevel};
 use serde::{Deserialize, Serialize};
@@ -43,8 +40,6 @@ pub struct SessionCore {
     git_review: GitReview,
     artifact_loads: Vec<(ArtifactId, Option<RequestId>)>,
     prompt_search: PromptSearchState,
-    me: Option<Participant>,
-    chat: Option<ChatChannel>,
     effects: Vec<Effect>,
 }
 
@@ -54,7 +49,6 @@ pub struct SessionCoreConfig {
     pub working_dir: PathBuf,
     pub workspace_status: WorkspaceStatus,
     pub workspace_access: WorkspaceAccess,
-    pub participant: Option<Participant>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -102,9 +96,7 @@ pub enum ForegroundOperation {
 impl SessionCore {
     pub fn new(config: SessionCoreConfig) -> Self {
         let conversation = Conversation::new(config.session_response.session_id.clone());
-        let chats = FoxfireCapabilities::of(&config.initialize_response.capabilities).chat;
-        let me = config.participant.clone().filter(|_| chats);
-        let mut core = Self {
+        Self {
             session: SessionModel::from_config(config),
             conversation,
             available_commands: Vec::new(),
@@ -116,12 +108,8 @@ impl SessionCore {
             git_review: GitReview::Closed,
             artifact_loads: Vec::new(),
             prompt_search: PromptSearchState::default(),
-            me,
-            chat: None,
             effects: Vec::new(),
-        };
-        core.join_chat();
-        core
+        }
     }
 
     pub fn session(&self) -> &SessionModel {
@@ -368,11 +356,6 @@ impl SessionCore {
             CommandResult::ElicitationWithdrawn(request) => {
                 if self.elicitation.as_ref().is_some_and(|pending| pending.request_id == request) {
                     self.dismiss_elicitation();
-                }
-            }
-            CommandResult::Chat { session_id, reply } => {
-                if let Some(chat) = self.chat.as_mut().filter(|_| session_id == *self.conversation.session_id()) {
-                    chat.on_reply(reply);
                 }
             }
             CommandResult::ArtifactLoaded { id, result } => {
