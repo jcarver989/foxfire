@@ -1,13 +1,13 @@
 use crate::support::{RelayBuilder, SESSION, TestError, participant, prompt, resume, until};
 use agent_client_protocol::v2::schema::{
-    CloseSessionRequest, ContentBlock, EmbeddedResource, EmbeddedResourceResource, NewSessionRequest, PromptRequest,
-    PromptResponse, ResumeSessionRequest,
+    CloseSessionRequest, ContentBlock, EmbeddedResource, EmbeddedResourceResource, IdempotencyKey, NewSessionRequest,
+    PromptRequest, PromptResponse, ResumeSessionRequest,
 };
 use agent_client_protocol::{Error, ErrorCode, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
 use foxfire_acp::chat::{
     CHAT_MESSAGES_URI, ChatChannelEvent, ChatChannelHistoryFrom, ChatChannelHistoryParams, ChatChannelJoinParams,
     ChatChannelJoinResponse, ChatChannelPage, ChatChannelPostParams, ChatChannelReadParams, ChatMessage,
-    ChatMessageKind, FoxfireCapabilities, FoxfireMeta, Participant, PromptMeta,
+    ChatMessageKind, EnqueuePromptParams, FoxfireCapabilities, FoxfireMeta, Participant, PromptMeta,
 };
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent};
 use foxfire_acp::testing::{FakeAgent, run_local};
@@ -104,7 +104,11 @@ fn a_prompt_is_recorded_with_its_author_and_sources() -> Result<(), TestError> {
         let received = relay.agent.prompt.recv().await.ok_or(TestError::Closed)?;
         assert_eq!(received.meta.map(Value::Object), Some(json!({ "other": true })));
 
-        maya.handle.request(prompt("again").meta(PromptMeta { sources: vec![source.seq] }.to_meta())).await?;
+        let again = prompt("again").meta(PromptMeta { sources: vec![source.seq] }.to_meta());
+        maya.handle.request(EnqueuePromptParams(again)).await?;
+        let asked = next_message(&mut theo).await?;
+        assert_eq!(asked.author, "maya");
+        assert_eq!(asked.sources(), [source.seq]);
         let received = relay.agent.prompt.recv().await.ok_or(TestError::Closed)?;
         assert_eq!(received.meta, None);
         Ok(())
@@ -152,12 +156,18 @@ fn a_prompt_accepted_after_the_relay_moved_on_is_kept_in_its_own_channel() -> Re
 }
 
 #[test]
-fn a_prompt_the_agent_refuses_is_not_recorded() -> Result<(), TestError> {
+fn a_rejection_neither_records_the_prompt_nor_reserves_its_key() -> Result<(), TestError> {
     run_local(async {
-        let relay = RelayBuilder::new(FakeAgent::new(SESSION)).chat().build().await?;
+        let mut relay = RelayBuilder::new(FakeAgent::new(SESSION)).chat().build().await?;
         let maya = relay.member("maya").await?;
         relay.agent.turns.refuse(Error::invalid_params());
+        let submission = EnqueuePromptParams(prompt("later").idempotency_key(IdempotencyKey::generate()));
+        maya.handle.request(submission.clone()).await?;
         assert!(maya.handle.request(prompt("do it")).await.is_err());
+        maya.handle.request(submission.clone()).await?;
+        for expected in [submission.0.clone(), prompt("do it"), submission.0] {
+            assert_eq!(relay.agent.prompt.recv().await, Some(expected));
+        }
         assert_eq!(join(&maya).await?.page.messages, []);
         Ok(())
     })

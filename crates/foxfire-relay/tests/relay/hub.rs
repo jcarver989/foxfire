@@ -1,13 +1,14 @@
 use crate::support::{RelayBuilder, SESSION, TestError, live_session, prompt, resume, transcript, until};
 use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
-    CloseSessionRequest, CloseSessionResponse, ContentBlock, NewSessionRequest, NewSessionResponse, PromptRequest,
-    ResumeSessionRequest, ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionUpdate,
+    CloseSessionRequest, CloseSessionResponse, ContentBlock, IdempotencyKey, NewSessionRequest, NewSessionResponse,
+    PromptRequest, ResumeSessionRequest, ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionUpdate,
     SetSessionConfigOptionRequest, StopReason, UpdateSessionNotification,
 };
 use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::artifact::comment::{ArtifactComment, CommentStatus, ResolveCommentParams};
 use foxfire_acp::artifact::{ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse, ArtifactSet};
+use foxfire_acp::chat::{EnqueuePromptParams, FoxfirePromptCapabilities};
 use foxfire_acp::client::{AcpClient, AcpEvent};
 use foxfire_acp::testing::{FakeAgent, idle_notification, message_chunk, model_select, pricing_comment, run_local};
 use serde_json::json;
@@ -267,6 +268,7 @@ fn the_live_session_outlives_its_last_client() -> Result<(), TestError> {
 
         let mut second = relay.client().await?;
         assert_eq!(live_session(&second), Some(SESSION.into()));
+        assert!(second.handle.request(EnqueuePromptParams(prompt("closed"))).await.is_err());
         let joined = second.handle.request(NewSessionRequest::new(relay.cwd())).await?;
         assert_eq!(joined.session_id, SESSION.into());
         assert_eq!(transcript(&mut second).await?, ["from before"]);
@@ -286,7 +288,7 @@ fn a_client_joining_while_the_session_closes_waits_to_resume_it() -> Result<(), 
         let closing = spawn_local(first.handle.request(CloseSessionRequest::new(SESSION)));
         let (_, responder) = relay.agent.held::<CloseSessionRequest>().recv().await.ok_or(TestError::Closed)?;
         let joining = spawn_local(second.handle.request(resume(&relay.cwd(), true)));
-        relay.settle(&second).await?;
+        assert!(second.handle.request(EnqueuePromptParams(prompt("closing"))).await.is_err());
         first.handle.request(SetSessionConfigOptionRequest::new(SESSION, "model", "smart")).await?;
         assert!(relay.agent.resume.try_recv().is_err(), "the agent would close the session the client had joined");
 
@@ -361,7 +363,21 @@ fn a_session_that_cannot_be_found_stops_being_live() -> Result<(), TestError> {
 }
 
 #[test]
-fn a_prompt_sent_during_another_clients_turn_reaches_the_agent() -> Result<(), TestError> {
+fn invalid_enqueues_never_reach_the_agent() -> Result<(), TestError> {
+    run_local(async {
+        let mut relay = RelayBuilder::new(FakeAgent::new(SESSION)).build().await?;
+        let client = relay.creator().await?;
+        let submit = |request| client.handle.request(EnqueuePromptParams(request));
+        assert!(submit(PromptRequest::new(SESSION, vec![])).await.is_err());
+        assert!(submit(PromptRequest::new("other", vec!["no".into()])).await.is_err());
+        submit(prompt("valid")).await?;
+        assert_eq!(relay.agent.prompt.recv().await, Some(prompt("valid")));
+        Ok(())
+    })
+}
+
+#[test]
+fn only_enqueues_return_before_the_busy_agent_inserts_the_prompts() -> Result<(), TestError> {
     run_local(async {
         let mut relay = RelayBuilder::new(FakeAgent::new(SESSION)).build().await?;
         let mut first = relay.creator().await?;
@@ -370,13 +386,29 @@ fn a_prompt_sent_during_another_clients_turn_reaches_the_agent() -> Result<(), T
         assert!(relay.agent.prompt.recv().await.is_some());
 
         let steering = spawn_local(second.handle.request(prompt("stop")));
-        assert!(relay.agent.prompt.recv().await.is_some_and(|steered| steered.prompt == prompt("stop").prompt));
+        assert_eq!(relay.agent.prompt.recv().await, Some(prompt("stop")));
+
+        let sender = relay.client().await?;
+        assert!(FoxfirePromptCapabilities::of(&sender.initialize_response.capabilities).enqueue_prompt);
+        let check = EnqueuePromptParams(prompt("check").idempotency_key(IdempotencyKey::generate()));
+        sender.handle.request(check.clone()).await?;
+        sender.handle.disconnect().await;
+        let retry = relay.client().await?;
+        retry.handle.request(check.clone()).await?;
+        retry.handle.request(EnqueuePromptParams(prompt("report"))).await?;
+        retry.handle.disconnect().await;
+
+        assert_eq!(relay.agent.prompt.recv().await, Some(check.0));
+        assert_eq!(relay.agent.prompt.recv().await, Some(prompt("report")));
+        assert!(!steering.is_finished(), "session/prompt still waits for insertion");
+
         relay.agent.turns.insert_waiting();
         steering.await.map_err(std::io::Error::other)??;
         relay.agent.turns.reply("stopping");
         relay.agent.turns.end(StopReason::EndTurn);
-        assert_eq!(transcript(&mut first).await?, ["hello", "stop", "stopping"]);
-        assert_eq!(transcript(&mut second).await?, ["hello", "stop", "stopping"]);
+        let expected = ["hello", "stop", "check", "report", "stopping"];
+        assert_eq!(transcript(&mut first).await?, expected);
+        assert_eq!(transcript(&mut second).await?, expected);
         Ok(())
     })
 }
@@ -393,6 +425,8 @@ fn a_restarted_relay_adopts_the_most_recent_session() -> Result<(), TestError> {
             .await?;
         let mut client = relay.client().await?;
         assert_eq!(live_session(&client), Some("newest".into()));
+        let saved = EnqueuePromptParams(PromptRequest::new("newest", vec!["saved".into()]));
+        assert!(client.handle.request(saved).await.is_err());
         assert!(relay.agent.resume.try_recv().is_err(), "the session is resumed once a client joins it");
 
         let joined = client.handle.request(NewSessionRequest::new(relay.cwd())).await?;

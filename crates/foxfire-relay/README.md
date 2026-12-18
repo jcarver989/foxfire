@@ -6,7 +6,7 @@ foxfire-relay runs an [ACP](https://agentclientprotocol.com/) agent over stdio a
 foxfire-relay --listen 0.0.0.0:7777 --cwd /workspace -- my-agent acp
 ```
 
-The agent must support ACP v2. The relay exits if the agent negotiates a different version.
+Clients use ACP v2. The relay also adapts agents that negotiate ACP v1.
 
 The relay does not authenticate clients. Run it only on a network that restricts access, such as a sandbox behind an authenticated proxy.
 
@@ -36,6 +36,39 @@ The first session a client opens becomes the relay's live session, and it stays 
 - A client may resume a different session, which then becomes the live one, only while no other client is using the current one.
 - When the relay starts, it adopts the workspace's most recently updated session as the live one and resumes it once a client joins.
 - If the agent no longer knows the live session, the client that tried to join gets the agent's error, and the next one to open a session creates a new one.
+
+## Enqueue a prompt
+
+Use `_foxfire/enqueue_prompt` to submit a prompt to an open session without joining it or loading its history. After `initialize`, check that `result.capabilities.session.prompt._meta.foxfire.enqueuePrompt` is `true`.
+
+```jsonl
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":2,"info":{"name":"sender","version":"1"},"capabilities":{}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2,"info":{"name":"agent","version":"1"},"capabilities":{"session":{"prompt":{"_meta":{"foxfire":{"enqueuePrompt":true}}}}}}}
+```
+
+Send the same parameters as [`session/prompt`](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle). You can disconnect when the relay returns `{}`. Use `session/prompt` instead if you need confirmation that the agent inserted the message.
+
+```jsonl
+{"jsonrpc":"2.0","id":2,"method":"_foxfire/enqueue_prompt","params":{"sessionId":"sess_1","idempotencyKey":"3836533d-646b-48bb-976f-e82b929d2563","prompt":[{"type":"text","text":"Check the tests"}]}}
+{"jsonrpc":"2.0","id":2,"result":{}}
+```
+
+The relay returns an error if it cannot accept the prompt:
+
+```jsonl
+{"jsonrpc":"2.0","id":2,"error":{"code":-32600,"message":"Invalid request","data":"initialize before enqueueing a prompt"}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Invalid params","data":"sessionId and prompt must not be empty"}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32002,"message":"Resource not found","data":{"sessionId":"sess_1"}}}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"Internal error","data":"agent unavailable"}}
+```
+
+The relay logs later failures to stderr. Pending prompts can be lost if the relay exits. If you lose the response, do not retry automatically. The relay deduplicates pending requests by session and `idempotencyKey`. After insertion, [retry protection](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#retrying-a-prompt) depends on the agent. ACP v1 does not support it.
+
+Run the [Python example](examples/enqueue_prompt.py) with `websockets` installed:
+
+```sh
+python examples/enqueue_prompt.py ws://127.0.0.1:7777/ sess_1 'Check the tests'
+```
 
 ## Chat channels
 

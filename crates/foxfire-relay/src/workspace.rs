@@ -39,8 +39,8 @@ impl Workspace {
         let mut capabilities = AetherCapabilities::of(&response.capabilities);
         capabilities.git_diff = self.diff.is_some();
         capabilities.workspace_status = true;
-        wire::advertise(&mut response, capabilities.to_meta());
-        response.meta = Some(wire::merge(response.meta.take(), remote.to_meta()));
+        wire::merge(&mut response.capabilities.session.get_or_insert_default().meta, capabilities.to_meta());
+        wire::merge(&mut response.meta, remote.to_meta());
         response
     }
 
