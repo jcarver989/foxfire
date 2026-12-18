@@ -1,19 +1,11 @@
 use crate::hub::ClientId;
 use crate::wire;
-use agent_client_protocol::v2::schema::{ContentBlock, Meta, SessionId};
+use agent_client_protocol::v2::schema::SessionId;
 use agent_client_protocol::{Error, RawJsonRpcParams, RawJsonRpcRequest};
-use foxfire_acp::chat::{
-    ClientMeta, FOXFIRE_META_NAMESPACE, FoxfireCapabilities, FoxfireMeta, Participant, PromptMeta,
-};
-use foxfire_chat::{Ask, ChatChannels, ChatError, Delivery};
-use serde_json::{Map, Value, json};
+use foxfire_acp::chat::{ClientMeta, FOXFIRE_META_NAMESPACE, FoxfireMeta, Participant, PromptMeta};
+use foxfire_chat::{Ask, ChatChannels, ChatError};
+use serde_json::Value;
 use std::path::PathBuf;
-
-pub(crate) struct Caller<'a> {
-    pub(crate) client: ClientId,
-    pub(crate) participant: Option<&'a Participant>,
-    pub(crate) watching: bool,
-}
 
 const MAX_IDENTITY_BYTES: usize = 256;
 
@@ -22,40 +14,6 @@ pub(crate) fn open(directory: PathBuf) -> Option<ChatChannels<ClientId>> {
     ChatChannels::open(directory)
         .inspect_err(|error| tracing::warn!(%error, path, "serving no chat, as its directory cannot be used"))
         .ok()
-}
-
-pub(crate) fn capabilities() -> Meta {
-    FoxfireCapabilities { chat: true }.to_meta()
-}
-
-pub(crate) fn answer(
-    chat_channels: &mut ChatChannels<ClientId>,
-    caller: &Caller<'_>,
-    method: &str,
-    params: Option<RawJsonRpcParams>,
-) -> Result<(Value, Vec<Delivery<ClientId>>), Error> {
-    match method {
-        "_foxfire/channel_join" => {
-            let params = wire::parse(params)?;
-            let Some(participant) = caller.participant else {
-                return Err(Error::invalid_request().data("the client did not say who is using it"));
-            };
-            if !caller.watching {
-                return Err(Error::invalid_request().data("open the session before joining its channel"));
-            }
-            let joined = chat_channels.join(caller.client, participant, &params);
-            joined.map(|(response, deliveries)| (json!(response), deliveries)).map_err(|error| refusal(&error))
-        }
-        "_foxfire/channel_post" => {
-            let posted = chat_channels.post(caller.client, wire::parse(params)?);
-            posted.map(|(response, deliveries)| (json!(response), deliveries)).map_err(|error| refusal(&error))
-        }
-        "_foxfire/channel_history" => {
-            let page = chat_channels.history(caller.client, &wire::parse(params)?);
-            page.map(|page| (json!(page), Vec::new())).map_err(|error| refusal(&error))
-        }
-        _ => Err(Error::method_not_found()),
-    }
 }
 
 pub(crate) fn refusal(error: &ChatError) -> Error {
@@ -79,30 +37,17 @@ pub(crate) fn introduced(request: &RawJsonRpcRequest) -> Option<Participant> {
 }
 
 pub(crate) fn take_ask(request: &mut RawJsonRpcRequest, session: String, author: Option<Participant>) -> Option<Ask> {
-    let Some(RawJsonRpcParams::Object(params)) = &mut request.params else {
-        return None;
-    };
-    let PromptMeta { sources } = take_prompt_meta(params);
-    Some(Ask { session_id: SessionId::new(session), author: author?, body: prompt_text(params), sources })
-}
-
-fn take_prompt_meta(params: &mut Map<String, Value>) -> PromptMeta {
-    let Some(Value::Object(meta)) = params.get_mut("_meta") else {
-        return PromptMeta::default();
-    };
-    let taken = PromptMeta::from_meta(Some(meta));
-    if meta.remove(FOXFIRE_META_NAMESPACE).is_some() && meta.is_empty() {
+    let RawJsonRpcParams::Object(params) = request.params.as_mut()? else { return None };
+    let meta = params.get_mut("_meta").and_then(Value::as_object_mut);
+    let PromptMeta { sources } = PromptMeta::from_meta(meta.as_deref());
+    if let Some(meta) = meta
+        && meta.remove(FOXFIRE_META_NAMESPACE).is_some()
+        && meta.is_empty()
+    {
         params.remove("_meta");
     }
-    taken
-}
-
-fn prompt_text(params: &Map<String, Value>) -> String {
-    let blocks =
-        params.get("prompt").cloned().and_then(|prompt| serde_json::from_value::<Vec<ContentBlock>>(prompt).ok());
-    let texts = blocks.into_iter().flatten().filter_map(|block| match block {
-        ContentBlock::Text(text) => Some(text.text),
-        _ => None,
-    });
-    texts.collect::<Vec<_>>().join("\n")
+    let author = author?;
+    let texts =
+        params.get("prompt")?.as_array()?.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str());
+    Some(Ask { session_id: SessionId::new(session), author, body: texts.collect::<Vec<_>>().join("\n"), sources })
 }

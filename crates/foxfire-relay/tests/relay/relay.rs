@@ -1,6 +1,7 @@
-use crate::support::{RelayBuilder, TestError, TestRelay, until};
+use crate::support::{RelayBuilder, SESSION, TestError, TestRelay, prompt, until};
 use agent_client_protocol::Error;
-use agent_client_protocol::v2::schema::{NewSessionRequest, NewSessionResponse};
+use agent_client_protocol::v2::schema::{NewSessionRequest, NewSessionResponse, PromptRequest};
+use foxfire_acp::chat::EnqueuePromptParams;
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::testing::{FakeAgent, run_local};
 use foxfire_relay::RelayError;
@@ -9,8 +10,10 @@ use tokio::process::{Child, Command};
 #[test]
 fn the_relay_disconnects_every_client_and_stops_when_the_agent_exits() -> Result<(), TestError> {
     run_local(async {
-        let mut relay = RelayBuilder::new(FakeAgent::default()).build().await?;
-        let mut clients = [relay.client().await?, relay.client().await?];
+        let mut relay = RelayBuilder::new(FakeAgent::new(SESSION).hold::<PromptRequest>()).build().await?;
+        let mut clients = [relay.creator().await?, relay.client().await?];
+        clients[1].handle.request(EnqueuePromptParams(prompt("pending"))).await?;
+        relay.agent.prompt.recv().await.ok_or(TestError::Closed)?;
 
         relay.stop_agent().await;
 

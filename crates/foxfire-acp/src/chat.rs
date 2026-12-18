@@ -1,4 +1,4 @@
-use agent_client_protocol::v2::schema::{AgentCapabilities, MessageId, Meta, SessionId};
+use agent_client_protocol::v2::schema::{AgentCapabilities, MessageId, Meta, PromptRequest, SessionId};
 use agent_client_protocol::{JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,30 @@ impl FoxfireCapabilities {
         Self::from_meta(capabilities.session.as_ref().and_then(|session| session.meta.as_ref()))
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FoxfirePromptCapabilities {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enqueue_prompt: bool,
+}
+
+impl FoxfireMeta for FoxfirePromptCapabilities {}
+
+impl FoxfirePromptCapabilities {
+    pub fn of(capabilities: &AgentCapabilities) -> Self {
+        let prompt = capabilities.session.as_ref().and_then(|session| session.prompt.as_ref());
+        Self::from_meta(prompt.and_then(|prompt| prompt.meta.as_ref()))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonRpcRequest)]
+#[request(method = "_foxfire/enqueue_prompt", response = EnqueuePromptResponse)]
+#[serde(transparent)]
+pub struct EnqueuePromptParams(pub PromptRequest);
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonRpcResponse)]
+pub struct EnqueuePromptResponse {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]

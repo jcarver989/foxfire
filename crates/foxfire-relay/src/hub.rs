@@ -1,8 +1,10 @@
-use crate::chat::{self, Caller};
+use crate::chat;
 use crate::events::Activity;
 use crate::wire::{self, field, session_of};
 use crate::workspace::{DiffBridge, Workspace};
-use agent_client_protocol::v2::schema::{InitializeResponse, ReplayFrom, ReplayFromStart, SessionId};
+use agent_client_protocol::v2::schema::{
+    Error as SessionError, IdempotencyKey, InitializeResponse, ReplayFrom, ReplayFromStart, SessionId,
+};
 use agent_client_protocol::{
     Error, ErrorCode, JsonRpcMessage, RawJsonRpcId, RawJsonRpcMessage, RawJsonRpcNotification, RawJsonRpcParams,
     RawJsonRpcRequest, RawJsonRpcResponse, TransportFrame,
@@ -10,7 +12,10 @@ use agent_client_protocol::{
 use foxfire_acp::aether::{GitDiffCommandPayload, RemoteServerInfo};
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactFetchParams, ArtifactPayload};
-use foxfire_acp::chat::{FOXFIRE_METHOD_PREFIX, Participant};
+use foxfire_acp::chat::{
+    EnqueuePromptParams, EnqueuePromptResponse, FOXFIRE_METHOD_PREFIX, FoxfireCapabilities, FoxfireMeta,
+    FoxfirePromptCapabilities, Participant,
+};
 use foxfire_acp::client::replay_complete;
 use foxfire_chat::{Ask, ChatChannels, Delivery};
 use futures::StreamExt;
@@ -41,6 +46,7 @@ pub(crate) struct Hub {
     sessions: HashMap<String, Session>,
     session_parents: HashMap<String, String>,
     forwarded_client_requests: HashMap<i64, ForwardedClientRequest>,
+    enqueued: HashMap<i64, EnqueuedPrompt>,
     waiting_opens: VecDeque<WaitingOpen>,
     pending_agent_requests: HashMap<i64, PendingAgentRequest>,
     next_request_id: i64,
@@ -61,6 +67,7 @@ struct Client {
 
 #[derive(Default)]
 struct Session {
+    open_upstream: bool,
     subscribers: BTreeSet<ClientId>,
     history: Vec<TransportFrame>,
 }
@@ -69,6 +76,12 @@ struct ForwardedClientRequest {
     client: ClientId,
     id: RawJsonRpcId,
     kind: ClientRequestKind,
+}
+
+struct EnqueuedPrompt {
+    session: SessionId,
+    key: Option<IdempotencyKey>,
+    ask: Option<Ask>,
 }
 
 struct WaitingOpen {
@@ -82,7 +95,7 @@ enum ClientRequestKind {
     ResumeSession { session: LiveSession, answers_new: bool, replays: bool },
     CloseSession(String),
     SetSessionConfigOption(String),
-    Prompt(Ask),
+    Prompt(Option<Ask>),
 }
 
 struct PendingAgentRequest {
@@ -112,6 +125,7 @@ impl Hub {
             sessions: HashMap::new(),
             session_parents: HashMap::new(),
             forwarded_client_requests: HashMap::new(),
+            enqueued: HashMap::new(),
             waiting_opens: VecDeque::new(),
             pending_agent_requests: HashMap::new(),
             next_request_id: 1,
@@ -126,12 +140,15 @@ impl Hub {
         loop {
             tokio::select! {
                 frame = from_agent.next() => {
-                    let Some(frame) = frame else { return };
+                    let Some(frame) = frame else { break };
                     self.on_agent_frame(frame);
                 }
                 Some(event) = events.recv() => self.on_client_event(event),
             }
             self.report_activity();
+        }
+        for (id, prompt) in self.enqueued {
+            tracing::warn!(id, session = %prompt.session, "agent disconnected before answering an enqueued prompt");
         }
     }
 
@@ -172,9 +189,10 @@ impl Hub {
                     connected.participant = chat::introduced(&request);
                 }
                 let mut advertised = self.workspace.advertise(self.initialize.clone(), &self.remote_info());
-                if self.chat.is_some() {
-                    wire::advertise(&mut advertised, chat::capabilities());
-                }
+                let session = advertised.capabilities.session.get_or_insert_default();
+                wire::merge(&mut session.meta, FoxfireCapabilities { chat: self.chat.is_some() }.to_meta());
+                let prompt = session.prompt.get_or_insert_default();
+                wire::merge(&mut prompt.meta, FoxfirePromptCapabilities { enqueue_prompt: true }.to_meta());
                 self.send_to_client(client, wire::result(request.id, advertised));
             }
             ("session/new", _) | ("session/resume", Some(_)) => {
@@ -199,10 +217,8 @@ impl Hub {
                 self.send_to_client(client, wire::result(request.id, preview));
             }
             ("session/prompt", Some(session)) => {
-                let author = self.clients.get(&client).and_then(|connected| connected.participant.clone());
-                let ask = chat::take_ask(&mut request, session, author);
-                let kind = ask.map_or(ClientRequestKind::Other, ClientRequestKind::Prompt);
-                self.forward_client_request(client, request, kind);
+                let ask = chat::take_ask(&mut request, session, self.clients[&client].participant.clone());
+                self.forward_client_request(client, request, ClientRequestKind::Prompt(ask));
             }
             (method, Some(_))
                 if ArtifactFetchParams::matches_method(method) || ResolveCommentParams::matches_method(method) =>
@@ -210,33 +226,71 @@ impl Hub {
                 self.forward_client_request(client, request, ClientRequestKind::Other);
             }
             (method, session) if method.starts_with(FOXFIRE_METHOD_PREFIX) => {
-                let RawJsonRpcRequest { id, method, params } = request;
-                let frame = match self.answer_chat(client, &method, params, &session.unwrap_or_default()) {
-                    Ok(answer) => wire::result(id, answer),
-                    Err(error) => wire::failure(id, error),
-                };
-                self.send_to_client(client, frame);
+                let id = request.id.clone();
+                let result = self.answer_foxfire(client, request, session.unwrap_or_default());
+                self.send_to_client(client, wire::response(id, result));
             }
             _ => self.forward_client_request(client, request, ClientRequestKind::Other),
         }
     }
 
-    fn answer_chat(
+    fn enqueue(&mut self, client: ClientId, mut request: RawJsonRpcRequest, session: String) -> Result<Value, Error> {
+        let connected = &self.clients[&client];
+        if !connected.initialized {
+            return Err(Error::invalid_request().data("initialize before enqueueing a prompt"));
+        }
+        let caps = self.initialize.capabilities.session.as_ref().and_then(|s| s.prompt.as_ref());
+        let prompt = wire::parse_prompt(request.params.as_ref(), caps)?;
+        let closing = self
+            .forwarded_client_requests
+            .values()
+            .any(|r| matches!(&r.kind, ClientRequestKind::CloseSession(id) if id == &session));
+        if closing || !self.is_live(&session) || !self.sessions.get(&session).is_some_and(|s| s.open_upstream) {
+            return Err(SessionError::session_not_found(prompt.session_id).into());
+        }
+        if self.agent.is_closed() {
+            return Err(Error::internal_error().data("agent unavailable"));
+        }
+        let key = prompt.idempotency_key;
+        let retry = key.is_some() && self.enqueued.values().any(|p| p.session == prompt.session_id && p.key == key);
+        if !retry {
+            let ask = chat::take_ask(&mut request, session, connected.participant.clone());
+            request.method = "session/prompt".into();
+            let id = self.forward(request)?;
+            self.enqueued.insert(id, EnqueuedPrompt { session: prompt.session_id, key, ask });
+        }
+        Ok(json!(EnqueuePromptResponse {}))
+    }
+
+    fn answer_foxfire(
         &mut self,
         client: ClientId,
-        method: &str,
-        params: Option<RawJsonRpcParams>,
-        session: &str,
+        request: RawJsonRpcRequest,
+        session: String,
     ) -> Result<Value, Error> {
-        let (Some(chat_channels), Some(connected)) = (&mut self.chat, self.clients.get(&client)) else {
-            return Err(Error::method_not_found());
-        };
-        let caller = Caller {
-            client,
-            participant: connected.participant.as_ref(),
-            watching: self.sessions.get(session).is_some_and(|watched| watched.subscribers.contains(&client)),
-        };
-        let (answer, deliveries) = chat::answer(chat_channels, &caller, method, params)?;
+        if EnqueuePromptParams::matches_method(&request.method) {
+            return self.enqueue(client, request, session);
+        }
+        let channels = self.chat.as_mut().ok_or_else(Error::method_not_found)?;
+        let params = request.params;
+        let (answer, deliveries) = match request.method.as_ref() {
+            "_foxfire/channel_join" => {
+                let params = wire::parse(params)?;
+                let Some(participant) = &self.clients[&client].participant else {
+                    return Err(Error::invalid_request().data("the client did not say who is using it"));
+                };
+                if !self.sessions.get(&session).is_some_and(|s| s.subscribers.contains(&client)) {
+                    return Err(Error::invalid_request().data("open the session before joining its channel"));
+                }
+                channels.join(client, participant, &params).map(|(r, d)| (json!(r), d))
+            }
+            "_foxfire/channel_post" => channels.post(client, wire::parse(params)?).map(|(r, d)| (json!(r), d)),
+            "_foxfire/channel_history" => {
+                channels.history(client, &wire::parse(params)?).map(|r| (json!(r), Vec::new()))
+            }
+            _ => return Err(Error::method_not_found()),
+        }
+        .map_err(|error| chat::refusal(&error))?;
         self.deliver(deliveries);
         Ok(answer)
     }
@@ -249,9 +303,7 @@ impl Hub {
         self.forwarded_client_requests.values().any(|forwarded| match &forwarded.kind {
             ClientRequestKind::CreateSession { .. } | ClientRequestKind::CloseSession(_) => true,
             ClientRequestKind::ResumeSession { session, .. } => Some(&session.id) != target.as_ref(),
-            ClientRequestKind::SetSessionConfigOption(_) | ClientRequestKind::Prompt(_) | ClientRequestKind::Other => {
-                false
-            }
+            _ => false,
         })
     }
 
@@ -417,11 +469,23 @@ impl Hub {
         }
     }
 
-    fn forward_client_request(&mut self, client: ClientId, mut request: RawJsonRpcRequest, kind: ClientRequestKind) {
+    fn forward_client_request(&mut self, client: ClientId, request: RawJsonRpcRequest, kind: ClientRequestKind) {
+        let id = request.id.clone();
+        match self.forward(request) {
+            Ok(upstream) => {
+                self.forwarded_client_requests.insert(upstream, ForwardedClientRequest { client, id, kind });
+            }
+            Err(error) => self.send_to_client(client, wire::failure(id, error)),
+        }
+    }
+
+    fn forward(&mut self, mut request: RawJsonRpcRequest) -> Result<i64, Error> {
         let id = self.allocate_request_id();
-        let original = mem::replace(&mut request.id, RawJsonRpcId::Number(id));
-        self.forwarded_client_requests.insert(id, ForwardedClientRequest { client, id: original, kind });
-        self.send_to_agent(TransportFrame::Single(request.into()));
+        request.id = RawJsonRpcId::Number(id);
+        self.agent
+            .unbounded_send(TransportFrame::Single(request.into()))
+            .map_err(|_| Error::internal_error().data("agent unavailable"))?;
+        Ok(id)
     }
 
     fn on_agent_frame(&mut self, frame: TransportFrame) {
@@ -500,17 +564,22 @@ impl Hub {
         self.publish_session_frame(&root, &frame, record_in_history, None);
     }
 
-    fn on_agent_response(&mut self, response: RawJsonRpcResponse) {
+    fn on_agent_response(&mut self, mut response: RawJsonRpcResponse) {
         let RawJsonRpcId::Number(id) = *response.id() else {
             return;
         };
-        let Some(ForwardedClientRequest { client, id, kind }) = self.forwarded_client_requests.remove(&id) else {
-            return;
-        };
-        let mut response = wire::readdress(response, id);
         let result = match &mut response {
             RawJsonRpcResponse::Result { result, .. } => Ok(result),
             RawJsonRpcResponse::Error { error, .. } => Err(ErrorCode::from(error.code)),
+        };
+        if let Some(prompt) = self.enqueued.remove(&id) {
+            return match result {
+                Ok(result) => self.record_ask(prompt.ask, result),
+                Err(code) => tracing::warn!(id, session = %prompt.session, ?code, "agent rejected an enqueued prompt"),
+            };
+        }
+        let Some(ForwardedClientRequest { client, id, kind }) = self.forwarded_client_requests.remove(&id) else {
+            return;
         };
         let joined = match (kind, result) {
             (ClientRequestKind::CreateSession { cwd }, Ok(result)) => {
@@ -561,27 +630,30 @@ impl Hub {
                 None
             }
             (ClientRequestKind::Prompt(ask), Ok(result)) => {
-                if let (Some(chat_channels), Some(message_id)) =
-                    (&mut self.chat, result.get("messageId").and_then(Value::as_str))
-                {
-                    let session = ask.session_id.clone();
-                    match chat_channels.record_ask(ask, message_id.into()) {
-                        Ok(deliveries) => self.deliver(deliveries),
-                        Err(error) => tracing::warn!(%error, %session, "failed to record who prompted the agent"),
-                    }
-                }
+                self.record_ask(ask, result);
                 None
             }
             _ => None,
         };
-        self.send_to_client(client, TransportFrame::Single(response.into()));
+        self.send_to_client(client, TransportFrame::Single(wire::readdress(response, id).into()));
         if let Some(session) = joined {
             self.deliver_pending_agent_requests(client, &session);
         }
         self.open_waiting_sessions();
     }
 
+    fn record_ask(&mut self, ask: Option<Ask>, result: &Value) {
+        if let (Some(ask), Some(chat), Some(id)) = (ask, &mut self.chat, result["messageId"].as_str()) {
+            let session = ask.session_id.clone();
+            match chat.record_ask(ask, id.into()) {
+                Ok(deliveries) => self.deliver(deliveries),
+                Err(error) => tracing::warn!(%error, %session, "failed to record who prompted the agent"),
+            }
+        }
+    }
+
     fn set_live_session(&mut self, live: LiveSession) {
+        self.sessions.entry(live.id.clone()).or_default().open_upstream = true;
         self.sessions.retain(|session, _| *session == live.id);
         self.session_parents.retain(|_, parent| *parent == live.id);
         if let Some(chat_channels) = &mut self.chat {
