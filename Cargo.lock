@@ -2822,7 +2822,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "clankerdiff-lspd",
  "clap",
@@ -2832,7 +2832,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-acp"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "agent-client-protocol",
  "base64 0.23.1",
@@ -2858,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-artifacts"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-conductor",
@@ -2893,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-core"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "agent-client-protocol",
  "base64 0.23.1",
@@ -2919,7 +2919,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-desktop"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "agent-client-protocol",
  "chrono",
@@ -2985,7 +2985,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-relay"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "agent-client-protocol",
  "chrono",
@@ -3039,7 +3039,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-tui"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "agent-client-protocol",
  "clankerdiff-client",
