@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.13](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.12...foxfire-acp-v0.1.13) - 2026-12-18
+
+### Added
+
+- *(relay)* accept prompts without waiting for insertion ([#23](https://github.com/jcarver989/foxfire/pull/23))
+
 ## [0.1.12](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.11...foxfire-acp-v0.1.12) - 2026-12-16
 
 ### Other
