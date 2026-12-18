@@ -1,7 +1,8 @@
 use clap::Parser;
 use foxfire_core::path::app_home;
-use foxfire_relay::{Cli, Command, Relay, RelayError};
+use foxfire_relay::{Cli, Command, EventOutput, Relay, RelayError};
 use std::env::current_dir;
+use std::io::stdout;
 use std::path::absolute;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -27,7 +28,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(Cli { command, listen, cwd, data_dir, agent }: Cli) -> Result<(), RelayError> {
+fn run(Cli { command, listen, cwd, data_dir, events, events_message_meta, agent }: Cli) -> Result<(), RelayError> {
     let io = |context: &str| {
         let context = context.to_owned();
         move |source| RelayError::Io { context, source }
@@ -43,6 +44,9 @@ fn run(Cli { command, listen, cwd, data_dir, agent }: Cli) -> Result<(), RelayEr
     let mut relay = Relay::new(cwd);
     if let Some(directory) = data_dir.or_else(|| Some(app_home("FOXFIRE_HOME", ".foxfire")?.join("relay"))) {
         relay = relay.data_dir(directory);
+    }
+    if let Some(EventOutput::Stdout) = events {
+        relay = relay.events(stdout()).events_message_meta(events_message_meta);
     }
     runtime.block_on(relay.run(listen, command))
 }

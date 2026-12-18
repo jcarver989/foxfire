@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -36,8 +36,32 @@ pub struct Cli {
     )]
     pub data_dir: Option<PathBuf>,
 
+    #[arg(
+        long,
+        env = "FOXFIRE_RELAY_EVENTS",
+        value_name = "OUTPUT",
+        help = "Where to report the live session's activity as JSON Lines. `-` is standard output"
+    )]
+    pub events: Option<EventOutput>,
+
+    #[arg(
+        long,
+        env = "FOXFIRE_RELAY_EVENTS_MESSAGE_META",
+        value_name = "KEY",
+        value_delimiter = ',',
+        requires = "events",
+        help = "A `_meta` key of a user message's content to report in its events. Repeat it, or separate keys with commas, to report several"
+    )]
+    pub events_message_meta: Vec<String>,
+
     #[arg(required = true, last = true, help = "The agent's command line, after `--`")]
     pub agent: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum EventOutput {
+    #[value(name = "-")]
+    Stdout,
 }
 
 #[derive(Debug, Subcommand)]

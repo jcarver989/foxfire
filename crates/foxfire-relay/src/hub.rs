@@ -1,4 +1,5 @@
 use crate::chat::{self, Caller};
+use crate::events::Activity;
 use crate::wire::{self, field, session_of};
 use crate::workspace::{DiffBridge, Workspace};
 use agent_client_protocol::v2::schema::{InitializeResponse, ReplayFrom, ReplayFromStart, SessionId};
@@ -35,6 +36,7 @@ pub(crate) struct Hub {
     workspace: Workspace,
     chat: Option<ChatChannels<ClientId>>,
     live: Option<LiveSession>,
+    activity: Activity,
     clients: HashMap<ClientId, Client>,
     sessions: HashMap<String, Session>,
     session_parents: HashMap<String, String>,
@@ -77,7 +79,7 @@ struct WaitingOpen {
 enum ClientRequestKind {
     Other,
     CreateSession { cwd: PathBuf },
-    ResumeSession { session: LiveSession, answers_new: bool },
+    ResumeSession { session: LiveSession, answers_new: bool, replays: bool },
     CloseSession(String),
     SetSessionConfigOption(String),
     Prompt(Ask),
@@ -97,6 +99,7 @@ impl Hub {
         workspace: Workspace,
         chat: Option<ChatChannels<ClientId>>,
         live: Option<LiveSession>,
+        activity: Activity,
     ) -> Self {
         Self {
             agent,
@@ -104,6 +107,7 @@ impl Hub {
             workspace,
             chat,
             live,
+            activity,
             clients: HashMap::new(),
             sessions: HashMap::new(),
             session_parents: HashMap::new(),
@@ -127,6 +131,7 @@ impl Hub {
                 }
                 Some(event) = events.recv() => self.on_client_event(event),
             }
+            self.report_activity();
         }
     }
 
@@ -315,7 +320,12 @@ impl Hub {
         }
         joined.subscribers.insert(client);
         self.send_frames_to_client(client, history);
-        self.forward_client_request(client, request, ClientRequestKind::ResumeSession { session, answers_new });
+        let replays = field(request.params.as_ref(), "replayFrom").is_some_and(|replay_from| !replay_from.is_null());
+        self.forward_client_request(
+            client,
+            request,
+            ClientRequestKind::ResumeSession { session, answers_new, replays },
+        );
     }
 
     fn on_client_close_session(&mut self, client: ClientId, request: RawJsonRpcRequest, session: String) {
@@ -483,6 +493,9 @@ impl Hub {
         {
             self.session_parents.insert(child.to_owned(), root.clone());
         }
+        if updates && let Some(update) = update {
+            self.follow_activity(&session, update);
+        }
         let frame = TransportFrame::Single(notification.into());
         self.publish_session_frame(&root, &frame, record_in_history, None);
     }
@@ -513,11 +526,12 @@ impl Hub {
                 }
                 session
             }
-            (ClientRequestKind::ResumeSession { session, answers_new }, Ok(result)) => {
+            (ClientRequestKind::ResumeSession { session, answers_new, .. }, Ok(result)) => {
                 if answers_new && let Some(result) = result.as_object_mut() {
                     result.insert("sessionId".to_owned(), json!(session.id));
                 }
                 self.set_live_session(session.clone());
+                self.finish_replay(&session.id, true);
                 Some(session.id)
             }
             (ClientRequestKind::ResumeSession { session, .. }, Err(code)) => {
@@ -573,15 +587,47 @@ impl Hub {
         if let Some(chat_channels) = &mut self.chat {
             chat_channels.keep_only(&SessionId::new(live.id.as_str()));
         }
+        self.activity.follow(Some(&live.id));
         self.live = Some(live);
     }
 
+    fn follow_activity(&mut self, session: &str, update: &Value) {
+        let replayed = self.is_replaying(session);
+        if replayed || self.is_live(session) {
+            self.activity.observe(update, replayed);
+        }
+    }
+
+    fn finish_replay(&mut self, session: &str, resumed: bool) {
+        if !self.is_replaying(session) {
+            self.activity.finish_replay(resumed);
+        }
+    }
+
+    fn report_activity(&mut self) {
+        let waiting = |pending: &&PendingAgentRequest| pending.session.as_deref().is_some_and(|id| self.is_live(id));
+        let pending_requests = self.pending_agent_requests.values().filter(waiting).count();
+        self.activity.publish(pending_requests);
+    }
+
+    fn is_live(&self, session: &str) -> bool {
+        self.live.as_ref().is_some_and(|live| live.id == session)
+    }
+
+    fn is_replaying(&self, session: &str) -> bool {
+        self.forwarded_client_requests.values().any(|forwarded| {
+            matches!(&forwarded.kind, ClientRequestKind::ResumeSession { session: resumed, replays: true, .. } if resumed.id == session)
+        })
+    }
+
     fn on_resume_failed(&mut self, client: ClientId, session: &LiveSession, code: ErrorCode) {
+        self.finish_replay(&session.id, false);
         let unwatched = !self.unsubscribe(client, &session.id);
         let unknown = matches!(code, ErrorCode::RESOURCE_NOT_FOUND | ErrorCode::INVALID_PARAMS);
         if unwatched && unknown && self.live.as_ref() == Some(session) {
             tracing::warn!(session = session.id, "forgetting the live session, as the agent cannot resume it");
             self.live = None;
+            self.activity.follow(None);
         }
     }
 

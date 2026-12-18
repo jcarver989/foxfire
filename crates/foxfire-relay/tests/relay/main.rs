@@ -1,4 +1,6 @@
 mod chat;
+mod cli;
+mod events;
 mod hub;
 mod relay;
 mod requests;

@@ -1,11 +1,5 @@
-use crate::support::{RelayBuilder, SESSION, TestError, prompt, transcript, until};
-use agent_client_protocol::Responder;
-use agent_client_protocol::v2::schema::{
-    PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome,
-};
-use foxfire_acp::client::{AcpClient, AcpEvent};
-use foxfire_acp::testing::{FakeAgent, Question, run_local};
+use crate::support::{RelayBuilder, TestError, allow, asking_agent, permission, prompt, transcript};
+use foxfire_acp::testing::run_local;
 
 #[test]
 fn every_client_watching_is_asked_and_the_first_answer_wins() -> Result<(), TestError> {
@@ -45,23 +39,4 @@ fn a_question_nobody_answered_waits_for_the_next_client_to_join() -> Result<(), 
         assert!(echoed.last().is_some_and(|echo| echo.contains("allow")), "the agent echoes its answer: {echoed:?}");
         Ok(())
     })
-}
-
-fn asking_agent() -> FakeAgent {
-    let options = vec![PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce)];
-    FakeAgent::new(SESSION).prompt_asks("Run it?", Question::Permission(options))
-}
-
-fn allow() -> RequestPermissionResponse {
-    RequestPermissionResponse::new(RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new("allow")))
-}
-
-async fn permission(
-    client: &mut AcpClient,
-) -> Result<(RequestPermissionRequest, Responder<RequestPermissionResponse>), TestError> {
-    until(client, |event| match event {
-        AcpEvent::PermissionRequest { params, responder } => Some((*params, responder)),
-        _ => None,
-    })
-    .await
 }

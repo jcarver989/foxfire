@@ -1,22 +1,26 @@
-use agent_client_protocol::ByteStreams;
 use agent_client_protocol::v2::schema::{
-    ContentBlock, Implementation, InitializeRequest, NewSessionRequest, PromptRequest, ReplayFrom, ReplayFromStart,
-    ResumeSessionRequest, SessionId, SessionInfo, SessionUpdate, StateUpdate,
+    ContentBlock, Implementation, InitializeRequest, NewSessionRequest, PermissionOption, PermissionOptionKind,
+    PromptRequest, ReplayFrom, ReplayFromStart, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, ResumeSessionRequest, SelectedPermissionOutcome, SessionId, SessionInfo, SessionUpdate,
+    StateUpdate,
 };
+use agent_client_protocol::{ByteStreams, Responder};
 use clankerdiff_git::testing::RepoFixtureBuilder;
 use foxfire_acp::aether::{RemoteServerInfo, SessionPreviewParams};
 use foxfire_acp::chat::{ChatChannelJoinParams, ClientMeta, FoxfireMeta, Participant};
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client};
-use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, initialize_request};
+use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, Question, initialize_request};
 use foxfire_acp::websocket::WebSocketTransport;
 use foxfire_core::connection::{ClientInfo, Connection, ConnectionError};
 use foxfire_core::testing::LiveSession;
 use foxfire_relay::{Relay, RelayError};
+use serde_json::Value;
 use std::any::Any;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
+use tokio::sync::mpsc;
 use tokio::task::{JoinHandle, spawn_local};
 use tokio_tungstenite::connect_async;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
@@ -35,6 +39,8 @@ pub(crate) enum TestError {
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
     #[error(transparent)]
     Connection(#[from] ConnectionError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
     #[error("the fake agent's recorder closed")]
     Closed,
 }
@@ -43,6 +49,8 @@ pub(crate) struct RelayBuilder {
     agent: FakeAgent,
     repository: bool,
     chat: bool,
+    events: bool,
+    events_message_meta: Vec<String>,
     data_dir: Option<PathBuf>,
     saved_sessions: Vec<(&'static str, &'static str)>,
 }
@@ -50,6 +58,9 @@ pub(crate) struct RelayBuilder {
 pub(crate) struct TestRelay {
     pub(crate) agent: FakeAgentRequests,
     pub(crate) url: String,
+    /// The lines the relay reports its events on, which holds one line before the relay must wait for a reader.
+    pub(crate) events: mpsc::Receiver<Vec<u8>>,
+    last_seq: u64,
     cwd: PathBuf,
     _workspace: Box<dyn Any>,
     _data: Option<TempDir>,
@@ -59,7 +70,15 @@ pub(crate) struct TestRelay {
 
 impl RelayBuilder {
     pub(crate) fn new(agent: FakeAgent) -> Self {
-        Self { agent, repository: false, chat: false, data_dir: None, saved_sessions: Vec::new() }
+        Self {
+            agent,
+            repository: false,
+            chat: false,
+            events: false,
+            events_message_meta: Vec::new(),
+            data_dir: None,
+            saved_sessions: Vec::new(),
+        }
     }
 
     pub(crate) fn saved_session(mut self, session_id: &'static str, updated_at: &'static str) -> Self {
@@ -69,6 +88,16 @@ impl RelayBuilder {
 
     pub(crate) fn chat(mut self) -> Self {
         self.chat = true;
+        self
+    }
+
+    pub(crate) fn events(mut self) -> Self {
+        self.events = true;
+        self
+    }
+
+    pub(crate) fn events_message_meta(mut self, key: &str) -> Self {
+        self.events_message_meta.push(key.to_owned());
         self
     }
 
@@ -114,8 +143,22 @@ impl RelayBuilder {
         if let Some(directory) = data_dir {
             relay = relay.data_dir(directory);
         }
+        let (sink, events) = mpsc::channel(1);
+        if self.events {
+            relay = relay.events(EventSink(sink)).events_message_meta(self.events_message_meta);
+        }
         let served = tokio::spawn(relay.serve(listener, agent));
-        Ok(TestRelay { agent: requests, url, cwd, _workspace: workspace, _data: data, served, agent_task })
+        Ok(TestRelay {
+            agent: requests,
+            url,
+            events,
+            last_seq: 0,
+            cwd,
+            _workspace: workspace,
+            _data: data,
+            served,
+            agent_task,
+        })
     }
 }
 
@@ -165,6 +208,20 @@ impl TestRelay {
     pub(crate) async fn settle(&self, client: &AcpClient) -> Result<(), TestError> {
         client.handle.request(SessionPreviewParams { session_id: SESSION.to_owned() }).await?;
         Ok(())
+    }
+
+    /// The next event the relay reports that `reached` accepts.
+    pub(crate) async fn activity(&mut self, reached: impl Fn(&Value) -> bool) -> Result<Value, TestError> {
+        loop {
+            let line = self.events.recv().await.ok_or_else(|| io::Error::other("the relay's events ended"))?;
+            assert_eq!(line.last(), Some(&b'\n'), "an event is one whole line");
+            let event: Value = serde_json::from_slice(&line)?;
+            self.last_seq += 1;
+            assert_eq!(event["seq"], self.last_seq, "no event is skipped: {event}");
+            if reached(&event) {
+                return Ok(event);
+            }
+        }
     }
 
     async fn connect(&self, request: InitializeRequest) -> Result<AcpClient, TestError> {
@@ -230,6 +287,41 @@ pub(crate) async fn transcript(client: &mut AcpClient) -> Result<Vec<String>, Te
     })
     .await?;
     Ok(texts)
+}
+
+pub(crate) fn asking_agent() -> FakeAgent {
+    FakeAgent::new(SESSION).prompt_asks("Run it?", Question::Permission(permission_options()))
+}
+
+pub(crate) fn permission_options() -> Vec<PermissionOption> {
+    vec![PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce)]
+}
+
+pub(crate) fn allow() -> RequestPermissionResponse {
+    RequestPermissionResponse::new(RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new("allow")))
+}
+
+pub(crate) async fn permission(
+    client: &mut AcpClient,
+) -> Result<(RequestPermissionRequest, Responder<RequestPermissionResponse>), TestError> {
+    until(client, |event| match event {
+        AcpEvent::PermissionRequest { params, responder } => Some((*params, responder)),
+        _ => None,
+    })
+    .await
+}
+
+struct EventSink(mpsc::Sender<Vec<u8>>);
+
+impl Write for EventSink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.blocking_send(bytes.to_vec()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 fn text(block: &ContentBlock) -> Option<String> {
