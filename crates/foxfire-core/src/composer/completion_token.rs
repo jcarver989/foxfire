@@ -10,6 +10,7 @@ pub struct CompletionToken {
 pub enum Trigger {
     Command,
     File,
+    Conversation(char),
 }
 
 impl CompletionToken {
@@ -20,6 +21,7 @@ impl CompletionToken {
         let trigger = match before[start..].chars().next()? {
             '/' => Trigger::Command,
             '@' => Trigger::File,
+            sigil @ ('#' | '!') => Trigger::Conversation(sigil),
             _ => return None,
         };
         Some(Self { trigger, range: start..cursor })
