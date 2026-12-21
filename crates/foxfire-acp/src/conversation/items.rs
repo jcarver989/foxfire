@@ -2,21 +2,21 @@ use crate::artifact::ArtifactSet;
 use crate::content::{display_content_blocks, map_content_blocks_to_text};
 use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::tool_calls::ToolCall;
 
 /// Id for one generation of a [`super::Conversation`]'s items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct ConversationId(u64);
 
 /// Id for an item within one [`ConversationId`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct ConversationItemId(pub(super) u64);
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct Revision(u64);
 
 impl Revision {
@@ -27,7 +27,7 @@ impl Revision {
 
 /// Whether an item can still change. Items are sealed once their turn ends or,
 /// for a tool call, once it and its sub-agents reach a terminal status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemState {
     Open,
@@ -35,7 +35,7 @@ pub enum ItemState {
 }
 
 /// Content an item holds
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(tag = "kind", content = "content", rename_all = "snake_case")]
 pub enum ConversationContent {
     User(Vec<acp::ContentBlock>),
@@ -47,14 +47,14 @@ pub enum ConversationContent {
     Artifact(ArtifactSet),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[schemars(rename = "ConversationNotice")]
 pub struct Notice {
     pub level: NoticeLevel,
     pub text: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NoticeLevel {
     Info,
@@ -62,7 +62,7 @@ pub enum NoticeLevel {
 }
 
 /// An item keeps its `id` for the life of the conversation; `revision` advances whenever it changes.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationItem {
     id: ConversationItemId,

@@ -2,15 +2,11 @@ use super::Task;
 use crate::command::{AgentCommand, ChatCommand, ChatReply, CommandResult, PromptRejection, Reply};
 use crate::connection::{list_sessions, resume_request};
 use crate::session_model::initial_workspace_status;
-use agent_client_protocol::v2::schema::{
-    AuthStatusRequest, CancelSessionNotification, LoginAuthRequest, NewSessionRequest, PromptRequest,
-    SetSessionConfigOptionRequest,
-};
+use agent_client_protocol::v2::schema::{AuthStatusRequest, LoginAuthRequest, NewSessionRequest};
 use agent_client_protocol::{ErrorCode, JsonRpcRequest, is_connection_terminated, is_incoming_transport_closed};
 use foxfire_acp::aether::{
     McpRequest, SessionPreviewParams, WorkspaceListParams, WorkspaceMoveParams, WorkspaceStatusPayload,
 };
-use foxfire_acp::chat::{FoxfireMeta, PromptMeta};
 use foxfire_acp::client::{AcpClientError, AcpClientHandle};
 use futures::FutureExt;
 use futures::stream::FuturesUnordered;
@@ -23,32 +19,28 @@ pub(super) fn execute(
     requests: &mut Requests,
 ) -> Option<CommandResult> {
     match command {
-        AgentCommand::Prompt { request_id, session_id, content, sources, idempotency_key } => {
-            let mut request = PromptRequest::new(session_id, content).idempotency_key(idempotency_key);
-            if !sources.is_empty() {
-                request = request.meta(PromptMeta { sources }.to_meta());
-            }
+        AgentCommand::Prompt { request_id, request } => {
             submit_request(handle, requests, request, move |result| CommandResult::Prompt {
                 request_id,
                 result: result.map(drop).map_err(prompt_rejection),
             });
         }
-        AgentCommand::Cancel { session_id } => {
-            return Some(CommandResult::Notified(handle.notify(CancelSessionNotification::new(session_id))));
+        AgentCommand::Cancel(notification) => {
+            return Some(CommandResult::Notified(handle.notify(notification)));
         }
-        AgentCommand::SetConfigOption { conversation_id, session_id, config_id, value } => submit_request(
-            handle,
-            requests,
-            SetSessionConfigOptionRequest::new(session_id, config_id, value),
-            move |result| CommandResult::ConfigOptionsUpdated { conversation_id, result },
-        ),
+        AgentCommand::SetConfigOption { conversation_id, request } => {
+            submit_request(handle, requests, request, move |result| CommandResult::ConfigOptionsUpdated {
+                conversation_id,
+                result,
+            })
+        }
         AgentCommand::AuthenticateMcpServer { session_id, server_name } => {
             let request = McpRequest::Authenticate { session_id: session_id.to_string(), server_name };
             return Some(CommandResult::Notified(handle.notify(request)));
         }
         AgentCommand::Authenticate { method_id } => {
             submit_request(handle, requests, LoginAuthRequest::new(method_id.clone()), move |result| {
-                CommandResult::Reply(Reply::AuthenticationCompleted { method_id, result })
+                CommandResult::Reply(None, Reply::AuthenticationCompleted { method_id, result })
             });
         }
         AgentCommand::FetchAuthStatus => {
@@ -77,7 +69,7 @@ pub(super) fn execute(
         AgentCommand::SessionPreview { session_id } => {
             let request = SessionPreviewParams { session_id: session_id.to_string() };
             submit_request(handle, requests, request, move |result| {
-                CommandResult::Reply(Reply::SessionPreviewLoaded { session_id, result })
+                CommandResult::Reply(None, Reply::SessionPreviewLoaded { session_id, result })
             });
         }
         AgentCommand::ListWorkspaces { session_id } => {

@@ -4,8 +4,9 @@ use agent_client_protocol::v2::schema::{
     ElicitationContentValue, ElicitationPropertySchema, ElicitationSchema, EnumOption, MultiSelectItems,
     MultiSelectPropertySchema, StringPropertySchema,
 };
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FormField {
     pub name: String,
     pub label: String,
@@ -15,7 +16,7 @@ pub struct FormField {
     pub default_input: FieldInput,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum FormFieldKind {
     Text,
     Integer,
@@ -25,13 +26,13 @@ pub enum FormFieldKind {
     Multi(Vec<SelectOption>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct SelectOption {
     pub value: String,
     pub title: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum FieldInput {
     Text(String),
     Boolean(bool),

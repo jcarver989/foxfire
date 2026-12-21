@@ -1,12 +1,13 @@
 use agent_client_protocol::v2::schema::{self as acp, SessionConfigOptionCategory};
 use foxfire_acp::ReasoningEffort;
 use foxfire_acp::aether::{ConfigOptionMeta, SelectOptionMeta};
+use serde::{Deserialize, Serialize};
 
 /// Client-owned configuration state projected from an ACP session schema.
 ///
 /// ACP values are copied at the protocol boundary so optimistic edits and
 /// reconciliation never mutate a protocol object borrowed by the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct LocalConfigOption {
     pub id: String,
     pub name: String,
@@ -14,20 +15,20 @@ pub struct LocalConfigOption {
     pub kind: LocalConfigKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum LocalConfigKind {
     Select(LocalConfigSelect),
     Boolean { current_value: bool },
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocalConfigSelect {
     pub current_value: String,
     pub values: Vec<LocalConfigValue>,
     pub multi_select: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct LocalConfigValue {
     pub value: String,
     pub name: String,

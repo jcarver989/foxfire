@@ -13,8 +13,10 @@ use foxfire_acp::testing::{
     FakeAgent, Question, idle_notification, message_chunk, mode_select, model_select, on_session, pricing_content,
     running_notification, test_connection, texts, user_message,
 };
-use foxfire_core::command::RequestId;
-use foxfire_core::command::{AgentCommand, Command, CommandResult, GitReviewCommand, PromptRejection, ReviewSource};
+use foxfire_core::command::{
+    AgentCommand, Command, CommandResult, GitReviewCommand, PromptRejection, Reply as CallerReply, RequestId,
+    ReviewSource,
+};
 use foxfire_core::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::composer::submission::Submission;
@@ -32,7 +34,7 @@ fn media_the_agent_cannot_take_gives_the_submission_back() {
     let mut core = core();
     let photo = PromptAttachment::new("/workspace/photo.png".into(), Path::new("/workspace"));
     let with_photo = Submission { media: vec![photo], ..Submission::from("what is this?") };
-    core.submit(with_photo.clone());
+    core.submit(None, with_photo.clone());
 
     deliver(&mut core, prepared(vec![image()]));
 
@@ -55,7 +57,7 @@ fn attachments_are_prepared_for_where_the_agent_runs() {
         let mut core = SessionCore::new(config.build());
         let notes = PromptAttachment::new("/workspace/notes.md".into(), Path::new("/workspace"));
 
-        core.submit(Submission { mentions: vec![notes.clone()], ..Submission::from("read @notes.md") });
+        core.submit(None, Submission { mentions: vec![notes.clone()], ..Submission::from("read @notes.md") });
 
         let prepared = core.take_effects().into_iter().find_map(|effect| match effect {
             Effect::Dispatch(Command::PrepareSubmission { attachments, access }) => Some((attachments, access)),
@@ -73,14 +75,14 @@ fn a_prompt_sends_its_text_before_its_attachments_and_leaves_blank_text_out() {
     {
         let images = acp::PromptCapabilities::new().image(acp::PromptImageCapabilities::new());
         let mut core = SessionCore::new(SessionCoreConfigBuilder::new().prompt_capabilities(images).build());
-        core.submit(Submission { media: vec![photo.clone()], ..Submission::from(text) });
+        core.submit(None, Submission { media: vec![photo.clone()], ..Submission::from(text) });
 
         deliver(&mut core, prepared(vec![image()]));
 
         let sent: Vec<_> = agent_commands(&mut core)
             .into_iter()
             .filter_map(|command| match command {
-                AgentCommand::Prompt { content, .. } => Some(content),
+                AgentCommand::Prompt { request, .. } => Some(request.prompt),
                 _ => None,
             })
             .collect();
@@ -97,13 +99,19 @@ fn a_rejected_prompt_gives_its_submission_back() {
         let mut core = core();
         let link = acp::ResourceLink::new("bug.png", "cb://files/1").mime_type("image/png").size(5);
         let submission = Submission { links: vec![link.clone()], ..Submission::from("retry me") };
-        core.submit(submission.clone());
+        let caller = RequestId::next();
+        core.submit(Some(caller), submission.clone());
         let request_id = core.queued_prompts()[0].request_id;
         assert_eq!(sent_prompts(&mut core), [vec!["retry me".into(), ContentBlock::ResourceLink(link)]]);
 
         deliver(&mut core, answered(request_id, Err(rejection)));
 
-        assert_eq!(restored(&mut core), Some(submission));
+        let effects = core.take_effects();
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Reply(origin, CallerReply::SubmissionRestored(restored))
+                if *origin == Some(caller) && *restored == submission
+        )));
         assert_eq!(core.queued_prompts(), []);
         assert_eq!(notices(&core, NoticeLevel::Error), expected_errors);
         assert_eq!(notices(&core, NoticeLevel::Info), Vec::<&str>::new());
@@ -156,7 +164,7 @@ fn known_skills_are_referenced_before_prompt_text_when_the_agent_takes_skill_ref
         (false, "lgtm - /review", vec!["lgtm - /review".into()]),
     ] {
         let core = if takes_skills { &mut skilled } else { &mut plain };
-        core.submit(Submission::from(text));
+        core.submit(None, Submission::from(text));
         assert_eq!(sent_prompts(core), [expected], "{text}, takes skills: {takes_skills}");
     }
 }
@@ -180,7 +188,7 @@ fn the_latest_prompt_suggestions_are_offered_and_one_is_sent_exactly_as_the_agen
     let offered: Vec<_> = core.prompt_suggestions().iter().map(prompt_suggestion_text).collect();
     assert_eq!(offered, ["Commit the fix"], "each update replaces the list");
 
-    core.send_suggestion(0);
+    core.send_suggestion(None, 0);
 
     assert_eq!(sent_prompts(&mut core), [vec![ContentBlock::from("Commit the fix")]]);
     assert_eq!(texts_of(core.queued_prompts()), ["Commit the fix"]);
@@ -266,14 +274,20 @@ fn a_turn_is_announced_only_once_the_prompt_queued_behind_it_finishes_too() {
 fn a_loaded_artifact_is_handed_to_whoever_asked_for_it_and_not_kept() {
     let mut core = SessionCore::new(SessionCoreConfigBuilder::new().build());
     let page = pricing_content(1);
-    core.load_artifact(page.id());
+    let caller = RequestId::next();
+    core.load_artifact(Some(caller), page.id());
     assert!(matches!(
         &core.take_effects()[..],
         [Effect::Dispatch(Command::LoadArtifact { session_id, id })] if session_id == core.session_id() && *id == page.id()
     ));
 
     deliver(&mut core, CommandResult::ArtifactLoaded { id: page.id(), result: Ok(page.clone()) });
-    assert!(matches!(&core.take_effects()[..], [Effect::ArtifactLoaded(loaded)] if *loaded == page));
+    assert!(matches!(
+        &core.take_effects()[..],
+        [Effect::Reply(origin, CallerReply::ArtifactLoaded(loaded))] if *origin == Some(caller) && *loaded == page
+    ));
+    deliver(&mut core, CommandResult::ArtifactLoaded { id: page.id(), result: Ok(page) });
+    assert!(core.take_effects().is_empty());
     assert_eq!(core.conversation().items(), []);
 }
 
@@ -291,8 +305,8 @@ fn a_new_session_starts_empty_and_keeps_the_previous_selections() {
     assert!(core.foreground().is_idle());
     assert!(core.take_effects().iter().any(|effect| matches!(
         effect,
-        Effect::Dispatch(Command::Agent(AgentCommand::SetConfigOption { session_id, config_id, value, .. }))
-            if *session_id == SessionId::new("fresh") && config_id == "model" && *value == "slow".into()
+        Effect::Dispatch(Command::Agent(AgentCommand::SetConfigOption { request, .. }))
+            if request.session_id == SessionId::new("fresh") && request.config_id == acp::SessionConfigId::new("model") && request.value == "slow".into()
     )));
 }
 
@@ -390,9 +404,10 @@ fn an_agent_review_redetects_a_stale_remote_base_once_and_leaves_pins_alone() {
         core.take_effects().into_iter().any(|effect| {
             matches!(
                 effect,
-                Effect::Dispatch(Command::GitReview(GitReviewCommand::Event(DiffReviewEvent::SetBase(
-                    BaseSelection::Auto
-                ))))
+                Effect::Dispatch(Command::GitReview(GitReviewCommand::Event(
+                    None,
+                    DiffReviewEvent::SetBase(BaseSelection::Auto)
+                )))
             )
         })
     };
@@ -476,10 +491,18 @@ fn a_config_result_for_a_replaced_conversation_is_ignored() {
 }
 
 #[test]
+fn a_stale_acp_request_cannot_change_the_current_agent_session() {
+    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).build());
+    core.set_config_option(acp::SetSessionConfigOptionRequest::new("previous", "model", "fast"));
+    assert_eq!(core.session().config_options()[0].current_value(), Some("slow"));
+    assert!(core.take_effects().is_empty());
+}
+
+#[test]
 fn selecting_a_value_announces_the_new_setting_before_asking_the_agent_to_apply_it() {
     let mut core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).build());
 
-    core.set_config_option("model", "fast");
+    core.set_config_option(acp::SetSessionConfigOptionRequest::new(core.session_id().clone(), "model", "fast"));
 
     assert!(matches!(
         core.take_effects()[..],
@@ -623,7 +646,9 @@ fn a_new_question_replaces_the_one_before_and_cancels_it() {
 
 #[test]
 fn cancelling_the_turn_or_losing_the_connection_withdraws_the_question() {
-    for withdraw in [SessionCore::cancel as fn(&mut SessionCore), |core| receive(core, AcpEvent::ConnectionClosed)] {
+    let cancel: fn(&mut SessionCore) =
+        |core| core.cancel(acp::CancelSessionNotification::new(core.session_id().clone()));
+    for withdraw in [cancel, |core| receive(core, AcpEvent::ConnectionClosed)] {
         run_local(async {
             let mut core = core();
             let answer = ask(&mut core).await;
@@ -677,7 +702,7 @@ fn a_question_the_agent_withdraws_stops_waiting_for_the_user() -> Result<(), Tes
         let agent = FakeAgent::new("asking").prompt_asks("Run rm?", Question::Permission(options));
         let (agent, requests) = agent.capture();
         let mut live = LiveSession::connect(agent, "/workspace", None).await?;
-        live.core.submit(Submission::from("clean up"));
+        live.core.submit(None, Submission::from("clean up"));
         live.run_until(|core| core.elicitation().is_some()).await;
 
         requests.turns.withdraw();
@@ -795,10 +820,10 @@ fn a_moved_session_reloads_in_its_new_workspace_before_it_takes_new_work() {
     )));
 
     core.new_session();
-    core.submit(Submission::from("too early"));
+    core.submit(None, Submission::from("too early"));
     let effects = core.take_effects();
     assert!(!effects.iter().any(|effect| matches!(effect, Effect::Dispatch(Command::Agent(_)))));
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::RestoreSubmission(_))));
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::Reply(None, CallerReply::SubmissionRestored(_)))));
 
     receive(&mut core, on_session("test-session", user_message("replayed", vec!["replayed message".into()])));
     let result = Ok(acp::ResumeSessionResponse::new());
@@ -874,13 +899,13 @@ fn answered(request_id: RequestId, result: Result<(), PromptRejection>) -> Comma
 }
 
 fn submit(core: &mut SessionCore, text: &str) -> RequestId {
-    core.submit(Submission::from(text));
+    core.submit(None, Submission::from(text));
     let prompts: Vec<_> = core
         .take_effects()
         .into_iter()
         .filter_map(|effect| match effect {
-            Effect::Dispatch(Command::Agent(AgentCommand::Prompt { request_id, content, .. }))
-                if matches!(content.first(), Some(ContentBlock::Text(sent)) if sent.text == text) =>
+            Effect::Dispatch(Command::Agent(AgentCommand::Prompt { request_id, request }))
+                if matches!(request.prompt.first(), Some(ContentBlock::Text(sent)) if sent.text == text) =>
             {
                 Some(request_id)
             }
@@ -930,7 +955,7 @@ fn sent_prompts(core: &mut SessionCore) -> Vec<Vec<ContentBlock>> {
     agent_commands(core)
         .into_iter()
         .filter_map(|command| match command {
-            AgentCommand::Prompt { content, .. } => Some(content),
+            AgentCommand::Prompt { request, .. } => Some(request.prompt),
             _ => None,
         })
         .collect()
@@ -942,7 +967,7 @@ fn texts_of(prompts: &[QueuedPrompt]) -> Vec<&str> {
 
 fn restored(core: &mut SessionCore) -> Option<Submission> {
     core.take_effects().into_iter().find_map(|effect| match effect {
-        Effect::RestoreSubmission(submission) => Some(submission),
+        Effect::Reply(_, CallerReply::SubmissionRestored(submission)) => Some(submission),
         _ => None,
     })
 }
@@ -983,7 +1008,7 @@ async fn asked_permission() -> LiveSession {
     ];
     let agent = FakeAgent::new("asking").prompt_asks("Run rm?", Question::Permission(options));
     let mut live = LiveSession::connect(agent, "/workspace", None).await.unwrap();
-    live.core.submit(Submission::from("clean up"));
+    live.core.submit(None, Submission::from("clean up"));
     live.run_until(|core| core.elicitation().is_some()).await;
     live
 }

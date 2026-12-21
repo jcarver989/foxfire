@@ -136,13 +136,8 @@ impl SessionCore {
         self.foreground = ForegroundOperation::Idle;
     }
 
-    pub(super) fn request_config_option(&mut self, config_id: &str, value: &str) {
-        self.dispatch(AgentCommand::SetConfigOption {
-            conversation_id: self.conversation.id(),
-            session_id: self.session_id().clone(),
-            config_id: config_id.to_string(),
-            value: value.into(),
-        });
+    pub(super) fn request_config_option(&mut self, request: acp::SetSessionConfigOptionRequest) {
+        self.dispatch(AgentCommand::SetConfigOption { conversation_id: self.conversation.id(), request });
     }
 
     pub(super) fn resolve_workspace(&mut self, cwd: PathBuf) {
@@ -172,7 +167,11 @@ impl SessionCore {
                 continue;
             };
             if select.current_value != *value {
-                self.request_config_option(config_id, value);
+                self.request_config_option(acp::SetSessionConfigOptionRequest::new(
+                    self.session_id().clone(),
+                    config_id.as_str(),
+                    value.as_str(),
+                ));
             }
         }
     }

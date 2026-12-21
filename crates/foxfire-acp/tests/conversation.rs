@@ -9,7 +9,74 @@ use foxfire_acp::testing::{
     self, announced, artifact_submitted, idle_notification, idle_state, message_chunk, on_session, plan_notification,
     running_notification, running_state, session_reference, spawned, sub_agent_tool_update,
 };
-use serde_json::json;
+use serde_json::{from_slice, json, to_vec};
+
+#[test]
+fn a_patch_carries_only_changed_items_and_replaces_old_generations() -> serde_json::Result<()> {
+    let mut source = conversation();
+    source.apply_event(&agent_message("first", "Hello"));
+    source.apply_event(&agent_message("second", "Unchanged"));
+    let mut replica: Conversation = from_slice(&to_vec(&source)?)?;
+    source.apply_event(&agent_chunk("first", "!"));
+    source.apply_event(&agent_message("third", "New"));
+    let patch = source.patch_since(Some((replica.id(), replica.revision())));
+    assert_eq!(patch.items().len(), 2);
+    replica.apply_patch(from_slice(&to_vec(&patch)?)?);
+    assert_eq!(text(&replica, 0), "Hello!");
+    assert_eq!(text(&replica, 1), "Unchanged");
+    assert_eq!(text(&replica, 2), "New");
+    assert!(source.patch_since(Some((replica.id(), replica.revision()))).items().is_empty());
+    source.clear();
+    source.apply_event(&agent_message("first", "Replaced"));
+    replica.apply_patch(source.patch_since(Some((replica.id(), replica.revision()))));
+    assert_eq!(replica.items().len(), 1);
+    assert_eq!(text(&replica, 0), "Replaced");
+    Ok(())
+}
+
+#[test]
+fn a_patch_orders_and_deduplicates_edits_and_keeps_all_items_sealed_together() {
+    let mut source = conversation();
+    source.apply_event(&running());
+    source.apply_event(&agent_message("first", "A"));
+    source.apply_event(&agent_message("second", "B"));
+    let before = (source.id(), source.revision());
+    source.apply_event(&agent_chunk("second", "2"));
+    source.apply_event(&agent_chunk("first", "1"));
+    source.apply_event(&agent_chunk("first", "!"));
+    assert_eq!(source.patch_since(Some(before)).items(), source.items());
+    let before = (source.id(), source.revision());
+    source.apply_event(&idle(None));
+    assert!(source.items().iter().all(|item| !item.is_open()));
+    let patch = source.patch_since(Some(before));
+    assert_eq!(patch.items(), source.items());
+}
+
+#[test]
+fn a_replica_built_from_patches_still_takes_events_for_its_items() -> serde_json::Result<()> {
+    let mut source = conversation();
+    source.apply_event(&agent_message("first", "Hello"));
+    source.apply_event(&tool_update(acp::ToolCallUpdate::new("read").title("Read")));
+    let mut replica: Conversation = from_slice(&to_vec(&source)?)?;
+    replica.apply_event(&agent_chunk("first", "!"));
+    replica.apply_event(&tool_update(acp::ToolCallUpdate::new("read").title("Read file")));
+    assert_eq!(replica.items().len(), 2);
+    assert_eq!(text(&replica, 0), "Hello!");
+    assert_eq!(tool(&replica, 1).title(), "Read file");
+    Ok(())
+}
+
+#[test]
+fn a_tool_call_with_a_sub_agent_keeps_its_wire_form_across_a_round_trip() -> serde_json::Result<()> {
+    let mut source = with_sub_agent(spawn());
+    source.apply_event(&sub_agent_tool_call("child", "early"));
+    let sent = to_vec(&source)?;
+    let replica: Conversation = from_slice(&sent)?;
+    assert_eq!(to_vec(&replica)?, sent);
+    assert_eq!(sub_agent(&replica).status(), sub_agent(&source).status());
+    assert_eq!(first_tool_call(sub_agent(&replica)).id(), "early");
+    Ok(())
+}
 
 #[test]
 fn message_ids_isolate_replacement_clearing_and_chunks() {

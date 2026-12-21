@@ -3,7 +3,7 @@ use crate::client::AcpEvent;
 use crate::content::first_line;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -14,7 +14,7 @@ pub struct SubAgent {
 }
 
 /// A tool call as the merge of every update the agent sent for it.
-#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
     pub status: ToolStatus,
@@ -23,7 +23,7 @@ pub struct ToolCall {
     protocol: Box<acp::ToolCallUpdate>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolStatus {
     Running,
@@ -286,7 +286,27 @@ impl SubAgent {
 
 impl Serialize for SubAgent {
     fn serialize<T: Serializer>(&self, serializer: T) -> Result<T::Ok, T::Error> {
-        SubAgentJson { subagent: &self.announcement, status: self.status(), items: self.items() }.serialize(serializer)
+        SubAgentJson {
+            subagent: Cow::Borrowed(&self.announcement),
+            status: self.status(),
+            items: Cow::Borrowed(self.items()),
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SubAgent {
+    fn deserialize<T: Deserializer<'de>>(deserializer: T) -> Result<Self, T::Error> {
+        let view = SubAgentJson::deserialize(deserializer)?;
+        let announcement = view.subagent.into_owned();
+        let mut conversation = Conversation::new(announcement.session_id.clone());
+        conversation.items = view.items.into_owned();
+        conversation.work = match view.status {
+            None => super::WorkState::Unconfirmed,
+            Some(ToolStatus::Running) => super::WorkState::Running,
+            Some(status) => super::WorkState::Idle(status),
+        };
+        Ok(Self { announcement, conversation })
     }
 }
 
@@ -310,12 +330,12 @@ impl From<Option<&acp::StopReason>> for ToolStatus {
     }
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SubAgentJson<'a> {
-    subagent: &'a acp::SubagentUpdate,
+    subagent: Cow<'a, acp::SubagentUpdate>,
     status: Option<ToolStatus>,
-    items: &'a [ConversationItem],
+    items: Cow<'a, [ConversationItem]>,
 }
 
 fn patch<T: Clone>(stored: &mut MaybeUndefined<T>, update: &MaybeUndefined<T>) {

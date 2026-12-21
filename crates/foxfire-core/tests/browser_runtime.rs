@@ -14,7 +14,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 #[wasm_bindgen_test]
 async fn a_session_core_holds_a_conversation() -> Result<(), TestError> {
     let (mut core, mut runtime) = open().await?;
-    core.submit(Submission::from("hello"));
+    core.submit(None, Submission::from("hello"));
     run_until(&mut core, &mut runtime, |core| {
         core.conversation().items().iter().any(|item| item.text().is_some_and(|text| text.contains(REPLY)))
     })

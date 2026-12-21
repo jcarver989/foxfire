@@ -1,9 +1,10 @@
 use crate::composer::attachment::{AttachmentOutcome, PromptAttachment};
+use crate::composer::submission::Submission;
 use crate::session_model::{WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::v2::schema::{
-    AuthStatusResponse, ContentBlock, IdempotencyKey, InitialSessionConfigOption, LoginAuthResponse,
-    NewSessionResponse, ResumeSessionResponse, SessionConfigOptionValue, SessionId, SessionInfo,
+    AuthStatusResponse, CancelSessionNotification, InitialSessionConfigOption, LoginAuthResponse, NewSessionResponse,
+    PromptRequest, ResumeSessionResponse, SessionId, SessionInfo, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse,
 };
 use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
@@ -44,54 +45,20 @@ pub enum Command {
 
 #[derive(Debug, Clone)]
 pub enum AgentCommand {
-    Prompt {
-        request_id: RequestId,
-        session_id: SessionId,
-        content: Vec<ContentBlock>,
-        sources: Vec<i64>,
-        idempotency_key: IdempotencyKey,
-    },
-    Cancel {
-        session_id: SessionId,
-    },
-    SetConfigOption {
-        conversation_id: ConversationId,
-        session_id: SessionId,
-        config_id: String,
-        value: SessionConfigOptionValue,
-    },
-    AuthenticateMcpServer {
-        session_id: SessionId,
-        server_name: String,
-    },
-    Authenticate {
-        method_id: String,
-    },
+    Prompt { request_id: RequestId, request: PromptRequest },
+    Cancel(CancelSessionNotification),
+    SetConfigOption { conversation_id: ConversationId, request: SetSessionConfigOptionRequest },
+    AuthenticateMcpServer { session_id: SessionId, server_name: String },
+    Authenticate { method_id: String },
     FetchAuthStatus,
     ListSessions,
-    ResumeSession {
-        session_id: SessionId,
-        cwd: PathBuf,
-    },
-    NewSession {
-        cwd: PathBuf,
-        config_options: Vec<InitialSessionConfigOption>,
-    },
+    ResumeSession { session_id: SessionId, cwd: PathBuf },
+    NewSession { cwd: PathBuf, config_options: Vec<InitialSessionConfigOption> },
     SearchPrompts(PromptSearchParams),
-    SessionPreview {
-        session_id: SessionId,
-    },
-    ListWorkspaces {
-        session_id: SessionId,
-    },
-    MoveWorkspace {
-        session_id: SessionId,
-        target: WorkspaceMoveTarget,
-    },
-    FetchWorkspaceStatus {
-        session_id: SessionId,
-        cwd: PathBuf,
-    },
+    SessionPreview { session_id: SessionId },
+    ListWorkspaces { session_id: SessionId },
+    MoveWorkspace { session_id: SessionId, target: WorkspaceMoveTarget },
+    FetchWorkspaceStatus { session_id: SessionId, cwd: PathBuf },
     Chat(ChatCommand),
     ResolveComment(ResolveCommentParams),
 }
@@ -107,7 +74,7 @@ pub enum ChatCommand {
 #[derive(Debug, Clone)]
 pub enum GitReviewCommand {
     Open(ReviewSource),
-    Event(DiffReviewEvent),
+    Event(Option<RequestId>, DiffReviewEvent),
     Close,
 }
 
@@ -169,7 +136,7 @@ pub enum CommandResult {
         session_id: SessionId,
         reply: ChatReply,
     },
-    Reply(Reply),
+    Reply(Option<RequestId>, Reply),
 }
 
 #[derive(Debug)]
@@ -186,6 +153,9 @@ pub enum Reply {
     AuthenticationCompleted { method_id: String, result: Result<LoginAuthResponse, AcpClientError> },
     GitReviewAction(Result<(), ClientError>),
     GitReviewLookup(LookupReply),
+    SubmissionRestored(Submission),
+    ReviewSubmitted,
+    ArtifactLoaded(ArtifactContent),
 }
 
 impl From<Loaded> for CommandResult {

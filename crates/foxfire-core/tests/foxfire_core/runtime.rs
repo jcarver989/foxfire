@@ -1,5 +1,5 @@
 use crate::support::{TestError, next_document, next_result, next_review_state, run_local};
-use agent_client_protocol::v2::schema::{AbsolutePath, SessionId, SessionInfo};
+use agent_client_protocol::v2::schema::{AbsolutePath, CancelSessionNotification, SessionId, SessionInfo};
 use foxfire_acp::client::{AcpClientError, AcpEvent, connect_acp_client};
 use foxfire_acp::testing::{Channel, FakeAgent, initialize_request, pricing_content};
 use foxfire_artifacts::client::LoadError;
@@ -19,7 +19,7 @@ fn a_closed_agent_connection_fails_commands_and_is_reported_once() -> Result<(),
     run_local(async {
         let mut runtime = disconnected_runtime().await?;
 
-        runtime.dispatch(Command::Agent(AgentCommand::Cancel { session_id: SessionId::new("session") }));
+        runtime.dispatch(Command::Agent(AgentCommand::Cancel(CancelSessionNotification::new("session"))));
 
         assert!(matches!(runtime.next().await, Input::Result(CommandResult::Notified(Err(_)))));
         assert!(matches!(runtime.next().await, Input::Event(AcpEvent::ConnectionClosed)));

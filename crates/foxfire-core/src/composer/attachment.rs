@@ -1,16 +1,17 @@
 use crate::session_model::WorkspaceAccess;
 use agent_client_protocol::v2::schema as acp;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use url::Url;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PromptAttachment {
     pub path: PathBuf,
     pub display_name: String,
     pub origin: AttachmentOrigin,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachmentOrigin {
     Client,
     Agent,

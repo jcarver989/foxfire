@@ -6,7 +6,7 @@ mod transitions;
 pub use chat::{ChatChannel, Earlier, PendingPost};
 pub use prompts::{QueuedPrompt, prompt_suggestion_text};
 
-use crate::command::{AgentCommand, Command, CommandResult, GitReviewCommand, Reply, ReviewSource};
+use crate::command::{AgentCommand, Command, CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource};
 use crate::composer::file_listing::FileListing;
 use crate::composer::prompt_search::PromptSearchState;
 use crate::composer::submission::Submission;
@@ -16,11 +16,12 @@ use agent_client_protocol::v2::schema as acp;
 use clankerdiff_client::{ClientState, ConnectionState, DiffReviewEvent};
 use clankerdiff_core::{BaseHealth, BaseSelection};
 use foxfire_acp::aether::WorkspaceEntry;
+use foxfire_acp::artifact::ArtifactId;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
-use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::chat::{FoxfireCapabilities, Participant};
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{Conversation, NoticeLevel};
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -40,6 +41,7 @@ pub struct SessionCore {
     ended_turn: Option<TurnEnd>,
     elicitation: Option<PendingElicitation>,
     git_review: GitReview,
+    artifact_loads: Vec<(ArtifactId, Option<RequestId>)>,
     prompt_search: PromptSearchState,
     me: Option<Participant>,
     chat: Option<ChatChannel>,
@@ -55,7 +57,7 @@ pub struct SessionCoreConfig {
     pub participant: Option<Participant>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct CommandEntry {
     pub name: String,
     pub description: String,
@@ -70,23 +72,20 @@ pub enum Effect {
     ElicitationRequested,
     ElicitationDismissed,
     TurnFinished,
-    RestoreSubmission(Submission),
     SessionChanged,
     SessionSettingsChanged(SessionSetting),
-    ReviewSubmitted,
     GitReviewChanged,
     WorkspacesListed(Vec<WorkspaceEntry>),
     PromptSearchUpdated,
-    ArtifactLoaded(ArtifactContent),
     ConnectionClosed,
-    Reply(Reply),
+    Reply(Option<RequestId>, Reply),
 }
 
 #[derive(Debug, Default)]
 pub enum ForegroundOperation {
     #[default]
     Idle,
-    PreparingPrompt(Submission),
+    PreparingPrompt(Option<RequestId>, Submission),
     CreatingSession {
         previous_selections: Vec<(String, String)>,
     },
@@ -115,6 +114,7 @@ impl SessionCore {
             ended_turn: None,
             elicitation: None,
             git_review: GitReview::Closed,
+            artifact_loads: Vec::new(),
             prompt_search: PromptSearchState::default(),
             me,
             chat: None,
@@ -191,10 +191,13 @@ impl SessionCore {
         }
     }
 
-    pub fn cancel(&mut self) {
+    pub fn cancel(&mut self, notification: acp::CancelSessionNotification) {
+        if &notification.session_id != self.session_id() {
+            return;
+        }
         self.dismiss_elicitation();
         if self.waiting_for_response() {
-            self.dispatch(AgentCommand::Cancel { session_id: self.session_id().clone() });
+            self.dispatch(AgentCommand::Cancel(notification));
         }
     }
 
@@ -204,11 +207,16 @@ impl SessionCore {
         }
     }
 
-    pub fn set_config_option(&mut self, config_id: &str, value: &str) {
-        if self.session.update_config_option_value(config_id, value) {
+    pub fn set_config_option(&mut self, request: acp::SetSessionConfigOptionRequest) {
+        if &request.session_id != self.session_id() {
+            return;
+        }
+        if let acp::SessionConfigOptionValue::Id { value } = &request.value
+            && self.session.update_config_option_value(&request.config_id.0, &value.0)
+        {
             self.settings_changed(SessionSetting::ConfigOptions);
         }
-        self.request_config_option(config_id, value);
+        self.request_config_option(request);
     }
 
     pub fn authenticate(&mut self, method_id: String) {
@@ -237,9 +245,9 @@ impl SessionCore {
         self.effects.push(Effect::Dispatch(Command::GitReview(GitReviewCommand::Open(source))));
     }
 
-    pub fn send_review_event(&mut self, event: DiffReviewEvent) {
+    pub fn send_review_event(&mut self, origin: Option<RequestId>, event: DiffReviewEvent) {
         if self.git_review != GitReview::Closed {
-            self.effects.push(Effect::Dispatch(Command::GitReview(GitReviewCommand::Event(event))));
+            self.effects.push(Effect::Dispatch(Command::GitReview(GitReviewCommand::Event(origin, event))));
         }
     }
 
@@ -255,15 +263,17 @@ impl SessionCore {
         }
     }
 
-    pub fn load_artifact(&mut self, id: ArtifactId) {
+    pub fn load_artifact(&mut self, origin: Option<RequestId>, id: ArtifactId) {
         let session_id = self.session_id().clone();
+        self.artifact_loads.push((id, origin));
         self.effects.push(Effect::Dispatch(Command::LoadArtifact { session_id, id }));
     }
 
     /// Marks a comment's thread done, or reopens it.
-    pub fn resolve_comment(&mut self, number: u32, resolved: bool) {
-        let params = ResolveCommentParams { session_id: self.session_id().clone(), number, resolved };
-        self.effects.push(Effect::Dispatch(Command::Agent(AgentCommand::ResolveComment(params))));
+    pub fn resolve_comment(&mut self, params: ResolveCommentParams) {
+        if &params.session_id == self.session_id() {
+            self.dispatch(AgentCommand::ResolveComment(params));
+        }
     }
 
     pub fn refresh_workspace_status(&mut self) {
@@ -280,11 +290,13 @@ impl SessionCore {
 
     fn on_command_result(&mut self, result: CommandResult) {
         match result {
-            CommandResult::Prompt { request_id, result } => self.finish_prompt(request_id, result),
+            CommandResult::Prompt { request_id, result } => {
+                self.finish_prompt(request_id, result);
+            }
             CommandResult::Notified(Err(error)) => self.report_error(&error.to_string()),
             CommandResult::BackgroundFailed(error) => {
-                if let Some(submission) = self.foreground.take_prepared_prompt() {
-                    self.effects.push(Effect::RestoreSubmission(submission));
+                if let Some((origin, submission)) = self.foreground.take_prepared_prompt() {
+                    self.reply(origin, Reply::SubmissionRestored(submission));
                 }
                 self.report_error(&format!("Background task failed: {error}"));
             }
@@ -317,7 +329,7 @@ impl SessionCore {
                     self.session.set_workspace_status(status);
                 }
             }
-            CommandResult::SessionsListed(Ok(sessions)) => self.reply(Reply::SessionsListed(sessions)),
+            CommandResult::SessionsListed(Ok(sessions)) => self.reply(None, Reply::SessionsListed(sessions)),
             CommandResult::SessionsListed(Err(error)) => {
                 self.report_error(&format!("Failed to list sessions: {error}"));
             }
@@ -347,7 +359,7 @@ impl SessionCore {
                         && stale_remote_base(&state)
                         && !self.git_review().is_some_and(|previous| stale_remote_base(previous))
                     {
-                        self.send_review_event(DiffReviewEvent::SetBase(BaseSelection::Auto));
+                        self.send_review_event(None, DiffReviewEvent::SetBase(BaseSelection::Auto));
                     }
                     self.git_review = GitReview::Open(state);
                     self.effects.push(Effect::GitReviewChanged);
@@ -363,15 +375,22 @@ impl SessionCore {
                     chat.on_reply(reply);
                 }
             }
-            CommandResult::ArtifactLoaded { id, result } => match result {
-                Ok(content) => self.effects.push(Effect::ArtifactLoaded(content)),
-                Err(error) => tracing::warn!(%id, %error, "an artifact could not be shown"),
-            },
-            CommandResult::Reply(reply) => self.reply(reply),
+            CommandResult::ArtifactLoaded { id, result } => {
+                let waiting: Vec<_> = self.artifact_loads.extract_if(.., |(waited, _)| *waited == id).collect();
+                match result {
+                    Ok(content) => {
+                        for (_, origin) in waiting {
+                            self.reply(origin, Reply::ArtifactLoaded(content.clone()));
+                        }
+                    }
+                    Err(error) => tracing::warn!(%id, %error, "an artifact could not be shown"),
+                }
+            }
+            CommandResult::Reply(origin, reply) => self.reply(origin, reply),
         }
     }
 
-    fn reply(&mut self, mut reply: Reply) {
+    fn reply(&mut self, origin: Option<RequestId>, mut reply: Reply) {
         match &mut reply {
             Reply::SessionsListed(sessions) => {
                 sessions.retain(|session| session.session_id != *self.session_id());
@@ -381,7 +400,7 @@ impl SessionCore {
             }
             _ => {}
         }
-        self.effects.push(Effect::Reply(reply));
+        self.effects.push(Effect::Reply(origin, reply));
     }
 
     fn dispatch(&mut self, command: AgentCommand) {
@@ -429,9 +448,9 @@ impl ForegroundOperation {
         matches!(self, Self::Idle)
     }
 
-    pub(crate) fn take_prepared_prompt(&mut self) -> Option<Submission> {
+    pub(crate) fn take_prepared_prompt(&mut self) -> Option<(Option<RequestId>, Submission)> {
         match std::mem::take(self) {
-            Self::PreparingPrompt(submission) => Some(submission),
+            Self::PreparingPrompt(origin, submission) => Some((origin, submission)),
             other => {
                 *self = other;
                 None

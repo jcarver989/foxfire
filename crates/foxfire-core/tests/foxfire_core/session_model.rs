@@ -33,7 +33,7 @@ fn media_is_sent_unless_the_agent_or_a_selected_model_says_it_cannot_take_it() {
     for (capabilities, config_options, block, expected) in cases {
         let config = SessionCoreConfigBuilder::new().prompt_capabilities(capabilities).config_options(config_options);
         let mut core = SessionCore::new(config.build());
-        core.submit(Submission { media: vec![attachment.clone()], ..Submission::from("look") });
+        core.submit(None, Submission { media: vec![attachment.clone()], ..Submission::from("look") });
 
         let prepared = AttachmentOutcome { blocks: vec![block.clone()], warnings: vec![] };
         deliver(&mut core, CommandResult::SubmissionPrepared(prepared));

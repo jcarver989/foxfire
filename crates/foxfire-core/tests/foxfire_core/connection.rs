@@ -2,10 +2,11 @@ use crate::support::{LiveSession, client_info, next_result, run_local};
 use agent_client_protocol::Error;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::schema::{
-    AgentCapabilities, AuthMethod, AuthMethodAgent, AuthMethodId, ContentBlock, ContentChunk, IdempotencyKey,
-    Implementation, NewSessionResponse, PromptCapabilities, PromptImageCapabilities, PromptRequest, PromptResponse,
-    ReplayFrom, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities, SessionConfigId, SessionConfigOption,
-    SessionConfigOptionValue, SessionId, SessionUpdate, StopReason, TextContent, UpdateSessionNotification,
+    AgentCapabilities, AuthMethod, AuthMethodAgent, AuthMethodId, CancelSessionNotification, ContentBlock,
+    ContentChunk, IdempotencyKey, Implementation, NewSessionResponse, PromptCapabilities, PromptImageCapabilities,
+    PromptRequest, PromptResponse, ReplayFrom, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities,
+    SessionConfigId, SessionConfigOption, SessionConfigOptionValue, SessionId, SessionUpdate,
+    SetSessionConfigOptionRequest, StopReason, TextContent, UpdateSessionNotification,
 };
 use foxfire_acp::aether::{AetherCapabilities, RemoteServerInfo};
 use foxfire_acp::client::{AcpClientError, AcpEvent};
@@ -70,7 +71,7 @@ fn runtime_login_and_config_requests_use_v2_payloads() {
         runtime.dispatch(Command::Agent(AgentCommand::Authenticate { method_id: "provider".into() }));
         assert!(matches!(
             next_result(&mut runtime).await,
-            CommandResult::Reply(Reply::AuthenticationCompleted { method_id, result: Ok(_) }) if method_id == "provider"
+            CommandResult::Reply(None, Reply::AuthenticationCompleted { method_id, result: Ok(_) }) if method_id == "provider"
         ));
         assert_eq!(peer.login.recv().await.unwrap().method_id, AuthMethodId::new("provider"));
 
@@ -82,9 +83,7 @@ fn runtime_login_and_config_requests_use_v2_payloads() {
         ] {
             runtime.dispatch(Command::Agent(AgentCommand::SetConfigOption {
                 conversation_id,
-                session_id: session_id.clone(),
-                config_id: "setting".into(),
-                value,
+                request: SetSessionConfigOptionRequest::new(session_id.clone(), "setting", value),
             }));
             assert!(matches!(next_result(&mut runtime).await, CommandResult::ConfigOptionsUpdated { .. }));
             let request = peer.config.recv().await.unwrap();
@@ -233,12 +232,12 @@ fn a_prompt_the_agent_accepted_runs_until_its_turn_goes_idle() {
             let (agent, mut requests) = FakeAgent::new("new").capture();
             let mut live = LiveSession::connect(agent, "/workspace", None).await.unwrap();
 
-            live.core.submit(Submission::from("hello"));
+            live.core.submit(None, Submission::from("hello"));
             live.run_until(|core| core.queued_prompts().is_empty() && !core.conversation().turn().is_idle()).await;
             assert!(live.core.waiting_for_response(), "acceptance is not completion");
 
             if cancel {
-                live.core.cancel();
+                live.core.cancel(CancelSessionNotification::new(live.core.session_id().clone()));
                 live.run_until(|_| true).await;
                 assert_eq!(requests.cancel.recv().await.unwrap().session_id, SessionId::new("new"));
                 assert!(live.core.waiting_for_response(), "cancel is not completion");
@@ -281,7 +280,7 @@ fn shutting_down_ends_the_connection_without_cancelling_or_closing_the_session()
             .new_session_response(NewSessionResponse::new("new"))
             .capture();
         let mut live = LiveSession::connect(agent, "/", None).await.unwrap();
-        live.core.submit(Submission::from("keep running"));
+        live.core.submit(None, Submission::from("keep running"));
         live.run_until(|core| !core.queued_prompts().is_empty()).await;
         requests.prompt.recv().await.unwrap();
 
@@ -346,10 +345,7 @@ fn a_connection_to_an_agent_that_speaks_only_v1_opens_a_v2_session() -> Result<(
 fn prompt(request_id: RequestId, text: &str, idempotency_key: IdempotencyKey) -> Command {
     Command::Agent(AgentCommand::Prompt {
         request_id,
-        session_id: "new".into(),
-        content: vec![ContentBlock::from(text)],
-        sources: Vec::new(),
-        idempotency_key,
+        request: PromptRequest::new("new", vec![ContentBlock::from(text)]).idempotency_key(idempotency_key),
     })
 }
 

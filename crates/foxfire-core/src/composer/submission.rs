@@ -1,8 +1,9 @@
 use crate::composer::attachment::PromptAttachment;
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::artifact::comment::ArtifactComment;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct Submission {
     pub text: String,
     pub mentions: Vec<PromptAttachment>,

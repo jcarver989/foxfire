@@ -1,6 +1,6 @@
 use super::agent::Requests;
 use super::host;
-use crate::command::{CommandResult, GitReviewCommand, Reply, ReviewSource};
+use crate::command::{CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource};
 use agent_client_protocol::v2::schema::SessionId;
 #[cfg(not(target_arch = "wasm32"))]
 use clankerdiff_client::ConnectionHeader;
@@ -81,7 +81,7 @@ impl GitReviewRuntime {
     pub(super) fn dispatch(&mut self, command: GitReviewCommand, requests: &mut Requests) -> Option<CommandResult> {
         match command {
             GitReviewCommand::Open(source) => self.open(source),
-            GitReviewCommand::Event(event) => self.on_event(event, requests),
+            GitReviewCommand::Event(origin, event) => self.on_event(origin, event, requests),
             GitReviewCommand::Close => {
                 self.close();
                 None
@@ -145,12 +145,17 @@ impl GitReviewRuntime {
         None
     }
 
-    fn on_event(&mut self, event: DiffReviewEvent, requests: &mut Requests) -> Option<CommandResult> {
+    fn on_event(
+        &mut self,
+        origin: Option<RequestId>,
+        event: DiffReviewEvent,
+        requests: &mut Requests,
+    ) -> Option<CommandResult> {
         match (&self.review, event) {
             (Review::Open(connection), DiffReviewEvent::Lookup(lookup)) => {
                 let client = connection.client.clone();
                 requests.push(Box::pin(async move {
-                    CommandResult::Reply(Reply::GitReviewLookup(client.lookup(lookup).await))
+                    CommandResult::Reply(origin, Reply::GitReviewLookup(client.lookup(lookup).await))
                 }));
                 None
             }
@@ -158,18 +163,18 @@ impl GitReviewRuntime {
                 Ok(Some(reply)) => {
                     requests.push(Box::pin(async move {
                         let result = reply.await.unwrap_or(Err(ClientError::Disconnected));
-                        CommandResult::Reply(Reply::GitReviewAction(result))
+                        CommandResult::Reply(origin, Reply::GitReviewAction(result))
                     }));
                     None
                 }
                 Ok(None) => None,
-                Err(error) => Some(CommandResult::Reply(Reply::GitReviewAction(Err(error)))),
+                Err(error) => Some(CommandResult::Reply(origin, Reply::GitReviewAction(Err(error)))),
             },
             (_, DiffReviewEvent::Lookup(lookup)) => {
                 let reply = LookupReply::new(lookup, Err(ClientError::Disconnected.to_string()));
-                Some(CommandResult::Reply(Reply::GitReviewLookup(reply)))
+                Some(CommandResult::Reply(origin, Reply::GitReviewLookup(reply)))
             }
-            (_, _) => Some(CommandResult::Reply(Reply::GitReviewAction(Err(ClientError::Disconnected)))),
+            (_, _) => Some(CommandResult::Reply(origin, Reply::GitReviewAction(Err(ClientError::Disconnected)))),
         }
     }
 }

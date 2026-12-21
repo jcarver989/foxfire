@@ -11,9 +11,10 @@ use agent_client_protocol::v2::schema::{
     PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest, SelectedPermissionOutcome,
 };
 pub use foxfire_acp::artifact_review::{ArtifactReviewElicitationMeta, ArtifactReviewSubmission};
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum Elicitation {
     Form {
         source: String,
@@ -34,17 +35,17 @@ pub enum Elicitation {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PermissionChoice {
     pub id: String,
     pub name: String,
     pub kind: PermissionOptionKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ElicitationId(u64);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum ElicitationAnswer {
     Accept(Option<IndexMap<String, ElicitationContentValue>>),
     /// Picks one of a [`Elicitation::Permission`]'s choices by its id.

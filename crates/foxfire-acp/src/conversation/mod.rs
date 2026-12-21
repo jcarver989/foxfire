@@ -15,11 +15,13 @@ use crate::artifact::{Artifact, ArtifactSet, ArtifactSlot};
 use crate::client::AcpEvent;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use items::MessageRole;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use turn::WorkState;
 
 /// One session's conversation items and state of the current turn.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(from = "ConversationPatch", into = "ConversationPatch")]
 pub struct Conversation {
     session_id: acp::SessionId,
     id: ConversationId,
@@ -34,6 +36,40 @@ pub struct Conversation {
     context_usage: Option<acp::UsageUpdate>,
     plan: Option<acp::PlanItems>,
     unclaimed: Vec<SubAgent>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ConversationPatch {
+    session_id: acp::SessionId,
+    id: ConversationId,
+    revision: Revision,
+    items: Vec<ConversationItem>,
+    next_item_id: u64,
+    work: WorkState,
+    activity: Activity,
+    compactions: Vec<(acp::CompactionId, acp::CompactionStatus)>,
+    context_usage: Option<acp::UsageUpdate>,
+    plan: Option<acp::PlanItems>,
+}
+
+impl ConversationPatch {
+    pub fn items(&self) -> &[ConversationItem] {
+        &self.items
+    }
+}
+
+impl From<Conversation> for ConversationPatch {
+    fn from(conversation: Conversation) -> Self {
+        conversation.patch_since(None)
+    }
+}
+
+impl From<ConversationPatch> for Conversation {
+    fn from(patch: ConversationPatch) -> Self {
+        let mut conversation = Self::new(patch.session_id.clone());
+        conversation.apply_patch(patch);
+        conversation
+    }
 }
 
 pub fn is_plan_entry_finished(status: &acp::PlanEntryStatus) -> bool {
@@ -57,6 +93,58 @@ impl Conversation {
             plan: None,
             unclaimed: Vec::new(),
         }
+    }
+
+    pub fn patch_since(&self, previous: Option<(ConversationId, Revision)>) -> ConversationPatch {
+        let after = previous.filter(|(id, _)| *id == self.id).map(|(_, revision)| revision);
+        let items = match after {
+            Some(after) => self.items.iter().filter(|item| item.revision() > after).cloned().collect(),
+            None => self.items.clone(),
+        };
+        ConversationPatch {
+            session_id: self.session_id.clone(),
+            id: self.id,
+            revision: self.revision,
+            items,
+            next_item_id: self.next_item_id,
+            work: self.work,
+            activity: self.activity,
+            compactions: self.compactions.iter().map(|(id, status)| (id.clone(), status.clone())).collect(),
+            context_usage: self.context_usage.clone(),
+            plan: self.plan.clone(),
+        }
+    }
+
+    pub fn apply_patch(&mut self, patch: ConversationPatch) {
+        if self.id != patch.id {
+            *self = Self { id: patch.id, ..Self::new(patch.session_id.clone()) };
+        }
+        for item in patch.items {
+            let index = match self.items.binary_search_by_key(&item.id(), ConversationItem::id) {
+                Ok(index) => {
+                    self.items[index] = item;
+                    index
+                }
+                Err(index) => {
+                    self.items.insert(index, item);
+                    index
+                }
+            };
+            if let Some(message_id) = self.items[index].message_id() {
+                self.message_index.insert(message_id.clone(), index);
+            }
+            if let ConversationContent::Tool(tool) = self.items[index].content() {
+                self.tool_index.insert(tool.id().to_owned(), index);
+            }
+        }
+        self.session_id = patch.session_id;
+        self.revision = patch.revision;
+        self.next_item_id = patch.next_item_id;
+        self.work = patch.work;
+        self.activity = patch.activity;
+        self.compactions = patch.compactions.into_iter().collect();
+        self.context_usage = patch.context_usage;
+        self.plan = patch.plan;
     }
 
     pub fn apply_event(&mut self, event: &AcpEvent) -> Option<TurnFinished> {
