@@ -146,9 +146,9 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent-client-protocol"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2889673b9bc92e57857cb780f5431b684840c78a95a8edaa4afc00293d10dda"
+checksum = "850c00c4b4b8c11da040463d1ccffa079e2714e19179c3d859a4fdb9c662e186"
 dependencies = [
  "agent-client-protocol-derive",
  "agent-client-protocol-schema",
@@ -166,14 +166,14 @@ dependencies = [
  "shell-words",
  "tracing",
  "uuid",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "agent-client-protocol-conductor"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "658ec42bb475d438f8e67862d01bd8ed2f4c3de41e3bc2bfa62664baa3f39a74"
+checksum = "b0c3d44b1b71c9b7c43bb364edbf1d99aa5d3d6359f04a1a1bbf2f296dbc3120"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-trace-viewer",
@@ -195,9 +195,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-derive"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28022fad62329e9d350c3ddf818b6966b91196ef948e772d9a4d27f441f955f3"
+checksum = "4449c5848f8e9145d027ec92f4bd88dd37c4861dce46c873cb693a9acdfa1669"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -205,9 +205,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-polyfill"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e86acacc5f25555f67502302ce87c06b1f1c6518bf3a7e0d1050146a0175a98a"
+checksum = "4797012987504b15903133637e610b654056c679c8a4ae008b204e66c50d7099"
 dependencies = [
  "agent-client-protocol",
  "async-stream",
@@ -224,9 +224,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-rmcp"
-version = "5.6.1"
+version = "5.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69c1f41e19fc3d8f45a048ff426df525f415c9edd115599d8e65d6be9af85fbd"
+checksum = "e762577e5ae36ead8181cb2000b29fe1e2d98ebd1d3ca7abbbcf2a6224fe229d"
 dependencies = [
  "agent-client-protocol",
  "futures",
@@ -241,9 +241,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-schema"
-version = "1.22.0"
+version = "1.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "650e76dae0c8d3e772acb35184e6dd4defa0e15e130c96bf4c4586597f1f2d91"
+checksum = "8da5b5b7c498fc876f75aa003443fb4b54874685079833a92917e99815ffafb7"
 dependencies = [
  "anyhow",
  "derive_more",
@@ -258,9 +258,9 @@ dependencies = [
 
 [[package]]
 name = "agent-client-protocol-trace-viewer"
-version = "5.7.0"
+version = "5.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e984ee77fb7f4f075c00ceb110aa6d55617206a51940c476ffada3340fa6549"
+checksum = "46115c90e232a33919356939122167cf3d82905eba437d7774112c9b1e821cf2"
 dependencies = [
  "anyhow",
  "axum",
