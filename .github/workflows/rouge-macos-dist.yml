@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 60
     environment: rouge-macos-production
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: "false"
       - name: Install cargo-binstall
@@ -43,3 +43,10 @@ jobs:
           name: artifacts-rouge-macos
           path: .rouge/out/macos/dist/*
           if-no-files-found: error
+  tag:
+    name: Release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Print the release tag
+        run: echo "$GITHUB_REF_NAME"

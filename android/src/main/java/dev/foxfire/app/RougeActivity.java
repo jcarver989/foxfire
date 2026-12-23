@@ -3,6 +3,8 @@ package dev.foxfire.app;
 
 import android.content.res.Configuration;
 import android.os.Bundle;
+import androidx.core.view.HapticFeedbackConstantsCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.google.androidgamesdk.GameActivity;
@@ -37,6 +39,30 @@ public class RougeActivity extends GameActivity {
     public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         styleSystemBars(configuration);
+    }
+
+    public void impactHaptic() {
+        haptic(HapticFeedbackConstantsCompat.CONFIRM);
+    }
+
+    public void selectionHaptic() {
+        haptic(HapticFeedbackConstantsCompat.SEGMENT_TICK);
+    }
+
+    public void thresholdHaptic() {
+        haptic(HapticFeedbackConstantsCompat.GESTURE_THRESHOLD_ACTIVATE);
+    }
+
+    public void longPressHaptic() {
+        haptic(HapticFeedbackConstantsCompat.LONG_PRESS);
+    }
+
+    public void toggleHaptic(boolean checked) {
+        haptic(checked ? HapticFeedbackConstantsCompat.TOGGLE_ON : HapticFeedbackConstantsCompat.TOGGLE_OFF);
+    }
+
+    private void haptic(int action) {
+        runOnUiThread(() -> ViewCompat.performHapticFeedback(getWindow().getDecorView(), action));
     }
 
     private void styleSystemBars(Configuration configuration) {
