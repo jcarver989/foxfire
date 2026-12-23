@@ -48,8 +48,8 @@ impl ContextUsageDisplay {
 impl From<&acp::UsageUpdate> for ContextUsageDisplay {
     fn from(usage: &acp::UsageUpdate) -> Self {
         Self {
-            used_tokens: u32::try_from(usage.used).unwrap_or(u32::MAX),
-            limit_tokens: u32::try_from(usage.size).unwrap_or(u32::MAX),
+            used_tokens: u32::try_from(usage.used.value().copied().unwrap_or_default()).unwrap_or(u32::MAX),
+            limit_tokens: u32::try_from(usage.size.value().copied().unwrap_or_default()).unwrap_or(u32::MAX),
         }
     }
 }

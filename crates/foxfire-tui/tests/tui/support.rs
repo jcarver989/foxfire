@@ -262,7 +262,7 @@ pub(crate) fn tool_call(id: &str, title: &str) -> AcpEvent {
 }
 
 pub(crate) fn context_usage(used: u64, limit: u64) -> AcpEvent {
-    session_update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(used, limit)))
+    session_update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(used).size(limit)))
 }
 
 pub(crate) fn tool_completed_with_diff(id: &str) -> AcpEvent {

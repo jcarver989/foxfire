@@ -523,11 +523,15 @@ fn status_line_is_never_inserted_into_scrollback() {
 #[test]
 fn scrollback_insertion_does_not_duplicate_status_line() {
     let mut ui = TestUi::with_backend(InstrumentedBackend::new(120, 15));
-    ui.acp_event(session_update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(20_000, 200_000))));
+    ui.acp_event(session_update(acp::SessionUpdate::UsageUpdate(
+        acp::UsageUpdate::new().used(20_000_u64).size(200_000_u64),
+    )));
     ui.draw();
 
     ui.turn("hello", &numbered_lines("line", 20));
-    ui.acp_event(session_update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(40_000, 200_000))));
+    ui.acp_event(session_update(acp::SessionUpdate::UsageUpdate(
+        acp::UsageUpdate::new().used(40_000_u64).size(200_000_u64),
+    )));
 
     ui.draw();
 

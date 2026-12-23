@@ -244,7 +244,13 @@ impl Annotations {
                     self.stage(number, anchor, note, true);
                 }
             }
-            Heard::Resolve { number, resolved } => self.thread.update_core(|c| c.resolve_comment(number, resolved)),
+            Heard::Resolve { number, resolved } => self.thread.update_core(|c| {
+                c.resolve_comment(foxfire_acp::artifact::comment::ResolveCommentParams {
+                    session_id: c.session_id().clone(),
+                    number,
+                    resolved,
+                })
+            }),
             Heard::Hover { number } => {
                 self.drafts.hovered.set_if_changed(number);
             }

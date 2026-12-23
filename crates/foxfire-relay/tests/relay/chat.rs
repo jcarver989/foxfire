@@ -298,7 +298,7 @@ fn people_share_posts_reads_and_the_messages_a_prompt_is_sent_with() -> Result<(
         theo.run_until(|core| core.chat().is_some_and(|chat| chat.unread() == 1)).await;
         theo.core.mark_chat_read();
 
-        theo.core.submit(Submission { sources: vec![1], ..Submission::default() });
+        theo.core.submit(None, Submission { sources: vec![1], ..Submission::default() });
         theo.run_until(|core| core.chat().is_some_and(|chat| chat.unread() == 0 && chat.messages.len() == 2)).await;
         maya.run_until(|core| core.chat().is_some_and(|chat| chat.messages.len() == 2)).await;
         let received = relay.agent.prompt.recv().await.ok_or(TestError::Closed)?;

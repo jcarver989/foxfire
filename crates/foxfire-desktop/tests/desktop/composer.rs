@@ -188,7 +188,7 @@ fn the_sessions_options_sit_in_the_status_row_under_the_composer_in_the_chat_alo
     assert_options_lead_the_status_row(&mut harness);
 
     let turn = harness.start_turn(thread, &mut requests, "hi");
-    turn.update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(50_000, 200_000)));
+    turn.update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(50_000_u64).size(200_000_u64)));
     turn.end(acp::StopReason::EndTurn);
     harness.run_until(|_| thread.status() == ThreadStatus::Idle);
 
@@ -340,7 +340,7 @@ fn the_context_meter_shows_the_sessions_cost_beside_its_cells_and_follows_both_w
     let turn = harness.start_turn(thread, &mut requests, "hi");
 
     turn.update(acp::SessionUpdate::UsageUpdate(
-        acp::UsageUpdate::new(94_000, 200_000).cost(acp::Cost::new(2.47, "USD")),
+        acp::UsageUpdate::new().used(94_000_u64).size(200_000_u64).cost(acp::Cost::new(2.47, "USD")),
     ));
     harness.run_until(|harness| harness.shows("session-cost", "$2.47"));
     let [cells, cost] = ["context-cells", "session-cost"].map(|id| harness.bounds(id).expect("painted"));
@@ -361,7 +361,7 @@ fn a_window_of_unknown_size_shows_only_the_tokens_used() -> Result<(), TestError
     let (mut harness, thread) = DesktopHarness::alpha(agent);
     let turn = harness.start_turn(thread, &mut requests, "hi");
 
-    turn.update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(12_000, 0)));
+    turn.update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(12_000_u64).size(0_u64)));
     harness.run_until_painted("context-meter");
 
     harness.click("context-meter")?;
@@ -441,7 +441,7 @@ fn agent_with_models(names: &[&str], current: &str) -> (FakeAgent, FakeAgentRequ
 }
 
 fn usage(used: u64) -> acp::SessionUpdate {
-    acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new(used, 200_000))
+    acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(used).size(200_000_u64))
 }
 
 fn offering(options: Vec<acp::SessionConfigOption>) -> FakeAgent {
@@ -466,7 +466,7 @@ fn running_with_long_options() -> (DesktopHarness, Thread, QueuedTurns) {
         vec![acp::PlanEntry::new(step, acp::PlanEntryPriority::Medium, acp::PlanEntryStatus::InProgress)],
     ));
     turn.update(acp::SessionUpdate::UsageUpdate(
-        acp::UsageUpdate::new(50_000, 200_000).cost(acp::Cost::new(4.91, "USD")),
+        acp::UsageUpdate::new().used(50_000_u64).size(200_000_u64).cost(acp::Cost::new(4.91, "USD")),
     ));
     harness.run_until_painted("plan-toggle");
     harness.run_until_painted("session-cost");

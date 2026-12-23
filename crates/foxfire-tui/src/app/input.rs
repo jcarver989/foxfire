@@ -174,7 +174,11 @@ impl App {
         }
 
         if self.ui.keybindings.matches(KeyAction::Cancel, key) {
-            self.update_core(SessionCore::cancel);
+            self.update_core(|core| {
+                core.cancel(agent_client_protocol::v2::schema::CancelSessionNotification::new(
+                    core.session_id().clone(),
+                ))
+            });
             return;
         }
 
@@ -215,7 +219,13 @@ impl App {
     fn apply_config_cycle(&mut self, next: impl FnOnce(LocalConfigView<'_>) -> Option<(&str, &str)>) {
         let view = LocalConfigView::new(self.core.session().config_options());
         if let Some((id, value)) = next(view).map(|(id, value)| (id.to_owned(), value.to_owned())) {
-            self.update_core(|core| core.set_config_option(&id, &value));
+            self.update_core(|core| {
+                core.set_config_option(agent_client_protocol::v2::schema::SetSessionConfigOptionRequest::new(
+                    core.session_id().clone(),
+                    id.as_str(),
+                    value.as_str(),
+                ))
+            });
         }
     }
 
@@ -234,7 +244,7 @@ impl App {
             return;
         }
         let submission = self.composer.take_submission();
-        self.update_core(|core| core.submit(submission));
+        self.update_core(|core| core.submit(None, submission));
     }
 
     fn on_composer_paste(&mut self, text: &str) {
@@ -265,7 +275,13 @@ impl App {
                 if change.config_id == THEME_CONFIG_ID {
                     self.apply_theme_change(&change.new_value);
                 } else {
-                    self.update_core(|core| core.set_config_option(&change.config_id, &change.new_value));
+                    self.update_core(|core| {
+                        core.set_config_option(agent_client_protocol::v2::schema::SetSessionConfigOptionRequest::new(
+                            core.session_id().clone(),
+                            change.config_id.as_str(),
+                            change.new_value.as_str(),
+                        ))
+                    });
                 }
             }
             UiOutput::AuthenticateServer(server_name) => {
@@ -290,8 +306,8 @@ impl App {
                 self.update_core(|core| core.notify(&summary));
                 self.close_active();
             }
-            UiOutput::SubmitReview(prompt) => self.update_core(|core| core.submit_review(&prompt)),
-            UiOutput::ReviewEvent(event) => self.update_core(|core| core.send_review_event(event)),
+            UiOutput::SubmitReview(prompt) => self.update_core(|core| core.submit_review(None, &prompt)),
+            UiOutput::ReviewEvent(event) => self.update_core(|core| core.send_review_event(None, event)),
             UiOutput::Host(command) => self.queue(command),
         }
     }

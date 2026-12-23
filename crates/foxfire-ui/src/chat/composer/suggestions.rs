@@ -8,7 +8,7 @@ pub(crate) fn prompt_suggestions(thread: Thread, labels: &[String]) -> Div {
         .iter()
         .enumerate()
         .map(|(index, label)| {
-            let send = move || thread.update_core(|core| core.send_suggestion(index));
+            let send = move || thread.update_core(|core| core.send_suggestion(None, index));
             view! {
                 <button test_id={format!("prompt-suggestion-{index}")} label={label.clone()}
                         variant=ButtonVariant::Ghost control_size=ControlSize::Small on_click=send/>

@@ -462,7 +462,9 @@ async fn run(
         };
         let mut state = session.borrow_mut();
         match command {
-            Command::Agent(AgentCommand::Prompt { request_id, mut content, sources, .. }) => {
+            Command::Agent(AgentCommand::Prompt { request_id, request }) => {
+                let sources = foxfire_acp::chat::PromptMeta::from_meta(request.meta.as_ref()).sources;
+                let mut content = request.prompt;
                 if state.turn.is_some() {
                     answer(
                         &sender,

@@ -39,7 +39,7 @@ fn a_prompt_the_agent_dropped_is_sent_again_under_the_same_key_once_reconnected(
     run_local(async {
         let mut scene = SceneBuilder::default().restored().build();
         scene.until(|thread| thread.status() == ThreadStatus::Idle).await;
-        scene.thread.update_core(|core| core.submit(Submission::from("still there?")));
+        scene.thread.update_core(|core| core.submit(None, Submission::from("still there?")));
         let (sent, _unanswered) = scene.held_prompt(0).await;
 
         scene.drop_agent();

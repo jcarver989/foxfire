@@ -28,14 +28,12 @@ impl App {
             Effect::ElicitationRequested => self.show_elicitation(),
             Effect::ElicitationDismissed => self.close_elicitation_owner(),
             Effect::TurnFinished => self.queue(HostCommand::RingBell),
-            Effect::RestoreSubmission(submission) => self.composer.restore_submission(submission),
             Effect::SessionChanged => self.return_to_conversation(),
             Effect::SessionSettingsChanged(setting) => {
                 if let Some(Overlay::Settings(overlay)) = self.overlay.as_mut() {
                     overlay.on_setting_changed(setting, self.core.session());
                 }
             }
-            Effect::ReviewSubmitted => self.close_active(),
             Effect::GitReviewChanged => {
                 if let (Route::GitReview(screen), Some(state)) = (&mut self.route, self.core.git_review()) {
                     screen.install(state);
@@ -49,13 +47,15 @@ impl App {
                 self.composer.show_prompt_search_results(self.core.prompt_search());
             }
             Effect::ConnectionClosed => self.on_connection_closed(),
-            Effect::ArtifactLoaded(_) => {}
-            Effect::Reply(reply) => self.apply_reply(reply),
+            Effect::Reply(_, reply) => self.apply_reply(reply),
         }
     }
 
     fn apply_reply(&mut self, reply: Reply) {
         match reply {
+            Reply::SubmissionRestored(submission) => self.composer.restore_submission(submission),
+            Reply::ReviewSubmitted => self.close_active(),
+            Reply::ArtifactLoaded(_) => {}
             Reply::GitReviewAction(result) => {
                 if let Route::GitReview(screen) = &mut self.route {
                     screen.on_action_result(result);

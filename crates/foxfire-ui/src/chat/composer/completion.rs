@@ -62,6 +62,7 @@ impl CompletionMenu {
     pub(crate) fn render(&self, on_choose: Callback<(usize,)>) -> Div {
         let empty = self.status.clone().unwrap_or_else(|| {
             match self.token.trigger {
+                Trigger::Conversation(_) => "No matching conversations",
                 Trigger::File => "No matching files",
                 Trigger::Command => "No matching commands",
             }

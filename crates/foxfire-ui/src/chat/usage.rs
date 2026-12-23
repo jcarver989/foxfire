@@ -48,7 +48,10 @@ fn figure(id: &'static str, label: &'static str, value: impl Fn() -> Option<Stri
 
 #[allow(clippy::cast_precision_loss, reason = "The cells only need subpixel precision; labels use integer counts.")]
 fn share(usage: &acp::UsageUpdate) -> f32 {
-    if usage.size == 0 { 0.0 } else { usage.used.min(usage.size) as f32 / usage.size as f32 }
+    let (Some(&used), Some(&size)) = (usage.used.value(), usage.size.value()) else {
+        return 0.0;
+    };
+    if size == 0 { 0.0 } else { used.min(size) as f32 / size as f32 }
 }
 
 fn level(share: f32) -> Ground {
@@ -62,15 +65,21 @@ fn level(share: f32) -> Ground {
 }
 
 fn counts(usage: &acp::UsageUpdate) -> String {
-    if usage.size == 0 {
-        format!("{} tokens", token_count(usage.used))
+    let Some(&used) = usage.used.value() else {
+        return String::new();
+    };
+    let size = usage.size.value().copied().unwrap_or_default();
+    if size == 0 {
+        format!("{} tokens", token_count(used))
     } else {
-        format!("{} / {} tokens", token_count(usage.used), token_count(usage.size))
+        format!("{} / {} tokens", token_count(used), token_count(size))
     }
 }
 
 fn left(usage: &acp::UsageUpdate) -> Option<String> {
-    (usage.size > 0).then(|| format!("{} tokens", token_count(usage.size.saturating_sub(usage.used))))
+    let size = *usage.size.value()?;
+    let used = *usage.used.value()?;
+    (size > 0).then(|| format!("{} tokens", token_count(size.saturating_sub(used))))
 }
 
 const PANEL_WIDTH: f32 = 64.0 * UNIT;

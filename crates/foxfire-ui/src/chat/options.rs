@@ -69,7 +69,15 @@ impl SessionOptions {
             let handle = SearchPickerHandle::new(items, move |event| {
                 let closed = picker_closed(&event, |index| {
                     if let Some(value) = values.get(index) {
-                        thread.update_core(|core| core.set_config_option(&option_id, &value.value));
+                        thread.update_core(|core| {
+                            core.set_config_option(
+                                agent_client_protocol::v2::schema::SetSessionConfigOptionRequest::new(
+                                    core.session_id().clone(),
+                                    option_id.as_str(),
+                                    value.value.as_str(),
+                                ),
+                            )
+                        });
                     }
                 });
                 if closed {

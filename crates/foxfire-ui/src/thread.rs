@@ -201,14 +201,14 @@ impl Thread {
 
     pub fn send(&self, submission: Submission) {
         if self.state.with_untracked(|state| state.connected_core().is_some()) {
-            self.update_core(|core| core.submit(submission));
+            self.update_core(|core| core.submit(None, submission));
         } else {
             self.emit(&ThreadEvent::SubmissionRestored(submission));
         }
     }
 
     pub fn load_artifact(&self, id: ArtifactId) {
-        self.update_core(|core| core.load_artifact(id));
+        self.update_core(|core| core.load_artifact(None, id));
     }
 
     pub fn report_error(&self, message: &str) {
@@ -410,20 +410,20 @@ impl Thread {
                 });
             }
             Effect::ElicitationRequested => ThreadEvent::NeedsInput,
-            Effect::RestoreSubmission(submission) => ThreadEvent::SubmissionRestored(submission),
+            Effect::Reply(_, Reply::SubmissionRestored(submission)) => ThreadEvent::SubmissionRestored(submission),
             Effect::TurnFinished => ThreadEvent::TurnFinished,
-            Effect::ReviewSubmitted => ThreadEvent::ReviewSubmitted,
-            Effect::Reply(Reply::GitReviewAction(result)) => ThreadEvent::ReviewActionFinished(result),
-            Effect::Reply(Reply::GitReviewLookup(reply)) => ThreadEvent::ReviewLookupFinished(reply),
+            Effect::Reply(_, Reply::ReviewSubmitted) => ThreadEvent::ReviewSubmitted,
+            Effect::Reply(_, Reply::GitReviewAction(result)) => ThreadEvent::ReviewActionFinished(result),
+            Effect::Reply(_, Reply::GitReviewLookup(reply)) => ThreadEvent::ReviewLookupFinished(reply),
             Effect::PromptSearchUpdated => ThreadEvent::PromptSearchUpdated,
-            Effect::ArtifactLoaded(content) => ThreadEvent::ArtifactLoaded(content),
+            Effect::Reply(_, Reply::ArtifactLoaded(content)) => ThreadEvent::ArtifactLoaded(content),
             Effect::ConnectionClosed
             | Effect::ElicitationDismissed
             | Effect::SessionChanged
             | Effect::SessionSettingsChanged(_)
             | Effect::GitReviewChanged
             | Effect::WorkspacesListed(_)
-            | Effect::Reply(_) => return,
+            | Effect::Reply(_, _) => return,
         };
         self.emit(&event);
     }

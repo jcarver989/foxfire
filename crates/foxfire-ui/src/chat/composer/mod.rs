@@ -23,7 +23,7 @@ use foxfire_core::composer::completion_token::Trigger;
 use foxfire_core::composer::prompt_history::PromptHistory;
 use foxfire_core::composer::prompt_search::PromptSearchStatus;
 use foxfire_core::composer::submission::Submission;
-use foxfire_core::session_core::{SessionCore, prompt_suggestion_text};
+use foxfire_core::session_core::prompt_suggestion_text;
 use foxfire_core::session_model::WorkspaceAccess;
 use queued::queued_prompts;
 use rouge::core::{
@@ -473,6 +473,7 @@ impl Composer {
             return;
         }
         let menu = match token.trigger {
+            Trigger::Conversation(_) => None,
             Trigger::Command => {
                 let commands = self.thread.with_core(|core| core.available_commands().to_vec()).unwrap_or_default();
                 (!commands.is_empty()).then(|| CompletionMenu::commands(token, &text, &commands))
@@ -487,7 +488,9 @@ impl Composer {
     }
 
     fn cancel(self) {
-        self.thread.update_core(SessionCore::cancel);
+        self.thread.update_core(|core| {
+            core.cancel(agent_client_protocol::v2::schema::CancelSessionNotification::new(core.session_id().clone()))
+        });
     }
 
     fn completion(self) -> Option<CompletionMenu> {

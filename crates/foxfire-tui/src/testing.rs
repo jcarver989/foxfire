@@ -449,7 +449,7 @@ impl World {
         tokio.block_on(local.run_until(async {
             let mut quiet_turns = 0;
             while quiet_turns < QUIET_TURNS
-                || matches!(app.core().foreground(), ForegroundOperation::PreparingPrompt(_))
+                || matches!(app.core().foreground(), ForegroundOperation::PreparingPrompt(..))
             {
                 let message = match runtimes.host.results.pop_front() {
                     Some(result) => Some(Message::Host(Box::new(result))),
