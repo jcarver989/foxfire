@@ -34,7 +34,8 @@ fn main() {
     if options.capture.is_some() || options.benchmark {
         let _entered = Runtime::new().enter();
         let mut ui = component_test().size(960.0, 840.0).scale(options.scale).build(move || preview(options.reduced));
-        ui.run(1.3);
+        ui.advance(0.0);
+        ui.advance_frames(26);
         if let Some(path) = options.capture {
             let image = ui.render().expect("render the foxfire gallery");
             fs::write(&path, image.to_png().expect("encode the gallery")).expect("write the gallery");

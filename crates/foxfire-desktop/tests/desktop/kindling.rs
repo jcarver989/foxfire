@@ -10,7 +10,8 @@ fn reduced_motion_shows_the_burning_composer_without_a_clock() {
     scene.ui.advance(0.0);
     let before = scene.ui.render().unwrap().pixels;
 
-    scene.ui.run(3.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(60);
 
     assert!(!scene.ui.is_animating());
     assert_eq!(scene.ui.render().unwrap().pixels, before);
@@ -20,11 +21,13 @@ fn reduced_motion_shows_the_burning_composer_without_a_clock() {
 #[test]
 fn turning_on_reduced_motion_stills_a_burning_fire_and_shows_the_composer() {
     let mut scene = SceneBuilder::default().build();
-    scene.ui.run(0.2);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(4);
     assert!(scene.ui.is_animating());
 
     scene.motion.set_reduced(true);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
 
     assert!(!scene.ui.is_animating(), "the preference applies to mounted art");
     assert_eq!(scene.reveal.get(), 1.0);
@@ -33,20 +36,23 @@ fn turning_on_reduced_motion_stills_a_burning_fire_and_shows_the_composer() {
 #[test]
 fn the_composer_is_hidden_while_the_fire_kindles_and_then_shown() {
     let mut scene = SceneBuilder::default().build();
-    scene.ui.run(0.02);
+    scene.ui.advance(0.0);
     assert!(scene.reveal.get() < 1.0, "hidden while the fire kindles: {}", scene.reveal.get());
 
-    scene.ui.run(5.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(100);
     assert_eq!(scene.reveal.get(), 1.0);
 }
 
 #[test]
 fn unfocusing_the_window_mid_bloom_shows_the_composer_at_once() {
     let mut scene = SceneBuilder::default().build();
-    scene.ui.run(0.2);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(4);
 
     scene.ui.set_focused(false);
-    scene.ui.run(0.1);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(2);
 
     assert_eq!(scene.reveal.get(), 1.0);
 }
@@ -54,14 +60,17 @@ fn unfocusing_the_window_mid_bloom_shows_the_composer_at_once() {
 #[test]
 fn an_unfocused_window_holds_the_fire_still_and_refocusing_keeps_the_composer_shown() {
     let mut scene = SceneBuilder::default().build();
-    scene.ui.run(5.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(100);
 
     scene.ui.set_focused(false);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "an unfocused window is still");
 
     scene.ui.set_focused(true);
-    scene.ui.run(0.1);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(2);
     assert!(scene.ui.is_animating());
     assert_eq!(scene.reveal.get(), 1.0, "the composer stays shown");
 }

@@ -218,7 +218,8 @@ fn the_sidebar_slides_back_in_unless_motion_is_reduced() -> Result<(), TestError
         let mut harness = DesktopHarnessBuilder::default().motion(MotionScale::Full).build();
         harness.preferences().update(|settings| settings.reduced_motion = reduced);
         harness.press("secondary-b");
-        harness.ui().run(1.0);
+        harness.ui().advance(0.0);
+        harness.ui().advance_frames(20);
 
         harness.press("secondary-b");
         harness.ui().draw()?;

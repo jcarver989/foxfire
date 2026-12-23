@@ -155,7 +155,8 @@ fn the_tray_follows_reduced_motion_chosen_after_the_thread_was_built() -> TestRe
         .start("/alpha");
     harness.preferences().update(|settings| settings.reduced_motion = true);
     harness.advance();
-    harness.ui().run(2.0);
+    harness.ui().advance(0.0);
+    harness.ui().advance_frames(40);
 
     for shown in [true, false] {
         harness.click("past-sessions-toggle")?;

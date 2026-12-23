@@ -4,6 +4,7 @@ use foxfire_ui::platform::ChatPlatform;
 use foxfire_ui::ui::ActiveReviewTheme;
 use foxfire_web::web_view;
 use rouge::core::inspect::Missing;
+use rouge::core::inspect::Stage;
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Appearance, InputKind, Point};
 use rouge::persist::MemoryStorage;
@@ -20,7 +21,7 @@ async fn appearance_follows_the_system_until_overridden_and_saves_both_palettes(
     let (mut ui, theme) = hosted(&storage, InputKind::Pointer);
     assert_eq!(theme_id(theme), "github-light");
     ui.set_appearance(Appearance::Dark);
-    ui.run(0.0);
+    ui.run(0.0).await;
     assert_eq!(theme_id(theme), "github-dark");
     assert_eq!(storage.get(KEY), None);
 
@@ -33,7 +34,7 @@ async fn appearance_follows_the_system_until_overridden_and_saves_both_palettes(
     let saved = storage.get(KEY);
     ui.set_appearance(Appearance::Light);
     ui.set_appearance(Appearance::Dark);
-    ui.run(0.0);
+    ui.run(0.0).await;
     assert_eq!(theme_id(theme), "github-light");
     assert_eq!(storage.get(KEY), saved);
 
@@ -67,7 +68,7 @@ async fn appearance_follows_the_system_until_overridden_and_saves_both_palettes(
     restored.click_on("appearance-system")?;
     assert_eq!(theme_id(theme), "alabaster");
     restored.set_appearance(Appearance::Dark);
-    restored.run(0.0);
+    restored.advance(0.0);
     assert_eq!(theme_id(theme), "nord");
     Ok(())
 }
@@ -78,15 +79,15 @@ async fn the_touch_sheet_scrolls_and_leaves_the_conversation_draft_intact() -> R
     let storage = MemoryStorage::default();
     let (mut ui, theme) = hosted(&storage, InputKind::Touch);
     ui.tap_on("launch-demo")?;
-    ui.run(1.0);
+    ui.run(1.0).await;
     ui.tap_on("composer-text")?;
     assert!(ui.has_focus(), "the composer takes focus on tap");
     ui.type_text("unsent draft");
     assert!(ui.text_bounds("unsent draft").is_some(), "draft is visible before entering Settings");
     ui.tap_on("conversation-nav-back")?;
-    ui.run(0.5);
+    ui.run(0.5).await;
     ui.tap_on("open-settings")?;
-    ui.run(0.5);
+    ui.run(0.5).await;
     assert!(ui.rect_of("settings")?.contains(ui.center_of("settings-done")?));
     ui.tap_on("appearance-dark")?;
     assert_eq!(theme_id(theme), "github-dark");
@@ -103,7 +104,7 @@ async fn the_touch_sheet_scrolls_and_leaves_the_conversation_draft_intact() -> R
     let start = Point::new(list.center().x, (list.origin.y + list.size.height) - 16.0);
     let end = Point::new(start.x, list.origin.y + 16.0);
     ui.swipe(start, end);
-    ui.run(0.5);
+    ui.run(0.5).await;
     assert_ne!(ui.bounds_of("github-dark"), before, "the picker rows scroll");
     let option = ["nord", "one-dark", "solarized-dark", "tokyo-night", "vesper"]
         .into_iter()
@@ -118,10 +119,10 @@ async fn the_touch_sheet_scrolls_and_leaves_the_conversation_draft_intact() -> R
     assert_eq!(theme_id(theme), option);
     assert!(ui.bounds_of("dark-themes").is_none());
     ui.tap_on("settings-done")?;
-    ui.run(0.5);
+    ui.run(0.5).await;
     assert!(ui.bounds_of("settings").is_none());
     ui.tap_on("thread-demo-1")?;
-    ui.run(0.5);
+    ui.run(0.5).await;
     assert!(ui.text_bounds("unsent draft").is_some());
     drop(ui);
 
@@ -143,7 +144,7 @@ async fn unreadable_preferences_and_invalid_palette_ids_fall_back_without_writin
         let (mut ui, theme) = hosted(&storage, InputKind::Pointer);
         assert_eq!(theme_id(theme), "github-light");
         ui.set_appearance(Appearance::Dark);
-        ui.run(0.0);
+        ui.run(0.0).await;
         assert_eq!(theme_id(theme), dark);
         assert_eq!(storage.get(KEY).as_deref(), Some(saved));
     }

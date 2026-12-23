@@ -51,31 +51,36 @@ fn the_newest_cell_breathes_only_while_live_seen_and_allowed_to_move() {
     assert!(scene.ui.is_animating());
 
     scene.motion.set_reduced(true);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "reduced motion holds it still");
     scene.motion.set_reduced(false);
     scene.ui.advance(0.0);
     assert!(scene.ui.is_animating());
 
     scene.ui.set_focused(false);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "an unfocused window is still");
     scene.ui.set_focused(true);
     scene.ui.advance(0.0);
     assert!(scene.ui.is_animating());
 
     scene.live.set(false);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "nothing is happening");
 }
 
 #[test]
 fn breathing_runs_on_the_compositor_alone() {
     let mut scene = SceneBuilder::default().share(0.47).live(true).build();
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     let before = scene.ui.stats();
 
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
 
     let after = scene.ui.stats();
     assert_eq!((before.layouts, before.paints, before.patches), (after.layouts, after.paints, after.patches));

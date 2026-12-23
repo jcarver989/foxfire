@@ -11,6 +11,7 @@ use foxfire_ui::ui::{
     ActiveReviewTheme, ActivityMark, ActivityMotion, ThemeChoice, ThemePair, ThemePreference, ThemeSet, Wording,
 };
 use rouge::core::inspect::Missing;
+use rouge::core::inspect::Stage;
 use rouge::core::testing::{TestError as UiError, TestUi};
 use rouge::core::{Point, Styled, View, div, dynamic, view};
 use rouge::persist::{MemoryStorage, Storage};
@@ -29,12 +30,12 @@ async fn a_host_shows_its_own_words_and_mark_in_every_state() -> Result<(), Test
     host.ui.click_on("composer-text")?;
     host.ui.type_text("/permission");
     assert!(host.ui.press("enter"));
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert!(host.ui.bounds_of("lemon").is_some(), "the host's mark shows the activity");
     host.assert_unbranded();
 
     host.backend.set_state(&host.thread, HostedState::Ended)?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert!(host.says("Lemon again"), "{:?}", host.text());
     assert!(host.says("Lemon returning") || host.says("Lemon stuck"), "{:?}", host.text());
     host.assert_unbranded();
@@ -47,7 +48,7 @@ async fn a_host_without_a_mark_still_shows_activity() -> Result<(), TestError> {
     host.ui.click_on("composer-text")?;
     host.ui.type_text("/permission");
     assert!(host.ui.press("enter"));
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert!(host.ui.bounds_of("activity").is_some());
     assert!(host.ui.bounds_of("lemon").is_none());
     Ok(())
@@ -58,14 +59,14 @@ async fn an_artifact_loads_newer_versions_into_one_page_and_lets_users_revisit_e
     let mut host = HostBuilder::default().build().await?;
     for version in [1, 2] {
         host.backend.submit_artifact(&host.thread, &pricing_artifact(version), pricing_content(version))?;
-        host.ui.run(0.2);
+        host.ui.run(0.2).await;
         assert_eq!(host.engine.content(0), Some(WebContent::html(format!("<h1>Pricing v{version}</h1>"))));
         assert!(host.says("pricing.html") && host.says(&format!("v{version}")), "{:?}", host.text());
     }
     assert_eq!(host.engine.opened(), 1);
     host.ui.scroll_into_view("transcript", "artifact-0-v1")?;
     host.ui.click_on("artifact-0-v1")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!(host.engine.content(0), Some(WebContent::html("<h1>Pricing v1</h1>")));
     let told = host.told(0);
     assert_eq!((&told["version"], &told["latest"], &told["annotating"]), (&json!(1), &json!(2), &json!(false)));
@@ -73,7 +74,7 @@ async fn an_artifact_loads_newer_versions_into_one_page_and_lets_users_revisit_e
 
     host.ui.scroll_into_view("transcript", "artifact-0-latest")?;
     host.ui.click_on("artifact-0-latest")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!(host.engine.content(0), Some(WebContent::html("<h1>Pricing v2</h1>")));
     Ok(())
 }
@@ -88,25 +89,25 @@ async fn board_members_share_neither_pages_nor_comments_and_keep_their_history()
         compact.title = "Compact".into();
         let set = ArtifactSet { first: first.clone(), related: vec![compact] };
         host.backend.submit_artifact_set(&host.thread, set, [pricing_content(1), pricing_content(version)])?;
-        host.ui.run(0.2);
+        host.ui.run(0.2).await;
         assert_eq!(host.engine.opened(), 2);
         assert_eq!(host.engine.content(0), Some(WebContent::html("<h1>Pricing v1</h1>")));
         assert_eq!(host.engine.content(1), Some(WebContent::html(format!("<h1>Pricing v{version}</h1>"))));
     }
     host.ui.click_on("artifact-0-board-card-compact")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert!(host.engine.placement(1).is_some_and(|p| p.interactive));
     assert!(host.ui.bounds_of("artifact-0-v1").is_some());
     host.ui.click_on("artifact-0-comment")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!((&host.told(1)["annotating"], &host.told(0)["annotating"]), (&json!(true), &json!(false)));
     host.hear(1, &comment("For compact only"));
     host.ui.click_text("Heading “Pricing v1”")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!((host.opened(1), host.opened(0)), (vec![1], vec![]));
     host.ui.click_on("artifact-0-comment")?;
     host.ui.click_on("artifact-0-v1")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!(host.engine.content(1), Some(WebContent::html("<h1>Pricing v1</h1>")));
     Ok(())
 }
@@ -116,12 +117,12 @@ async fn comment_drafts_toggle_edit_renumber_and_send_with_the_message() -> Resu
     let mut host = HostBuilder::default().build().await?;
     assert!(host.ui.bounds_of("composer-comment").is_none());
     host.backend.submit_artifact(&host.thread, &pricing_artifact(1), pricing_content(1))?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert!(host.engine.options(0).is_some_and(|o| o.content_script.is_some()));
     assert_eq!(host.placeholder().as_deref(), Some(WORDS.placeholder));
 
     host.ui.click_on("composer-comment")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!(
         (&host.told(0)["annotating"], host.placeholder().as_deref()),
         (&json!(true), Some(WORDS.placeholder_commenting))
@@ -129,7 +130,7 @@ async fn comment_drafts_toggle_edit_renumber_and_send_with_the_message() -> Resu
     host.hear(0, &json!({ "foxfire": "annotating", "on": false }));
     assert_eq!(host.told(0)["annotating"], json!(false));
     host.ui.click_on("artifact-0-comment")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!(host.told(0)["annotating"], json!(true));
 
     host.emit(0, &comment("First"));
@@ -139,7 +140,7 @@ async fn comment_drafts_toggle_edit_renumber_and_send_with_the_message() -> Resu
     host.hear(0, &json!({ "foxfire": "remove", "number": 1 }));
     assert_eq!(draft_pairs(&host.told(0)), [(1, "Much bigger".into())]);
     host.ui.click_on("composer-comment-1-remove")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     assert_eq!(draft_pairs(&host.told(0)), []);
     assert!(!host.says("Heading “Pricing v1”"));
 
@@ -149,7 +150,7 @@ async fn comment_drafts_toggle_edit_renumber_and_send_with_the_message() -> Resu
     assert!(host.says("Heading “Pricing v1”") && host.ui.bounds_of("artifact-0-send").is_none());
     host.ui.click_on("composer-text")?;
     assert!(host.ui.press("enter"));
-    host.ui.run(0.5);
+    host.ui.run(0.5).await;
 
     assert!(host.prompt_comment(1).is_some() && host.says("Nearly there.") && host.says("Friendlier title"));
     assert_eq!((&host.told(0)["threads"][0]["status"], &host.told(0)["annotating"]), (&json!("sent"), &json!(false)));
@@ -175,7 +176,7 @@ async fn agent_answers_follow_ups_counts_and_resolution_stay_in_sync() -> Result
     host.send_comment("Keep the chart?")?;
 
     host.backend.answer_comment(&host.thread, 1, CommentStatus::Question, "Your call.")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     host.hear(0, &json!({ "foxfire": "reply", "number": 1, "note": "Cut it." }));
     assert_eq!(
         (&host.told(0)["drafts"][0]["number"], &host.told(0)["drafts"][0]["followUp"]),
@@ -184,7 +185,7 @@ async fn agent_answers_follow_ups_counts_and_resolution_stay_in_sync() -> Result
     assert!(host.says("Reply"), "{:?}", host.text());
 
     host.backend.answer_comment(&host.thread, 1, CommentStatus::Addressed, "Retitled it.")?;
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     let thread = &host.told(0)["threads"][0];
     assert_eq!((&thread["status"], &thread["entries"][2]["note"]), (&json!("addressed"), &json!("Retitled it.")));
     host.hear(0, &json!({ "foxfire": "counts", "counts": [1, 0, 0, 0] }));
@@ -199,7 +200,7 @@ async fn agent_answers_follow_ups_counts_and_resolution_stay_in_sync() -> Result
 async fn an_artifact_full_screen_covers_the_window_down_to_the_composer() -> Result<(), TestError> {
     let mut host = HostBuilder::default().with_sidebar().with_artifact().await?;
     host.ui.click_on("artifact-0-expand")?;
-    host.ui.run(1.0);
+    host.ui.run(1.0).await;
     let (screen, page) = (host.ui.rect_of("artifact-0-screen")?, host.ui.rect_of("artifact-0-screen-container")?);
     let (sidebar, composer) = (host.ui.rect_of("sidebar")?, host.ui.rect_of("composer-text")?);
     let corner = sidebar.max() - Point::new(1.0, 1.0);
@@ -224,7 +225,7 @@ async fn hovering_and_clicking_a_chip_syncs_hover_and_scrolls_its_artifact_into_
     for step in 0..4u8 {
         host.ui.pointer_moved(chip.center() + Point::new(f32::from(step), 0.0));
     }
-    host.ui.run(0.2);
+    host.ui.run(0.2).await;
     let mut hovered: Vec<Value> = host.messages(0)[before..].iter().map(|m| m["hovered"].clone()).collect();
     hovered.dedup();
     assert_eq!(hovered, [json!(1)]);
@@ -233,12 +234,12 @@ async fn hovering_and_clicking_a_chip_syncs_hover_and_scrolls_its_artifact_into_
         host.ui.click_on("composer-text")?;
         host.ui.type_text(&format!("Another thought {prompt}\nthat runs\nover several\nlines"));
         assert!(host.ui.press("enter"));
-        host.ui.run(0.5);
+        host.ui.run(0.5).await;
     }
     assert!(!host.card_in_view(0));
     host.hear(0, &comment("Bring back"));
     host.ui.click_text("Heading “Pricing v1”")?;
-    host.ui.run(1.0);
+    host.ui.run(1.0).await;
     assert!(host.card_in_view(0));
     Ok(())
 }
@@ -372,7 +373,7 @@ impl HostBuilder {
     async fn with_artifact(self) -> Result<Host, TestError> {
         let mut host = self.build().await?;
         host.backend.submit_artifact(&host.thread, &pricing_artifact(1), pricing_content(1))?;
-        host.ui.run(0.2);
+        host.ui.run(0.2).await;
         Ok(host)
     }
 
@@ -400,7 +401,7 @@ impl HostBuilder {
                     .then(|| untrack(|| list.open(&shown).map(|(_, pane)| lay_out(&pane, self.sidebar))))
             })
         });
-        ui.run(0.5);
+        ui.run(0.5).await;
         Ok(Host { ui, backend, thread, engine, _entered: entered })
     }
 }
@@ -408,7 +409,8 @@ impl HostBuilder {
 impl Host {
     fn hear(&mut self, page: usize, message: &Value) {
         self.emit(page, message);
-        self.ui.run(0.2);
+        self.ui.advance(0.0);
+        self.ui.advance_frames(4);
     }
 
     fn emit(&self, page: usize, message: &Value) {
@@ -442,7 +444,8 @@ impl Host {
         self.hear(0, &comment(note));
         self.ui.click_on("composer-text")?;
         assert!(self.ui.press("enter"));
-        self.ui.run(0.5);
+        self.ui.advance(0.0);
+        self.ui.advance_frames(10);
         Ok(())
     }
 

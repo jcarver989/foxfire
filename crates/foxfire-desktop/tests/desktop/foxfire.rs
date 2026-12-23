@@ -10,7 +10,8 @@ fn waiting_and_reduced_motion_have_no_clock_and_never_change_pixels() {
     for (state, reduced) in [(ActivityState::Waiting, false), (ActivityState::Writing, true)] {
         let mut scene = SceneBuilder::default().state(state).reduced(reduced).build();
         let before = scene.ui.render().unwrap().pixels;
-        scene.ui.run(3.0);
+        scene.ui.advance(0.0);
+        scene.ui.advance_frames(60);
         assert!(!scene.ui.is_animating());
         assert_eq!(scene.ui.render().unwrap().pixels, before);
     }
@@ -21,34 +22,40 @@ fn clipped_hidden_and_unfocused_foxfires_stop_and_resume_their_clocks() {
     let mut scene = SceneBuilder::default().build();
     assert!(scene.ui.is_animating());
     scene.offset.set(1000.0);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "clipped art is still");
     scene.offset.set(0.0);
     scene.ui.advance(0.0);
     assert!(scene.ui.is_animating());
     scene.hidden.set(true);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "hidden art is still");
     scene.hidden.set(false);
     scene.ui.advance(0.0);
     assert!(scene.ui.is_animating());
     scene.ui.set_focused(false);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "unfocused art is still");
     scene.ui.set_focused(true);
     scene.ui.advance(0.0);
     assert!(scene.ui.is_animating());
     scene.motion.set_reduced(true);
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     assert!(!scene.ui.is_animating(), "the preference applies to mounted art");
 }
 
 #[test]
 fn many_running_foxfires_animate_on_the_compositor_alone() {
     let mut scene = SceneBuilder::default().count(32).build();
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     let before = scene.ui.stats();
-    scene.ui.run(1.0);
+    scene.ui.advance(0.0);
+    scene.ui.advance_frames(20);
     let after = scene.ui.stats();
     assert_eq!(before.layouts, after.layouts);
     assert_eq!(before.paints, after.paints);
@@ -69,7 +76,8 @@ fn a_running_foxfire_wakes_the_compositor_at_most_thirty_times_a_second() {
         ActivityState::Compacting,
     ] {
         let mut scene = SceneBuilder::default().state(state).build();
-        scene.ui.run(1.0);
+        scene.ui.advance(0.0);
+        scene.ui.advance_frames(20);
         scene.ui.draw().unwrap();
         let frames = scene.ui.compositor_frames(1.0).unwrap();
         assert!((1..=30).contains(&frames), "{state:?} drew {frames} frames in a second");

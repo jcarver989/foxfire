@@ -5,6 +5,7 @@ use foxfire_relay::Relay;
 use foxfire_ui::platform::ChatPlatform;
 use foxfire_web::relay_view;
 use rouge::core::InputKind;
+use rouge::core::inspect::Stage;
 use rouge::core::testing::{TestError as UiError, TestUi};
 use rouge::persist::MemoryStorage;
 use rouge::reactive::{Entered, Runtime, set_tokio};
@@ -22,14 +23,17 @@ fn a_conversation_is_held_with_a_relay() -> Result<(), TestError> {
         let agent = FakeAgent::new("live").prompt_reply("Hello from the relay.");
         let mut browser = Browser::open(agent, InputKind::Pointer).await?;
         browser.ui.hover_on("project-relay")?;
-        browser.ui.run(0.25);
+        browser.ui.advance(0.0);
+        browser.ui.advance_frames(5);
         assert!(browser.ui.bounds_of("launch-relay").is_none());
         browser.ui.hover_on("thread-relay")?;
-        browser.ui.run(0.25);
+        browser.ui.advance(0.0);
+        browser.ui.advance_frames(5);
         assert!(browser.ui.bounds_of("stop-relay").is_none());
         browser.ui.click_on("thread-relay")?;
         browser.wait_for_session().await;
-        browser.ui.run(1.0);
+        browser.ui.advance(0.0);
+        browser.ui.advance_frames(20);
         browser.ui.click_on("composer-text")?;
         browser.ui.type_text("hello?");
         assert!(browser.ui.press("enter"));
@@ -46,17 +50,20 @@ fn a_touch_relay_keeps_its_draft_when_reopened() -> Result<(), TestError> {
         browser.ui.tap_on("thread-relay")?;
         browser.wait_for_session().await;
         let ui = &mut browser.ui;
-        ui.run(1.0);
+        ui.advance(0.0);
+        ui.advance_frames(20);
         assert!(ui.bounds_of("end-thread").is_none());
         ui.tap_on("composer-text")?;
         assert!(ui.accepts_text(), "composer at {:?}", ui.rect_of("composer-text")?);
         ui.type_text("unsent relay draft");
         assert!(ui.text_bounds("unsent relay draft").is_some());
         ui.tap_on("conversation-nav-back")?;
-        ui.run(0.5);
+        ui.advance(0.0);
+        ui.advance_frames(10);
         assert!(ui.bounds_of("composer").is_none());
         ui.tap_on("thread-relay")?;
-        ui.run(0.5);
+        ui.advance(0.0);
+        ui.advance_frames(10);
         assert!(ui.text_bounds("unsent relay draft").is_some());
         Ok(())
     })
@@ -107,7 +114,7 @@ impl Browser {
 
     async fn until(&mut self, done: impl Fn(&mut TestUi) -> bool) {
         loop {
-            self.ui.run(0.0);
+            self.ui.run(0.0).await;
             if done(&mut self.ui) {
                 return;
             }

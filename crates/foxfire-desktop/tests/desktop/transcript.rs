@@ -213,12 +213,14 @@ fn a_running_turns_steps_fade_upward_once_there_are_more_than_show() -> Result<(
         turn.update(bash(&format!("call-{call}"), command, acp::ToolCallStatus::Completed));
     }
     harness.run_until_painted("tool-card-3");
-    harness.ui().run(2.0);
+    harness.ui().advance(0.0);
+    harness.ui().advance_frames(40);
     assert!(paints(&mut harness, "tool-card-1", string)?, "nothing comes before the first step");
 
     turn.update(bash("call-4", command, acp::ToolCallStatus::Completed));
     harness.run_until_painted("tool-card-4");
-    harness.ui().run(2.0);
+    harness.ui().advance(0.0);
+    harness.ui().advance_frames(40);
     assert!(!paints(&mut harness, "tool-card-2", string)?, "the oldest step shown fades");
     assert!(paints(&mut harness, "tool-card-4", string)?, "the newest step does not");
     Ok(())
