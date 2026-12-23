@@ -545,9 +545,11 @@ async fn submitting_a_room_draft_while_disconnected_keeps_the_text_and_quote() -
     ui.run(0.25).await;
     ui.click_on("discuss-1")?;
     ui.type_text("please confirm");
+    let send = ui.center_of("chat-room-send")?;
     backend.drop_connections(&ThreadId("work-1".into()))?;
     ui.run(0.0).await;
-    ui.click_on("chat-room-send")?;
+    // click_on waits for idle, which would run the reconnect timer before the click.
+    ui.click(send);
     ui.run(0.0).await;
     assert!(ui.text_bounds("please confirm").is_some());
     assert!(ui.bounds_of("chat-room-anchor-chip").is_some());

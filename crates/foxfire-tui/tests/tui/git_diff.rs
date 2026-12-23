@@ -711,7 +711,8 @@ mod screen_mouse {
 
     fn assert_drawer_focus(buffer: &Buffer, focused: bool) {
         let accent = Theme::default().accent;
-        let selected = (1..buffer.area.bottom() - 2)
+        let first_entry = row_containing(buffer, "src").expect("drawer shows the source directory");
+        let selected = (first_entry..buffer.area.bottom() - 2)
             .map(|y| &buffer[(1, y)])
             .find(|cell| cell.bg == accent)
             .expect("drawer has a selected row");
