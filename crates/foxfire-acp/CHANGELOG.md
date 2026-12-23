@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.14](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.13...foxfire-acp-v0.1.14) - 2026-12-23
+
+### Added
+
+- *(core)* sync conversation changes and route replies by request
+- *(acp)* expose raw tool output through ToolCall::raw_output
+
+### Fixed
+
+- *(acp)* preserve token counts across partial usage updates
+
+### Other
+
+- address Clippy diagnostics in request handlers and patch tests
+
 ## [0.1.13](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.12...foxfire-acp-v0.1.13) - 2026-12-18
 
 ### Added
