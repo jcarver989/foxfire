@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.15](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.14...foxfire-tui-v0.1.15) - 2026-12-23
+
+### Other
+
+- distinguish drawer selection from toolbar focus and click before reconnect
+- address Clippy diagnostics in request handlers and patch tests
+- handle session replies and partial usage in Foxfire clients
+
 ## [0.1.14](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.13...foxfire-tui-v0.1.14) - 2026-12-18
 
 ### Other
