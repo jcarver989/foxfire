@@ -32,7 +32,7 @@ pub(super) fn execute(
             submit_request(handle, requests, request, move |result| CommandResult::ConfigOptionsUpdated {
                 conversation_id,
                 result,
-            })
+            });
         }
         AgentCommand::AuthenticateMcpServer { session_id, server_name } => {
             let request = McpRequest::Authenticate { session_id: session_id.to_string(), server_name };

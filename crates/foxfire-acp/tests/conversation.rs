@@ -25,7 +25,7 @@ fn a_patch_carries_only_changed_items_and_replaces_old_generations() -> serde_js
     assert_eq!(text(&replica, 0), "Hello!");
     assert_eq!(text(&replica, 1), "Unchanged");
     assert_eq!(text(&replica, 2), "New");
-    assert!(source.patch_since(Some((replica.id(), replica.revision()))).items().is_empty());
+    assert_eq!(source.patch_since(Some((replica.id(), replica.revision()))).items(), []);
     source.clear();
     source.apply_event(&agent_message("first", "Replaced"));
     replica.apply_patch(source.patch_since(Some((replica.id(), replica.revision()))));

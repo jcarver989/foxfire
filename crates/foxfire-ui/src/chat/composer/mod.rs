@@ -489,7 +489,7 @@ impl Composer {
 
     fn cancel(self) {
         self.thread.update_core(|core| {
-            core.cancel(agent_client_protocol::v2::schema::CancelSessionNotification::new(core.session_id().clone()))
+            core.cancel(agent_client_protocol::v2::schema::CancelSessionNotification::new(core.session_id().clone()));
         });
     }
 

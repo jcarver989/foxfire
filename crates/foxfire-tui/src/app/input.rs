@@ -177,7 +177,7 @@ impl App {
             self.update_core(|core| {
                 core.cancel(agent_client_protocol::v2::schema::CancelSessionNotification::new(
                     core.session_id().clone(),
-                ))
+                ));
             });
             return;
         }
@@ -224,7 +224,7 @@ impl App {
                     core.session_id().clone(),
                     id.as_str(),
                     value.as_str(),
-                ))
+                ));
             });
         }
     }
@@ -280,7 +280,7 @@ impl App {
                             core.session_id().clone(),
                             change.config_id.as_str(),
                             change.new_value.as_str(),
-                        ))
+                        ));
                     });
                 }
             }

@@ -76,7 +76,7 @@ impl SessionOptions {
                                     option_id.as_str(),
                                     value.value.as_str(),
                                 ),
-                            )
+                            );
                         });
                     }
                 });

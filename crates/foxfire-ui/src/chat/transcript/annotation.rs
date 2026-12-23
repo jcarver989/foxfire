@@ -249,7 +249,7 @@ impl Annotations {
                     session_id: c.session_id().clone(),
                     number,
                     resolved,
-                })
+                });
             }),
             Heard::Hover { number } => {
                 self.drafts.hovered.set_if_changed(number);
