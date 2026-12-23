@@ -1,10 +1,9 @@
 use super::code::highlights;
 use super::groups::Work;
 use crate::chat::status::Doing;
-use crate::ui::tokens::{HAIRLINE, ICON_SIZE_SMALL, ROW_HEIGHT, Space};
+use crate::ui::tokens::{HAIRLINE, ICON_SIZE_SMALL, ROW_HEIGHT, Space, TREE_INDENT};
 use crate::ui::{
     ActivityState, ButtonVariant, ControlSize, FontRole, Hint, Icon, IconName, Theme, UiStyles, activity, button,
-    indent,
 };
 use agent_client_protocol::v2::schema as acp;
 use clankerdiff_core::{DiffDocument, LineStat};
@@ -350,7 +349,7 @@ impl ToolCard<'_> {
             let hidden = tool_calls.len().saturating_sub(SUB_AGENT_VISIBLE_TOOLS);
             if hidden > 0 {
                 rows.push(
-                    view! { <div pl={indent(SUB_AGENT_TOOL_DEPTH)}><text muted>{earlier_calls(hidden)}</text></div> }
+                    view! { <div pl={SUB_AGENT_TOOL_INSET}><text muted>{earlier_calls(hidden)}</text></div> }
                         .into_any(),
                 );
             }
@@ -358,7 +357,7 @@ impl ToolCard<'_> {
                 let name = view! { <div flex_none><text>{title(tool)}</text></div> };
                 let line = tool_line(tool, &format!("{agent_id}-{}", tool.id()), name, self.summary(tool));
                 rows.push(
-                    view! { <div pl={indent(SUB_AGENT_TOOL_DEPTH)} flex items_center gap=Space::X2 min_w=0.0>{..line}</div> }
+                    view! { <div pl={SUB_AGENT_TOOL_INSET} flex items_center gap=Space::X2 min_w=0.0>{..line}</div> }
                         .into_any(),
                 );
             }
@@ -369,7 +368,7 @@ impl ToolCard<'_> {
 
 const SUB_AGENT_VISIBLE_TOOLS: usize = 3;
 
-const SUB_AGENT_TOOL_DEPTH: usize = 2;
+const SUB_AGENT_TOOL_INSET: f32 = 2.0 * TREE_INDENT;
 
 const SECTION_MAX_LINES: usize = 200;
 

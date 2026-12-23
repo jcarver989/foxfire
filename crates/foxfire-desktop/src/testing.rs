@@ -477,7 +477,7 @@ impl FakePlatform {
     pub fn copy_files(&self, paths: Vec<PathBuf>) {
         let names: Vec<_> =
             paths.iter().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).collect();
-        self.copy(Some(names.join("\n")), Some(ClipboardMedia::Files(paths)));
+        self.copy(Some(names.join("\n")), Some(ClipboardMedia::Files(paths.into_iter().map(Into::into).collect())));
     }
 
     pub fn copied_text(&self) -> Option<String> {
@@ -557,7 +557,7 @@ impl DesktopHarness {
         let thread = threads.new_thread(cwd, agent);
         self.advance();
         // A fresh thread's composer is hidden, and so can't be clicked, until its kindling has shown it.
-        self.ui.run(KINDLED_AFTER);
+        self.ui.advance(KINDLED_AFTER);
         thread
     }
 
@@ -723,7 +723,7 @@ impl DesktopHarness {
     }
 
     pub fn drop_files(&mut self, on: &str, paths: Vec<PathBuf>) -> Result<(), TestError> {
-        self.ui.drop_files_on(on, paths)
+        self.ui.drop_files_on(on, paths.into_iter().map(Into::into).collect())
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {

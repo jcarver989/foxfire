@@ -134,6 +134,12 @@ impl Composer {
         self.focus();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn attach_files(self, files: &[rouge::core::IncomingFile]) {
+        let paths: Vec<_> = files.iter().filter_map(|file| file.path().map(std::path::Path::to_owned)).collect();
+        self.attach(&paths);
+    }
+
     pub fn attach(self, paths: &[PathBuf]) {
         if !self.platform.with(|platform| platform.can_attach_local_files()) {
             return;
@@ -438,7 +444,10 @@ impl Composer {
             return;
         }
         match media {
-            ClipboardMedia::Files(paths) => self.attach(&paths),
+            #[cfg(not(target_arch = "wasm32"))]
+            ClipboardMedia::Files(files) => self.attach_files(&files),
+            #[cfg(target_arch = "wasm32")]
+            ClipboardMedia::Files(_) => {}
             ClipboardMedia::Png(png) => match self.platform.with(|platform| platform.save_pasted_image(&png)) {
                 Ok(image) => self.media.update(|media| attach_missing(media, [image])),
                 Err(message) => self.thread.report_error(&message),

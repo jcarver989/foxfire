@@ -111,7 +111,7 @@ impl ThreadView {
                 FileDropPhase::Leave => dropping.set(false),
                 FileDropPhase::Drop => {
                     dropping.set(false);
-                    composer.attach(&event.paths);
+                    composer.attach_files(&event.files);
                     composer.focus();
                 }
             }
