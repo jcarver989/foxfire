@@ -16,7 +16,8 @@ use crate::client::AcpEvent;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use items::MessageRole;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Bound::{Excluded, Unbounded};
 use turn::WorkState;
 
 /// One session's conversation items and state of the current turn.
@@ -27,6 +28,7 @@ pub struct Conversation {
     id: ConversationId,
     revision: Revision,
     items: Vec<ConversationItem>,
+    revisions: BTreeSet<(Revision, ConversationItemId)>,
     tool_index: HashMap<String, usize>,
     message_index: HashMap<acp::MessageId, usize>,
     next_item_id: u64,
@@ -83,6 +85,7 @@ impl Conversation {
             id: ConversationId::default(),
             revision: Revision::default(),
             items: Vec::new(),
+            revisions: BTreeSet::new(),
             tool_index: HashMap::new(),
             message_index: HashMap::new(),
             next_item_id: 0,
@@ -98,7 +101,24 @@ impl Conversation {
     pub fn patch_since(&self, previous: Option<(ConversationId, Revision)>) -> ConversationPatch {
         let after = previous.filter(|(id, _)| *id == self.id).map(|(_, revision)| revision);
         let items = match after {
-            Some(after) => self.items.iter().filter(|item| item.revision() > after).cloned().collect(),
+            Some(after) => {
+                let mut changed: Vec<_> = self
+                    .revisions
+                    .range((Excluded((after, ConversationItemId(u64::MAX))), Unbounded))
+                    .map(|(_, id)| *id)
+                    .collect();
+                changed.sort_unstable();
+                changed
+                    .into_iter()
+                    .map(|id| {
+                        let index = self
+                            .items
+                            .binary_search_by_key(&id, ConversationItem::id)
+                            .expect("indexed conversation item");
+                        self.items[index].clone()
+                    })
+                    .collect()
+            }
             None => self.items.clone(),
         };
         ConversationPatch {
@@ -122,6 +142,8 @@ impl Conversation {
         for item in patch.items {
             let index = match self.items.binary_search_by_key(&item.id(), ConversationItem::id) {
                 Ok(index) => {
+                    let previous = &self.items[index];
+                    self.revisions.remove(&(previous.revision(), previous.id()));
                     self.items[index] = item;
                     index
                 }
@@ -130,7 +152,9 @@ impl Conversation {
                     index
                 }
             };
-            if let Some(message_id) = self.items[index].message_id() {
+            let current = &self.items[index];
+            self.revisions.insert((current.revision(), current.id()));
+            if let Some(message_id) = current.message_id() {
                 self.message_index.insert(message_id.clone(), index);
             }
             if let ConversationContent::Tool(tool) = self.items[index].content() {
@@ -257,7 +281,9 @@ impl Conversation {
                 tool_call.finalize(status);
             }
             item.state = ItemState::Sealed;
+            self.revisions.remove(&(item.revision(), item.id()));
             item.touch(revision, false);
+            self.revisions.insert((revision, item.id()));
         }
     }
 
@@ -527,6 +553,7 @@ impl Conversation {
         let id = ConversationItemId(self.next_item_id);
         self.next_item_id = self.next_item_id.saturating_add(1);
         let revision = self.advance();
+        self.revisions.insert((revision, id));
         self.items.push(ConversationItem::new(id, revision, state, content));
         id
     }
@@ -553,7 +580,10 @@ impl Conversation {
 
     fn touch(&mut self, index: usize, rewrites: bool) {
         let revision = self.advance();
-        self.items[index].touch(revision, rewrites);
+        let item = &mut self.items[index];
+        self.revisions.remove(&(item.revision(), item.id()));
+        item.touch(revision, rewrites);
+        self.revisions.insert((revision, item.id()));
     }
 
     fn advance(&mut self) -> Revision {

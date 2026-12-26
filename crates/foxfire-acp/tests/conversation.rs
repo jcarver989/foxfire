@@ -12,6 +12,22 @@ use foxfire_acp::testing::{
 use serde_json::{from_slice, json, to_vec};
 
 #[test]
+fn a_replica_forwards_only_the_latest_edit_in_a_long_transcript() -> serde_json::Result<()> {
+    let mut source = conversation();
+    for index in 0..4096 {
+        source.apply_event(&agent_message(&index.to_string(), "unchanged"));
+    }
+    let mut replica: Conversation = from_slice(&to_vec(&source)?)?;
+    let previous = (source.id(), source.revision());
+    source.apply_event(&agent_chunk("123", "!"));
+    source.apply_event(&agent_chunk("123", "?"));
+    replica.apply_patch(source.patch_since(Some(previous)));
+    assert_eq!(replica.patch_since(Some(previous)).items(), &source.items()[123..124]);
+    assert_eq!(replica.patch_since(Some((source.id(), source.revision()))).items(), []);
+    Ok(())
+}
+
+#[test]
 fn a_patch_carries_only_changed_items_and_replaces_old_generations() -> serde_json::Result<()> {
     let mut source = conversation();
     source.apply_event(&agent_message("first", "Hello"));
