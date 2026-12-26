@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11](https://github.com/jcarver989/foxfire/compare/foxfire-artifacts-v0.1.10...foxfire-artifacts-v0.1.11) - 2026-12-26
+
+### Other
+
+- updated the following local packages: foxfire-acp
+
 ## [0.1.10](https://github.com/jcarver989/foxfire/compare/foxfire-artifacts-v0.1.9...foxfire-artifacts-v0.1.10) - 2026-12-23
 
 ### Other
