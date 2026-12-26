@@ -4,11 +4,10 @@ use crate::thread::{Thread, ThreadStatus};
 use crate::ui::tokens::{Pace, Space};
 use crate::ui::{
     ButtonVariant, IconName, Material, MaterialExt, NoticeTone, UiStyles, Wording, backdrop, button, disclosure,
-    icon_button, notification, person_avatar,
+    icon_button, notification,
 };
 use agent_client_protocol::v2::schema::AuthMethodAgent;
 use clankerdiff_rouge::{ReviewHandle, diff_view};
-use foxfire_acp::chat::Participant;
 use foxfire_core::connection::agent_sign_in_methods;
 use rouge::core::{
     AnyView, Cursor, Div, Fit, ImageSource, Ink, Styled, View, WindowHandle, div, dynamic, image, pct, px, text, view,
@@ -53,19 +52,6 @@ pub(crate) fn prompt(
             {comments}
             {files}
         </div>
-    }
-}
-
-pub(crate) fn prompt_author(row: usize, author: &Participant, summary: String, on_click: Option<Callback>) -> Div {
-    let header = view! {
-        <div test_id={format!("prompt-author-{row}")} mb=Space::X1 flex items_center gap=Space::X2>
-            {person_avatar(author)}
-            <text small muted no_wrap>{summary}</text>
-        </div>
-    };
-    match on_click {
-        Some(on_click) => header.cursor(Cursor::Pointer).on_click(move |_| on_click.call()),
-        None => header,
     }
 }
 

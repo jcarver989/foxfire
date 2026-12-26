@@ -42,7 +42,7 @@ Start a relay in the workspace you want the agent to use (replace `aether acp` w
 cargo run -p foxfire-relay -- -- aether acp
 ```
 
-Open <http://localhost:8000/?relay=ws://127.0.0.1:7777> and select the relay's thread. To chat as another participant, add `&name=Maya`. The relay owns the session: navigating back to Threads keeps your draft, and closing the page does not end the agent. There are no provisioning or stop controls for a relay. Use `wss://` when serving the page over HTTPS.
+Open <http://localhost:8000/?relay=ws://127.0.0.1:7777> and select the relay's thread. The relay owns the session: navigating back to Threads keeps your draft, and closing the page does not end the agent. There are no provisioning or stop controls for a relay. Use `wss://` when serving the page over HTTPS.
 
 To supply a different backend, implement `foxfire_ui::backend::HostedBackend` and pass it to `foxfire_web::web_view(backend, platform, storage)`. The third argument is a Rouge `Storage` implementation for appearance preferences. Desktop supplies a session-opening function backed by its existing agent connector; its local and Cloud configuration are unchanged.
 
@@ -55,7 +55,7 @@ cargo rouge run ios
 ROUGE_IOS_DEVICE="iPhone 17 Pro" cargo rouge run ios  # optionally choose by name or UDID
 ```
 
-Start the local relay as above. The simulator connects to `ws://127.0.0.1:7777` when you select its thread. To target a different relay, set `FOXFIRE_RELAY_URL` when building the app. `FOXFIRE_PARTICIPANT` sets the chat name (default `You`). No Apple account or signing credentials are needed for Simulator.
+Start the local relay as above. The simulator connects to `ws://127.0.0.1:7777` when you select its thread. To target a different relay, set `FOXFIRE_RELAY_URL` when building the app. No Apple account or signing credentials are needed for Simulator.
 
 This is an internal preview. Before distributing it, verify keyboard composition and Send visibility on a real iPhone and confirm that the Threads and conversation flows work with VoiceOver.
 
@@ -77,7 +77,7 @@ cargo rouge run android
 ROUGE_ANDROID_DEVICE=Medium_Phone_API_37.0 cargo rouge run android  # optionally choose an AVD or adb serial
 ```
 
-The emulator connects to the development machine's relay at `ws://10.0.2.2:7777`. For a USB-connected phone, run `adb reverse tcp:7777 tcp:7777` and build with `FOXFIRE_RELAY_URL=ws://127.0.0.1:7777 cargo rouge run android`. The same `FOXFIRE_PARTICIPANT` setting applies.
+The emulator connects to the development machine's relay at `ws://10.0.2.2:7777`. For a USB-connected phone, run `adb reverse tcp:7777 tcp:7777` and build with `FOXFIRE_RELAY_URL=ws://127.0.0.1:7777 cargo rouge run android`.
 
 This is also an internal preview. On a real device, verify keyboard composition, **Send** visibility, and the Threads and conversation flows with TalkBack. `cargo rouge build android` builds the release bundle for Google Play; see [PUBLISHING.md](PUBLISHING.md).
 
@@ -92,7 +92,6 @@ This is also an internal preview. On a real device, verify keyboard composition,
 - `foxfire-shell`: Foxfire's shell, workspace, and relay connection shared by its apps.
 - `foxfire-web`: browser host for a relay's live session with `?relay=ws://…`.
 - `foxfire-mobile`: iOS and Android hosts for a live relay session.
-- `foxfire-chat`: keeps the chat channels people share around an agent's sessions.
 - `foxfire-relay`: serves a stdio ACP agent, and review of its workspace, to several Foxfire clients over one WebSocket each.
 - `foxfire-docker`: runs desktop Cloud threads in isolated, warm-built containers on a local Docker engine. See [its setup guide](crates/foxfire-docker/README.md).
 
@@ -107,7 +106,6 @@ Set `FOXFIRE_HOME` to override the default `~/.foxfire` directory.
 | Desktop state | `~/.foxfire/desktop/state.json` |
 | Desktop agents | `~/.foxfire/desktop/acp.json` |
 | Project agents | `<project>/.foxfire/acp.json` |
-| Relay chat | `~/.foxfire/relay/chat/` |
 | Terminal logs | `/tmp/foxfire-logs/foxfire.log.YYYY-MM-DD` |
 
 This naming change does not automatically migrate configuration from the former clients. Copy existing settings, themes, desktop state, and agent catalogs to the locations above if you want to keep them. Aether's agent settings and sessions remain owned by Aether and should not be moved.

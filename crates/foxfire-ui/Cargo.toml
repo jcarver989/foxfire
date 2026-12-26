@@ -11,7 +11,7 @@ categories = ["gui"]
 publish = false
 
 [features]
-testing = ["dep:foxfire-chat"]
+testing = []
 
 [lints]
 workspace = true
@@ -26,7 +26,6 @@ clankerdiff-markdown = { workspace = true }
 clankerdiff-rouge = { workspace = true }
 clankerdiff-ui-core = { workspace = true }
 foxfire-acp = { workspace = true, features = ["websocket"] }
-foxfire-chat = { workspace = true, optional = true }
 foxfire-artifacts = { workspace = true, features = ["client"] }
 foxfire-core = { workspace = true }
 indexmap = { workspace = true }

@@ -1,11 +1,10 @@
-use foxfire_ui::ChatRoom;
 use foxfire_ui::thread::ThreadStatus;
 use foxfire_ui::ui::tokens::{
     HEADER_HEIGHT, ICON_SIZE, PANEL_GUTTER, Pace, ROW_HEIGHT, Space, TWO_LINE_ROW_HEIGHT, UNIT,
 };
 use foxfire_ui::ui::{
-    ActivityState, FontRole, Icon, IconName, ListRow, PanelWidth, Side, Slotted, StyledExt, UiStyles, activity,
-    beside_room, chord, empty_state, hint, icon_button, icon_slot, list_row, section_header, selection, tree_row,
+    ActivityState, FontRole, Icon, IconName, ListRow, PanelWidth, Side, Slotted, StyledExt, UiStyles, activity, chord,
+    empty_state, hint, icon_button, icon_slot, list_row, section_header, selection, tree_row,
 };
 use rouge::core::{
     AnyView, Div, Ground, Ink, Motion, Styled, View, div, dynamic, input, motion, scroll, show, text, view,
@@ -26,26 +25,13 @@ pub struct ThreadShell {
     collapsed: Memo<bool>,
     set_collapsed: Callback<(bool,)>,
     width: PanelWidth,
-    room_width: PanelWidth,
     slide: Motion,
     fade: Motion,
 }
 
 impl ThreadShell {
-    pub fn new(
-        collapsed: Memo<bool>,
-        set_collapsed: impl Fn(bool) + 'static,
-        width: PanelWidth,
-        room_width: PanelWidth,
-    ) -> Self {
-        Self {
-            collapsed,
-            set_collapsed: Callback::from(set_collapsed),
-            width,
-            room_width,
-            slide: motion(0.0),
-            fade: motion(1.0),
-        }
+    pub fn new(collapsed: Memo<bool>, set_collapsed: impl Fn(bool) + 'static, width: PanelWidth) -> Self {
+        Self { collapsed, set_collapsed: Callback::from(set_collapsed), width, slide: motion(0.0), fade: motion(1.0) }
     }
 
     pub fn view<T: View, U: View>(
@@ -65,11 +51,6 @@ impl ThreadShell {
         }
         .bind_key(chord(TOGGLE_SIDEBAR_KEYS), ToggleSidebar)
         .on_action(move |_: &ToggleSidebar| self.toggle())
-    }
-
-    /// A conversation with its side room beside it.
-    pub fn with_room(self, room: ChatRoom, conversation: impl View) -> Div {
-        beside_room(room, self.room_width, conversation)
     }
 
     /// A leading control for the thread header, shown only when the sidebar is closed.

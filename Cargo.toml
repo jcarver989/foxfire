@@ -31,7 +31,6 @@ clap = { version = "4.6", features = ["derive", "env"] }
 crossterm = { version = "0.29", features = ["event-stream"] }
 foxfire-artifacts = { path = "crates/foxfire-artifacts", version = "0.1.10" }
 foxfire-acp = { path = "crates/foxfire-acp", version = "0.1.14" }
-foxfire-chat = { path = "crates/foxfire-chat" }
 foxfire-core = { path = "crates/foxfire-core", version = "0.1.15" }
 foxfire-remote = { path = "crates/foxfire-remote", version = "0.1.0" }
 foxfire-shell = { path = "crates/foxfire-shell" }

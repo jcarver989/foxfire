@@ -1,18 +1,14 @@
 use agent_client_protocol::v2::schema::{
-    ContentBlock, Implementation, InitializeRequest, NewSessionRequest, PermissionOption, PermissionOptionKind,
-    PromptRequest, ReplayFrom, ReplayFromStart, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, ResumeSessionRequest, SelectedPermissionOutcome, SessionId, SessionInfo, SessionUpdate,
-    StateUpdate,
+    ContentBlock, InitializeRequest, NewSessionRequest, PermissionOption, PermissionOptionKind, PromptRequest,
+    ReplayFrom, ReplayFromStart, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    ResumeSessionRequest, SelectedPermissionOutcome, SessionId, SessionInfo, SessionUpdate, StateUpdate,
 };
 use agent_client_protocol::{ByteStreams, Responder};
 use clankerdiff_git::testing::RepoFixtureBuilder;
 use foxfire_acp::aether::{RemoteServerInfo, SessionPreviewParams};
-use foxfire_acp::chat::{ChatChannelJoinParams, ClientMeta, FoxfireMeta, Participant};
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client};
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, Question, initialize_request};
 use foxfire_acp::websocket::WebSocketTransport;
-use foxfire_core::connection::{ClientInfo, Connection, ConnectionError};
-use foxfire_core::testing::LiveSession;
 use foxfire_relay::{Relay, RelayError};
 use serde_json::Value;
 use std::any::Any;
@@ -38,8 +34,6 @@ pub(crate) enum TestError {
     #[error(transparent)]
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
     #[error(transparent)]
-    Connection(#[from] ConnectionError),
-    #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error("the fake agent's recorder closed")]
     Closed,
@@ -48,10 +42,8 @@ pub(crate) enum TestError {
 pub(crate) struct RelayBuilder {
     agent: FakeAgent,
     repository: bool,
-    chat: bool,
     events: bool,
     events_message_meta: Vec<String>,
-    data_dir: Option<PathBuf>,
     saved_sessions: Vec<(&'static str, &'static str)>,
 }
 
@@ -63,31 +55,17 @@ pub(crate) struct TestRelay {
     last_seq: u64,
     cwd: PathBuf,
     _workspace: Box<dyn Any>,
-    _data: Option<TempDir>,
     served: JoinHandle<Result<(), RelayError>>,
     agent_task: JoinHandle<()>,
 }
 
 impl RelayBuilder {
     pub(crate) fn new(agent: FakeAgent) -> Self {
-        Self {
-            agent,
-            repository: false,
-            chat: false,
-            events: false,
-            events_message_meta: Vec::new(),
-            data_dir: None,
-            saved_sessions: Vec::new(),
-        }
+        Self { agent, repository: false, events: false, events_message_meta: Vec::new(), saved_sessions: Vec::new() }
     }
 
     pub(crate) fn saved_session(mut self, session_id: &'static str, updated_at: &'static str) -> Self {
         self.saved_sessions.push((session_id, updated_at));
-        self
-    }
-
-    pub(crate) fn chat(mut self) -> Self {
-        self.chat = true;
         self
     }
 
@@ -98,11 +76,6 @@ impl RelayBuilder {
 
     pub(crate) fn events_message_meta(mut self, key: &str) -> Self {
         self.events_message_meta.push(key.to_owned());
-        self
-    }
-
-    pub(crate) fn data_dir(mut self, directory: &Path) -> Self {
-        self.data_dir = Some(directory.to_path_buf());
         self
     }
 
@@ -138,27 +111,12 @@ impl RelayBuilder {
         let url = format!("ws://{}", listener.local_addr()?);
         let agent = ByteStreams::new(to_agent.compat_write(), from_agent.compat());
         let mut relay = Relay::new(cwd.clone());
-        let data = if self.chat { Some(TempDir::new()?) } else { None };
-        let data_dir = data.as_ref().map(|data| data.path().to_path_buf()).or(self.data_dir);
-        if let Some(directory) = data_dir {
-            relay = relay.data_dir(directory);
-        }
         let (sink, events) = mpsc::channel(1);
         if self.events {
             relay = relay.events(EventSink(sink)).events_message_meta(self.events_message_meta);
         }
         let served = tokio::spawn(relay.serve(listener, agent));
-        Ok(TestRelay {
-            agent: requests,
-            url,
-            events,
-            last_seq: 0,
-            cwd,
-            _workspace: workspace,
-            _data: data,
-            served,
-            agent_task,
-        })
+        Ok(TestRelay { agent: requests, url, events, last_seq: 0, cwd, _workspace: workspace, served, agent_task })
     }
 }
 
@@ -169,28 +127,6 @@ impl TestRelay {
 
     pub(crate) async fn client(&self) -> Result<AcpClient, TestError> {
         self.connect(initialize_request()).await
-    }
-
-    pub(crate) async fn client_as(&self, participant: &str) -> Result<AcpClient, TestError> {
-        let meta = ClientMeta { participant: Some(self::participant(participant)) }.to_meta();
-        let client = self.connect(initialize_request().meta(meta)).await?;
-        client.handle.request(NewSessionRequest::new(self.cwd())).await?;
-        Ok(client)
-    }
-
-    pub(crate) async fn member(&self, participant: &str) -> Result<AcpClient, TestError> {
-        let client = self.client_as(participant).await?;
-        client.handle.request(ChatChannelJoinParams { session_id: SESSION.into(), after: None }).await?;
-        Ok(client)
-    }
-
-    /// A frontend's own session core, connected to the relay's live session.
-    pub(crate) async fn session_as(&self, participant: &str) -> Result<LiveSession, TestError> {
-        let (socket, _) = connect_async(self.url.as_str()).await?;
-        let program = Implementation::new("foxfire-test", "1");
-        let client = ClientInfo { program, participant: Some(self::participant(participant)) };
-        let connection = Connection::connect_to(client, WebSocketTransport::new(socket)).await?;
-        Ok(LiveSession::start(connection.open_remote(None).await?))
     }
 
     pub(crate) async fn creator(&self) -> Result<AcpClient, TestError> {
@@ -243,10 +179,6 @@ impl TestRelay {
 pub(crate) fn resume(cwd: &Path, replay: bool) -> ResumeSessionRequest {
     let request = ResumeSessionRequest::new(SESSION, cwd.to_path_buf());
     if replay { request.replay_from(ReplayFrom::Start(ReplayFromStart::new())) } else { request }
-}
-
-pub(crate) fn participant(id: &str) -> Participant {
-    Participant { id: id.to_owned(), name: id.to_uppercase() }
 }
 
 pub(crate) fn live_session(client: &AcpClient) -> Option<SessionId> {

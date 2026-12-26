@@ -22,7 +22,6 @@ use crate::ui::{
 };
 use clankerdiff_core::RepoPath;
 use clankerdiff_rouge::ReviewHandle;
-use foxfire_acp::chat::Participant;
 use foxfire_core::settings::SettingsFile;
 use foxfire_remote::Remotes;
 use foxfire_shell::install;
@@ -58,8 +57,6 @@ pub(crate) struct EditSettingsFile;
 pub struct NewThread;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewCloudThread;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ToggleChatRoom;
 pub(crate) use crate::ui::TOGGLE_SIDEBAR_KEYS;
 pub use crate::ui::ToggleSidebar;
 
@@ -116,7 +113,6 @@ pub(crate) const SHOW_CHAT_KEYS: &str = "secondary-1";
 pub(crate) const SHOW_FILES_KEYS: &str = "secondary-2";
 pub(crate) const OPEN_FILE_KEYS: &str = "secondary-p";
 pub(crate) const SETTINGS_KEYS: &str = "secondary-,";
-pub(crate) const TOGGLE_CHAT_ROOM_KEYS: &str = "secondary-j";
 
 impl DesktopApp {
     pub fn new(config: DesktopConfig) -> Self {
@@ -165,10 +161,6 @@ impl DesktopApp {
                 });
             });
         });
-        registry.update(State::identify);
-        let participant = memo(move || participant(registry, preferences));
-        let identified = connector.clone();
-        effect(move || identified.identify(participant.get()));
         let agents = Catalogs::new(auto_add_agent(agents, platform.as_ref(), registry));
         let threads = ThreadManager::new(connector, agents, clock.clone());
         let history = History::new(sessions);
@@ -189,9 +181,6 @@ impl DesktopApp {
                 move |collapsed| registry.update(|state| state.sidebar_collapsed = collapsed),
                 PanelWidth::new(memo(move || registry.with(|state| state.sidebar_width)), move |width| {
                     registry.update(|state| state.sidebar_width = width);
-                }),
-                PanelWidth::new(memo(move || registry.with(|state| state.chat_room_width)), move |width| {
-                    registry.update(|state| state.chat_room_width = width);
                 }),
             ),
             views: stored(HashMap::new()),
@@ -227,10 +216,6 @@ impl DesktopApp {
         self.preferences
     }
 
-    pub fn participant(&self) -> Participant {
-        participant(self.registry, self.preferences)
-    }
-
     pub fn diff_review(&self, thread: Thread) -> Option<ReviewHandle> {
         let view = self.views.with(|views| views.get(&thread.number()).map(|(_, view)| *view))?;
         view.files().review()
@@ -263,8 +248,7 @@ impl DesktopApp {
             .bind_key(chord(SHOW_CHAT_KEYS), ShowChat)
             .bind_key(chord(SHOW_FILES_KEYS), ShowFiles)
             .bind_key(chord(OPEN_FILE_KEYS), OpenFile)
-            .bind_key(chord(SETTINGS_KEYS), OpenSettings)
-            .bind_key(chord(TOGGLE_CHAT_ROOM_KEYS), ToggleChatRoom);
+            .bind_key(chord(SETTINGS_KEYS), OpenSettings);
         root.on_action(move |_: &NewThread| self.sidebar.new_thread())
             .on_action(move |_: &NewCloudThread| self.sidebar.new_cloud_thread())
             .on_action(move |_: &SelectNextThread| self.step_selection(1))
@@ -275,7 +259,6 @@ impl DesktopApp {
             .on_action(move |_: &ShowChat| self.show_tab(ThreadTab::Chat))
             .on_action(move |_: &ShowFiles| self.show_tab(ThreadTab::Files))
             .on_action(move |_: &OpenFile| self.open_file_picker())
-            .on_action(move |_: &ToggleChatRoom| self.toggle_chat_room())
     }
 
     fn observe(self) {
@@ -492,12 +475,6 @@ impl DesktopApp {
         self.modal.set(None);
     }
 
-    fn toggle_chat_room(self) {
-        if let Some(thread) = self.threads.selected() {
-            self.view_of(thread).toggle_chat_room();
-        }
-    }
-
     fn show_tab(self, tab: ThreadTab) {
         if let Some(thread) = self.threads.selected() {
             self.view_of(thread).show(tab);
@@ -569,10 +546,6 @@ impl DesktopApp {
 }
 
 pub(crate) use foxfire_ui::ui::chord;
-
-fn participant(registry: Registry, preferences: Preferences) -> Participant {
-    Participant { id: registry.participant_id(), name: preferences.with(|settings| settings.display_name.clone()) }
-}
 
 fn auto_add_agent(mut agents: Agents, platform: &dyn Platform, registry: Registry) -> Agents {
     let name = AUTO_ADDED_AGENT.name;

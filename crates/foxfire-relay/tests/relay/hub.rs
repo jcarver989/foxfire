@@ -1,16 +1,17 @@
 use crate::support::{RelayBuilder, SESSION, TestError, live_session, prompt, resume, transcript, until};
-use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
     CloseSessionRequest, CloseSessionResponse, ContentBlock, IdempotencyKey, NewSessionRequest, NewSessionResponse,
     PromptRequest, ResumeSessionRequest, ResumeSessionResponse, SessionConfigKind, SessionConfigOption, SessionUpdate,
     SetSessionConfigOptionRequest, StopReason, UpdateSessionNotification,
 };
+use agent_client_protocol::{Error, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
 use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::artifact::comment::{ArtifactComment, CommentStatus, ResolveCommentParams};
 use foxfire_acp::artifact::{ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse, ArtifactSet};
 use foxfire_acp::client::{AcpClient, AcpEvent};
 use foxfire_acp::enqueue_prompt::{EnqueuePromptParams, FoxfirePromptCapabilities};
 use foxfire_acp::testing::{FakeAgent, idle_notification, message_chunk, model_select, pricing_comment, run_local};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fs;
 use tokio::task::spawn_local;
@@ -414,6 +415,36 @@ fn only_enqueues_return_before_the_busy_agent_inserts_the_prompts() -> Result<()
 }
 
 #[test]
+fn a_rejection_does_not_reserve_the_prompts_key() -> Result<(), TestError> {
+    run_local(async {
+        let mut relay = RelayBuilder::new(FakeAgent::new(SESSION)).build().await?;
+        let client = relay.creator().await?;
+        relay.agent.turns.refuse(Error::invalid_params());
+        let submission = EnqueuePromptParams(prompt("later").idempotency_key(IdempotencyKey::generate()));
+        client.handle.request(submission.clone()).await?;
+        assert!(client.handle.request(prompt("do it")).await.is_err());
+        client.handle.request(submission.clone()).await?;
+        for expected in [submission.0.clone(), prompt("do it"), submission.0] {
+            assert_eq!(relay.agent.prompt.recv().await, Some(expected));
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn unknown_foxfire_methods_never_reach_the_agent() -> Result<(), TestError> {
+    run_local(async {
+        let mut relay = RelayBuilder::new(FakeAgent::new(SESSION)).build().await?;
+        let client = relay.creator().await?;
+        client.handle.notify(UnknownNotification {})?;
+        assert!(client.handle.request(UnknownRequest {}).await.is_err());
+        client.handle.request(resume(&relay.cwd(), false)).await?;
+        assert!(relay.agent.extensions.try_recv().is_err());
+        Ok(())
+    })
+}
+
+#[test]
 fn a_restarted_relay_adopts_the_most_recent_session() -> Result<(), TestError> {
     run_local(async {
         let agent = FakeAgent::new(SESSION).session_page_size(1).replay_message("newest", "from before");
@@ -436,6 +467,17 @@ fn a_restarted_relay_adopts_the_most_recent_session() -> Result<(), TestError> {
         Ok(())
     })
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcRequest)]
+#[request(method = "_foxfire/unknown", response = UnknownResponse)]
+struct UnknownRequest {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcResponse)]
+struct UnknownResponse {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcNotification)]
+#[notification(method = "_foxfire/unknown")]
+struct UnknownNotification {}
 
 fn current_values(options: &[SessionConfigOption]) -> Vec<String> {
     options

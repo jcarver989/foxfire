@@ -1,5 +1,3 @@
-use foxfire_chat::ChatError;
-use foxfire_core::session_core::ChatChannel;
 use foxfire_ui::ChatPane;
 use foxfire_ui::backend::{BackendError, HostedBackend, Opening, Project, ThreadId};
 use foxfire_ui::memory::MemoryBackend;
@@ -82,7 +80,6 @@ async fn the_browser_shell_launches_chats_switches_and_stops() -> Result<(), Tes
     ui.click_on("launch-work")?;
     ui.run(1.0).await;
     assert!(ui.bounds_of("attach-files").is_none());
-    assert!(ui.bounds_of("toggle-chat-room").is_none(), "nobody shares the thread");
     ui.click_on("composer-text")?;
     ui.type_text("first prompt");
     assert!(ui.press("enter"));
@@ -418,184 +415,6 @@ async fn malformed_and_missing_thread_routes_can_return_to_threads() -> Result<(
 }
 
 #[tokio::test]
-async fn messages_are_handed_from_the_side_room_to_the_agent_and_back() -> Result<(), ChatTestError> {
-    let _entered = Runtime::new().enter();
-    let mut ui = shared_thread(&shared_backend(), &MemoryStorage::default())?;
-    assert!(ui.bounds_of("thread-presence").is_some());
-    ui.click_on("chat-room-input")?;
-    ui.type_text("Cap backoff at `30s`");
-    assert!(ui.press("enter"));
-    ui.run(0.2).await;
-    assert!(ui.bounds_of("chat-post-3").is_some());
-
-    ui.hover_on("chat-post-1")?;
-    ui.run(0.2).await;
-    ui.click_on("chat-select-1")?;
-    ui.click_on("chat-post-2")?;
-    ui.click_on("chat-room-ask-agent")?;
-    ui.run(0.1).await;
-    assert!(ui.bounds_of("chat-room-selection-bar").is_none());
-    assert!(ui.text_bounds("2 messages from Maya and Theo").is_some());
-    assert!(ui.press("enter"));
-    ui.run(0.2).await;
-    assert!(ui.bounds_of("composer-chat-sources").is_none());
-    assert!(ui.bounds_of("prompt-author-0").is_some());
-    assert!(ui.text_bounds("Channel messages").is_some(), "the prompt is not an empty bubble");
-    assert!(ui.text_bounds("Moved backoff into the driver.").is_some());
-
-    ui.click_on("close-chat-room")?;
-    ui.run(0.1).await;
-    ui.hover_on("transcript-row-1")?;
-    ui.run(0.25).await;
-    ui.click_on("discuss-1")?;
-    ui.run(0.2).await;
-    assert!(ui.bounds_of("chat-room-anchor-chip").is_some());
-    ui.type_text("Does this need a test?");
-    assert!(ui.press("enter"));
-    ui.run(0.2).await;
-    assert!(ui.bounds_of("chat-room-anchor-chip").is_none());
-    ui.click_on("chat-anchor-5")?;
-    ui.run(0.2).await;
-    assert!(ui.bounds_of("jump-to-latest").is_some(), "the transcript shows what was quoted");
-    ui.hover_on("transcript-row-0")?;
-    ui.run(0.25).await;
-    ui.click_on("discuss-0")?;
-    ui.run(0.2).await;
-    assert!(ui.press("escape"));
-    ui.run(0.1).await;
-    assert!(ui.bounds_of("chat-room-anchor-chip").is_none());
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_side_room_follows_new_messages_and_marks_only_what_is_shown_read() -> Result<(), ChatTestError> {
-    let _entered = Runtime::new().enter();
-    let backend = shared_backend();
-    let thread = ThreadId("work-1".to_owned());
-    let mut ui = shared_thread(&backend, &MemoryStorage::default())?;
-    ui.hover_on("chat-post-1")?;
-    ui.run(0.2).await;
-    ui.click_on("chat-select-1")?;
-    ui.click_on("chat-room-ask-agent")?;
-    ui.run(0.1).await;
-    assert!(ui.press("enter"));
-    for number in 0..60 {
-        backend.post(&thread, &format!("filler {number}"))?;
-    }
-    ui.run(0.5).await;
-    let room = ui.rect_of("chat-room-messages")?;
-    let newest = ui.rect_of("chat-post-63")?;
-    assert!(newest.max().y <= room.max().y, "{newest:?} is below {room:?}");
-
-    ui.click_on("prompt-author-0")?;
-    ui.run(0.5).await;
-    let source = ui.rect_of("chat-post-1")?;
-    assert!(source.origin.y >= room.origin.y, "{source:?} is above {room:?}");
-
-    backend.post(&thread, "unseen")?;
-    ui.run(0.5).await;
-    ui.click_on("close-chat-room")?;
-    ui.run(0.1).await;
-    assert!(ui.bounds_of("chat-room-unread").is_some());
-    ui.click_on("toggle-chat-room")?;
-    ui.run(0.5).await;
-    assert!(ui.bounds_of("chat-post-64").is_some());
-    ui.click_on("close-chat-room")?;
-    ui.run(0.1).await;
-    assert!(ui.bounds_of("chat-room-unread").is_none());
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_background_thread_does_not_mark_new_posts_read() -> Result<(), ChatTestError> {
-    let _entered = Runtime::new().enter();
-    let backend = shared_backend();
-    let mut ui = shared_thread(&backend, &MemoryStorage::default())?;
-    let first = ThreadId("work-1".into());
-    let observer = Thread::connect(0, None, None, {
-        let (backend, first) = (backend.clone(), first.clone());
-        move |opening: Opening| backend.open(first.clone(), opening.resume)
-    });
-    let unread = || observer.with_chat(ChatChannel::unread);
-    ui.run(0.0).await;
-    assert_eq!(unread(), Some(0));
-    ui.hover_on("project-work")?;
-    ui.run(0.25).await;
-    ui.click_on("launch-work")?;
-    ui.run(0.5).await;
-    backend.post(&first, "unread in the other room")?;
-    ui.run(0.1).await;
-    assert_eq!(unread(), Some(1));
-    ui.click_on("thread-work-1")?;
-    ui.run(0.5).await;
-    assert_eq!(unread(), Some(0));
-    Ok(())
-}
-
-#[tokio::test]
-async fn submitting_a_room_draft_while_disconnected_keeps_the_text_and_quote() -> Result<(), BackendTestError> {
-    let _entered = Runtime::new().enter();
-    let backend = shared_backend();
-    let mut ui = shared_thread(&backend, &MemoryStorage::default())?;
-    ui.click_on("composer-text")?;
-    ui.type_text("first prompt");
-    assert!(ui.press("enter"));
-    ui.run(0.2).await;
-    ui.hover_on("transcript-row-1")?;
-    ui.run(0.25).await;
-    ui.click_on("discuss-1")?;
-    ui.type_text("please confirm");
-    let send = ui.center_of("chat-room-send")?;
-    backend.drop_connections(&ThreadId("work-1".into()))?;
-    ui.run(0.0).await;
-    // click_on waits for idle, which would run the reconnect timer before the click.
-    ui.click(send);
-    ui.run(0.0).await;
-    assert!(ui.text_bounds("please confirm").is_some());
-    assert!(ui.bounds_of("chat-room-anchor-chip").is_some());
-    ui.set_focused(false);
-    ui.set_focused(true);
-    ui.run(0.5).await;
-    assert!(ui.bounds_of("chat-room-anchor-chip").is_some(), "reconnecting keeps the quote");
-    ui.click_on("chat-room-send")?;
-    ui.run(0.1).await;
-    assert!(ui.bounds_of("chat-room-anchor-chip").is_none());
-    assert!(ui.bounds_of("chat-anchor-4").is_some());
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_side_room_keeps_its_width() -> Result<(), ChatTestError> {
-    let _entered = Runtime::new().enter();
-    let storage = MemoryStorage::default();
-    let mut ui = shared_thread(&shared_backend(), &storage)?;
-    let initial = ui.rect_of("chat-room-resizable")?;
-    let edge = Point::new(initial.origin.x, initial.center().y);
-    ui.drag(edge, Point::new(edge.x - 40.0, edge.y));
-    ui.run(1.0).await;
-    let wider = ui.rect_of("chat-room-resizable")?.size.width;
-    assert!(wider > initial.size.width);
-    drop(ui);
-    let mut restored = shared_thread(&shared_backend(), &storage)?;
-    assert_eq!(restored.rect_of("chat-room-resizable")?.size.width, wider);
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_phone_shell_opens_the_side_room_as_a_sheet() -> Result<(), TestError> {
-    let _entered = Runtime::new().enter();
-    let mut ui = hosted(&shared_backend(), &MemoryStorage::default(), InputKind::Touch, (390.0, 844.0));
-    ui.tap_on("launch-work")?;
-    ui.run(1.0).await;
-    assert!(ui.bounds_of("chat-room-sheet").is_none(), "the room never covers a phone unasked");
-    ui.tap_on("toggle-chat-room")?;
-    ui.run(0.5).await;
-    assert!(ui.bounds_of("chat-room-sheet").is_some());
-    assert!(ui.bounds_of("chat-post-1").is_some());
-    Ok(())
-}
-
-#[tokio::test]
 async fn changed_files_and_artifacts_are_reviewed_beside_the_conversation() -> Result<(), TestError> {
     let _entered = Runtime::new().enter();
     let backend = changed_backend();
@@ -703,14 +522,6 @@ enum BackendTestError {
     Backend(#[from] BackendError),
 }
 
-#[derive(Debug, thiserror::Error)]
-enum ChatTestError {
-    #[error(transparent)]
-    Ui(#[from] TestError),
-    #[error(transparent)]
-    Chat(#[from] ChatError),
-}
-
 fn backend() -> MemoryBackend {
     MemoryBackend::new(vec![Project { id: "work".to_owned(), name: "Workspace".to_owned() }])
 }
@@ -721,23 +532,6 @@ fn changed_backend() -> MemoryBackend {
         "Retry plan",
         "# Retry plan\n\nCap retries.",
     )
-}
-
-fn shared_backend() -> MemoryBackend {
-    backend()
-        .with_reply("Moved backoff into the driver.")
-        .with_chat(&[("Maya", "How long should retries wait?"), ("Theo", "Use a cap.")])
-}
-
-fn shared_thread(backend: &MemoryBackend, storage: &MemoryStorage) -> Result<TestUi, TestError> {
-    let mut ui = hosted(backend, storage, InputKind::Pointer, (1360.0, 840.0));
-    ui.hover_on("project-work")?;
-    ui.advance(0.0);
-    ui.advance_frames(5);
-    ui.click_on("launch-work")?;
-    ui.advance(0.0);
-    ui.advance_frames(20);
-    Ok(ui)
 }
 
 fn touch_host(width: f32, height: f32) -> TestUi {

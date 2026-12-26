@@ -1,4 +1,3 @@
-mod chat;
 mod cli;
 mod events;
 mod hub;

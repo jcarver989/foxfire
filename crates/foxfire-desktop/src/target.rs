@@ -3,17 +3,15 @@ use crate::variables::VarError;
 use agent_client_protocol::v2::schema::{AuthMethodId, Implementation};
 use agent_client_protocol::{self as acp, Agent, ByteStreams, Client, ConnectTo, DynConnectTo};
 use clankerdiff_client::ConnectionHeader;
-use foxfire_acp::chat::Participant;
 use foxfire_acp::websocket::{self, Endpoint};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_artifacts::store::{StoreError, TmpDir};
-use foxfire_core::connection::{ClientInfo, Connection, ConnectionError, Session};
+use foxfire_core::connection::{Connection, ConnectionError, Session};
 use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_remote::{AcpTarget, Channel, Invocation, RemoteError, RemoteSpec, Remotes};
 use foxfire_ui::backend::{ConnectFailure, Opening};
 use serde::de::DeserializeOwned;
-use std::env::var;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,7 +20,6 @@ use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::watch;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_tungstenite::tungstenite;
@@ -39,7 +36,6 @@ pub const STARTUP_WINDOW: Duration = Duration::from_mins(5);
 pub struct AgentConnector {
     remotes: Arc<dyn Remotes>,
     transport: Arc<dyn Transport>,
-    identity: watch::Sender<Option<Participant>>,
 }
 
 pub type TransportFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ConnectError>> + Send + 'a>>;
@@ -149,24 +145,7 @@ impl SessionTarget {
 
 impl AgentConnector {
     pub fn new(remotes: Arc<dyn Remotes>, transport: Arc<dyn Transport>) -> Self {
-        Self { remotes, transport, identity: watch::Sender::default() }
-    }
-
-    /// Says who is using the connections made from now on.
-    pub fn identify(&self, participant: Participant) {
-        self.identity.send_replace(Some(participant));
-    }
-
-    async fn introduce(&self, agent: DynConnectTo<Client>) -> Result<Connection, ConnectError> {
-        let started = Instant::now();
-        let mut participant = self.identity.borrow().clone();
-        if let Some(unnamed) = participant.as_mut().filter(|participant| participant.name.is_empty()) {
-            unnamed.name = default_name().await;
-        }
-        let client = ClientInfo { program: client_info(), participant };
-        let connection = Connection::connect_to(client, agent).await;
-        tracing::debug!(target: "foxfire_startup", elapsed_ms = started.elapsed().as_millis(), ok = connection.is_ok(), "ACP initialize finished");
-        Ok(connection?)
+        Self { remotes, transport }
     }
 
     pub async fn launch(&self, target: &SessionTarget) -> Result<Option<String>, ConnectError> {
@@ -202,7 +181,7 @@ impl AgentConnector {
                         self.transport.websocket(&endpoint?, startup).await?
                     }
                 };
-                let connection = signed_in(self.introduce(agent).await?, sign_in).await?;
+                let connection = signed_in(initialize(agent).await?, sign_in).await?;
                 let started = Instant::now();
                 let session = match cwd {
                     Some(cwd) => connection
@@ -230,7 +209,7 @@ impl AgentConnector {
                 self.transport.websocket(&self.resolve(source, agent).await?, Duration::ZERO).await?
             }
         };
-        self.introduce(transport).await
+        initialize(transport).await
     }
 
     pub async fn review_override(&self, target: &SessionTarget) -> Result<Option<ReviewOverride>, ConnectError> {
@@ -341,14 +320,6 @@ pub(crate) fn client_info() -> Implementation {
     Implementation::new(crate::branding::CLIENT_NAME, env!("CARGO_PKG_VERSION"))
 }
 
-/// What to call someone who has not chosen a name.
-async fn default_name() -> String {
-    let git = Command::new("git").args(["config", "--get", "user.name"]).stdin(Stdio::null()).output().await;
-    let configured = git.ok().map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
-    let mut names = configured.into_iter().chain(["USER", "USERNAME"].into_iter().filter_map(|name| var(name).ok()));
-    names.find(|name| !name.trim().is_empty()).unwrap_or_else(|| "User".to_owned())
-}
-
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 const FIRST_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
@@ -385,6 +356,13 @@ fn command(line: &CommandLine, dir: &Path) -> Command {
     let mut command = Command::new(line.command());
     command.args(line.arguments()).envs(line.environment()).current_dir(dir).kill_on_drop(true);
     command
+}
+
+async fn initialize(agent: DynConnectTo<Client>) -> Result<Connection, ConnectError> {
+    let started = Instant::now();
+    let connection = Connection::connect_to(client_info(), agent).await;
+    tracing::debug!(target: "foxfire_startup", elapsed_ms = started.elapsed().as_millis(), ok = connection.is_ok(), "ACP initialize finished");
+    Ok(connection?)
 }
 
 async fn signed_in(connection: Connection, method: Option<AuthMethodId>) -> Result<Connection, ConnectionError> {

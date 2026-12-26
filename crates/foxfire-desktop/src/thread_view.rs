@@ -4,7 +4,7 @@ use crate::platform::Platform;
 use crate::registry::Registry;
 use crate::sidebar::project_name;
 use crate::threads::Thread;
-use crate::ui::tokens::{Space, TINT_ALPHA};
+use crate::ui::tokens::TINT_ALPHA;
 use crate::ui::{Theme, ThreadShell, breadcrumb, grid_overlay, presence, thread_header};
 use clankerdiff_core::RepoPath;
 use foxfire_shell::conversation::dock;
@@ -51,22 +51,17 @@ impl ThreadView {
         self.workspace.show(tab);
     }
 
-    pub(crate) fn toggle_chat_room(self) {
-        self.workspace.chat().room().toggle();
-    }
-
     pub(crate) fn open_file(self, path: RepoPath, line: Option<u32>) {
         self.workspace.open_file(path, line);
     }
 
     pub(crate) fn view(self, shell: ThreadShell) -> impl View {
-        let conversation = view! {
+        view! {
             <div relative size_full>
                 {self.body()}
                 {self.header(shell)}
             </div>
-        };
-        shell.with_room(self.workspace.chat().room(), conversation)
+        }
     }
 
     fn header(self, shell: ThreadShell) -> impl View {
@@ -91,9 +86,7 @@ impl ThreadView {
             shell.reopen(),
             path,
             move || agent.clone(),
-            view! {
-                <div flex_none flex items_center gap=Space::X2>{workspace.chat().room().header_controls()}{workspace.switch()}</div>
-            },
+            workspace.switch(),
         )
     }
 

@@ -13,7 +13,7 @@ pub mod thread_list;
 pub mod ui;
 
 pub use artifact_review::ArtifactReview;
-pub use chat::{ChatRoom, Composer, SessionOptions, StatusLine, Transcript, reconnect_banner};
+pub use chat::{Composer, SessionOptions, StatusLine, Transcript, reconnect_banner};
 pub use elicitation::ElicitationCard;
 pub use files::Files;
 pub use pane::ChatPane;

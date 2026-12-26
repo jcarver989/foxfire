@@ -2,7 +2,7 @@ use crate::platform::ChatPlatform;
 use crate::thread::Thread;
 use crate::ui::popping;
 use crate::ui::tokens::Space;
-use crate::{ChatRoom, Composer, ElicitationCard, SessionOptions, StatusLine, Transcript, reconnect_banner};
+use crate::{Composer, ElicitationCard, SessionOptions, StatusLine, Transcript, reconnect_banner};
 use agent_client_protocol::v2::schema::ToolCallLocation;
 use rouge::core::{Anchor, Styled, View, anchor};
 use rouge::reactive::{Memo, memo};
@@ -17,7 +17,6 @@ pub struct ChatPane {
     composer_bounds: Anchor,
     transcript: Transcript,
     composer: Composer,
-    room: ChatRoom,
     options: SessionOptions,
     status: StatusLine,
     elicitation: ElicitationCard,
@@ -32,9 +31,8 @@ impl ChatPane {
         open_review: impl Fn() + 'static,
     ) -> Self {
         let (dock, stage) = (anchor(), anchor());
-        let room = ChatRoom::new(thread, platform.clone());
-        let composer = Composer::new(thread, platform.clone(), room);
-        let transcript = Transcript::new(thread, platform.clone(), room, composer, dock, stage, open_location);
+        let composer = Composer::new(thread, platform.clone());
+        let transcript = Transcript::new(thread, platform.clone(), composer, dock, stage, open_location);
         Self {
             thread,
             stage,
@@ -45,7 +43,6 @@ impl ChatPane {
             status: StatusLine::new(thread),
             elicitation: ElicitationCard::new(thread, platform, open_review),
             composer,
-            room,
         }
     }
 
@@ -80,10 +77,6 @@ impl ChatPane {
 
     pub fn composer(self) -> Composer {
         self.composer
-    }
-
-    pub fn room(self) -> ChatRoom {
-        self.room
     }
 
     pub fn transcript(self) -> impl View {

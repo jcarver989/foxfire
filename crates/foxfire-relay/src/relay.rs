@@ -1,4 +1,3 @@
-use crate::chat;
 use crate::events::{self, Activity};
 use crate::hub::{ClientEvent, ClientId, Hub, LiveSession};
 use crate::wire;
@@ -66,24 +65,17 @@ pub enum RelayError {
     Artifacts(#[from] StoreError),
 }
 
-const CHAT_DIRECTORY: &str = "chat";
 const LAST_EVENT_GRACE: Duration = Duration::from_secs(1);
 
 pub struct Relay {
     cwd: PathBuf,
-    data_dir: Option<PathBuf>,
     events: Option<Box<dyn Write + Send>>,
     events_message_meta: Vec<String>,
 }
 
 impl Relay {
     pub fn new(cwd: PathBuf) -> Self {
-        Self { cwd, data_dir: None, events: None, events_message_meta: Vec::new() }
-    }
-
-    pub fn data_dir(mut self, data_dir: PathBuf) -> Self {
-        self.data_dir = Some(data_dir);
-        self
+        Self { cwd, events: None, events_message_meta: Vec::new() }
     }
 
     /// Reports the live session's activity to `sink` as JSON Lines, starting with its current state.
@@ -145,7 +137,6 @@ impl Relay {
         let live = startup.find_latest_session(&self.cwd).await?;
         let AgentStartup { from_agent, to_agent, .. } = startup;
         let workspace = Workspace::open(self.cwd).await;
-        let chat = self.data_dir.and_then(|directory| chat::open(directory.join(CHAT_DIRECTORY)));
         tracing::info!(cwd = %workspace.cwd().display(), address = ?listener.local_addr().ok(), "relaying the agent");
 
         let (activity, published) = Activity::of(live.as_ref().map(|live| live.id.clone()), self.events_message_meta);
@@ -158,7 +149,7 @@ impl Relay {
         };
         let (events, received) = mpsc::unbounded_channel();
         let accepting = tokio::spawn(accept_clients(listener, events, tasks.clone()));
-        Hub::create(to_agent, initialized, workspace, chat, live, activity).run(from_agent, received).await;
+        Hub::create(to_agent, initialized, workspace, live, activity).run(from_agent, received).await;
         accepting.abort();
         tasks.close();
         tasks.wait().await;

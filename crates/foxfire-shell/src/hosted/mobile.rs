@@ -166,12 +166,6 @@ fn conversation(app: HostedApp, id: Option<ThreadId>, confirm_end: impl Fn(Threa
             id.as_ref().filter(|_| shown.get().is_some()).map_or_else(|| "Conversation".to_owned(), |id| app.title(id))
         })
     };
-    let room = move || match shown.get() {
-        Some(Shown::Conversation(id)) => app.list.open(&id).map(|(_, workspace)| workspace.chat().room()),
-        _ => None,
-    };
-    let people = dynamic(move || room().map(|room| untrack(|| room.toggle_button(IconName::MessageCircle))));
-    let sheet = dynamic(move || room().map(|room| untrack(|| room.sheet())));
     let end = app.list.catalog().map(|list| {
         show(
             move || shown.get().is_some(),
@@ -205,9 +199,8 @@ fn conversation(app: HostedApp, id: Option<ThreadId>, confirm_end: impl Fn(Threa
     let keyboard = keyboard_inset();
     view! {
         <div test_id="conversation-screen" size_full flex col focus_scope bg=Ground::Canvas>
-            {nav_bar(title).test_id("conversation-nav").trailing(view! { <div flex items_center gap=Space::X1>{people}{end}</div> })}
+            {nav_bar(title).test_id("conversation-nav").trailing(end)}
             <div flex_1 min_h=0.0 pb={move || keyboard.get()}>{main}</div>
-            {sheet}
         </div>
     }
 }

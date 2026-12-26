@@ -23,9 +23,6 @@ pub struct Wording {
     pub files_waiting: &'static str,
     pub files_stopped: &'static str,
     pub files_stopped_detail: &'static str,
-    pub room: &'static str,
-    /// What an empty room says about who reads it.
-    pub room_detail: &'static str,
 }
 
 impl Wording {
@@ -69,8 +66,6 @@ impl Default for Wording {
             files_waiting: "Waiting for the agent",
             files_stopped: "Agent not running",
             files_stopped_detail: "Start the thread again to browse its files",
-            room: "People",
-            room_detail: "Messages here only reach people in this thread.",
         }
     }
 }

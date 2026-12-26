@@ -19,12 +19,6 @@ pub(crate) fn settings(
             move |reduced| preferences.update(|settings| settings.reduced_motion = reduced),
         )),
         interface_size: Some(InterfaceSize::current()),
-        display_name: Some(SettingsField::new(
-            memo(move || preferences.with(|settings| settings.display_name.clone())),
-            move |name: String| {
-                preferences.update(|settings| name.trim().clone_into(&mut settings.display_name));
-            },
-        )),
         edit_file,
     };
     settings_view(model, on_close)

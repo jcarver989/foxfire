@@ -70,17 +70,6 @@ Run the [Python example](examples/enqueue_prompt.py) with `websockets` installed
 python examples/enqueue_prompt.py ws://127.0.0.1:7777/ sess_1 'Check the tests'
 ```
 
-## Chat channels
-
-Each session has a chat channel, where the people using it can talk without prompting the agent. Clients reach it with the `_foxfire/channel_*` messages in `foxfire_acp::chat`. The relay answers these itself, and never forwards a `_foxfire/` method to the agent.
-
-- A client says who is using it when it initializes. The relay takes its word for it, so anyone who can connect can use any name.
-- A channel also records who sent each prompt, under the ID of the message it became in the agent's transcript, and which channel messages went with it.
-- Channels are kept in `chat` in the data directory, one file to a session, and survive a restart of the relay. Keep that directory outside the workspace, so that chat is not committed with the agent's work.
-- Chat stays out of the agent's context only by convention: an agent with a shell on the same machine can read the files.
-- Relays can share a data directory, but only one at a time can have clients in a session's channel.
-- If the directory cannot be used, the relay logs a warning and serves everything but chat.
-
 ## Artifacts
 
 The relay gives the agent a `submit_artifact` tool, so that it can show people something it made inline in the conversation. It does this with `foxfire_artifacts::ArtifactHost`, which the desktop app also puts in front of an agent it runs itself. The SDK attaches the tool to each new or resumed session. It uses MCP over ACP natively, or authenticated loopback HTTP for agents that support MCP 2026-07-28 over HTTP.
@@ -126,7 +115,6 @@ A client can label a prompt for the reader, with who sent it for example, in the
 | --- | --- | --- |
 | `--listen` | `FOXFIRE_RELAY_LISTEN` | `127.0.0.1:7777` |
 | `--cwd` | `FOXFIRE_RELAY_CWD` | The current directory |
-| `--data-dir` | `FOXFIRE_RELAY_DATA` | `relay` in `$FOXFIRE_HOME`, or in `~/.foxfire` |
 | `--events` | `FOXFIRE_RELAY_EVENTS` | Off. `-` writes [activity events](#activity-events) to standard output |
 | `--events-message-meta` | `FOXFIRE_RELAY_EVENTS_MESSAGE_META` | None. The `_meta` keys of user messages to report in activity events |
 

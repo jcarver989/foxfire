@@ -50,7 +50,25 @@ pub(super) enum FoldAction {
     Toggle(Fold),
     Earlier(ConversationItemId),
     OpenStep { turn: ConversationItemId, item: ConversationItemId },
-    Reveal(usize),
+}
+
+impl FoldAction {
+    pub(super) fn apply(self, unfolded: &mut HashSet<Fold>) {
+        match self {
+            Self::Toggle(fold) => {
+                if !unfolded.remove(&fold) {
+                    unfolded.insert(fold);
+                }
+                if let Fold::Turn(id) = fold {
+                    unfolded.remove(&Fold::Earlier(id));
+                }
+            }
+            Self::Earlier(turn) => {
+                unfolded.insert(Fold::Earlier(turn));
+            }
+            Self::OpenStep { turn, item } => unfolded.extend([Fold::Turn(turn), Fold::Item(item)]),
+        }
+    }
 }
 
 impl Summary {
@@ -60,29 +78,6 @@ impl Summary {
             conversation: Some(conversation.id()),
             items: items.iter().map(ConversationItem::id).collect(),
             groups: groups(items),
-        }
-    }
-
-    pub(super) fn apply(&self, unfolded: &mut HashSet<Fold>, action: FoldAction) {
-        match action {
-            FoldAction::Toggle(fold) => {
-                if !unfolded.remove(&fold) {
-                    unfolded.insert(fold);
-                }
-                if let Fold::Turn(id) = fold {
-                    unfolded.remove(&Fold::Earlier(id));
-                }
-            }
-            FoldAction::Earlier(turn) => {
-                unfolded.insert(Fold::Earlier(turn));
-            }
-            FoldAction::OpenStep { turn, item } => unfolded.extend([Fold::Turn(turn), Fold::Item(item)]),
-            FoldAction::Reveal(index) => {
-                if let Some(group) = self.groups.iter().find(|group| group.work.contains(&index)) {
-                    let turn = self.items[group.span.start];
-                    unfolded.extend([Fold::Turn(turn), Fold::Earlier(turn)]);
-                }
-            }
         }
     }
 

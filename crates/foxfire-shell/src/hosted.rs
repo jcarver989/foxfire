@@ -7,7 +7,6 @@ use crate::ui::{
 use crate::workspace::{Header, ThreadTab, Workspace};
 use crate::{UNTITLED, install};
 use agent_client_protocol::v2::schema::SessionId;
-use foxfire_core::session_core::ChatChannel;
 use foxfire_ui::backend::{HostedBackend, HostedState, HostedThread, Project, SessionLink, ThreadId};
 use foxfire_ui::platform::ChatPlatform;
 use foxfire_ui::thread::{Thread, ThreadStatus};
@@ -15,10 +14,10 @@ use foxfire_ui::thread_list::{ThreadList, Workspaces};
 use foxfire_ui::ui::tokens::{BASE_SIZE, Space};
 use foxfire_ui::ui::{
     ActiveReviewTheme, ActivityMotion, ButtonVariant, FontRole, IconName, InterfaceSize, PanelWidth, ThemeSet, Toasts,
-    UiStyles, appearance, breadcrumb, button, empty_state, icon_button, people_avatars, row_action, thread_header,
+    UiStyles, appearance, breadcrumb, button, empty_state, icon_button, row_action, thread_header,
 };
 use rouge::core::{AnyView, Div, Ground, Ink, Styled, View, div, dynamic, each, input, show, text, view};
-use rouge::persist::{Storage, persisted, provide_storage};
+use rouge::persist::{Storage, provide_storage};
 use rouge::reactive::{ReadSignal, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -83,7 +82,6 @@ fn shell_view(storage: Rc<dyn Storage>, source: impl Fn() -> Threads + 'static) 
         appearance: AppearanceField::new(themes, choice),
         reduced_motion: None,
         interface_size: None,
-        display_name: None,
         edit_file: None,
     };
     show(move || ready.get(), move || HostedApp::new(source(), model, toasts).view())
@@ -184,7 +182,6 @@ impl HostedApp {
     fn new(list: Threads, settings: SettingsModel, toasts: Toasts) -> Self {
         let collapsed = signal(false);
         let width = signal(None);
-        let room_width = persisted(ROOM_WIDTH_KEY, signal(None));
         Self {
             list,
             settings_open: signal(false),
@@ -194,7 +191,6 @@ impl HostedApp {
                 memo(move || collapsed.get()),
                 move |value| collapsed.set(value),
                 PanelWidth::new(memo(move || width.get()), move |value| width.set(value)),
-                PanelWidth::new(memo(move || room_width.get()), move |value| room_width.set(value)),
             ),
             cloud_expanded: signal(true),
             closed_projects: signal(HashSet::new()),
@@ -348,10 +344,6 @@ impl HostedApp {
             let row_id = row_id.clone();
             move || thread_status_icon(&row_id, status.get())
         });
-        let others = memo(move || {
-            self.list.thread(&id()).and_then(|thread| thread.with_chat(ChatChannel::others)).unwrap_or_default()
-        });
-        let presence = dynamic(move || others.with(|others| (!others.is_empty()).then(|| people_avatars(others))));
         let row = sidebar_thread_row(
             row_id.clone(),
             selected,
@@ -361,8 +353,7 @@ impl HostedApp {
             icon,
             None,
             move || self.list.select(&id()),
-        )
-        .trailing(presence);
+        );
         if let Some(list) = self.list.catalog() {
             row.action(
                 row_action("Stop thread", move || list.stop(id(), |_| {}))
@@ -377,7 +368,6 @@ impl HostedApp {
 
     fn conversation(self, id: &ThreadId) -> Option<Div> {
         let (thread, workspace) = self.list.open(id)?;
-        let room = workspace.chat().room();
         let gutter = workspace.chat().gutter();
         let header = thread_header(
             move || if workspace.tab() == ThreadTab::Chat { gutter.get() } else { 0.0 },
@@ -387,15 +377,14 @@ impl HostedApp {
                 move || breadcrumb().test_id("thread-path").min_w(0.0).current(self.title(&id))
             }),
             move || thread.with_core(|core| core.session().agent_name().to_owned()).unwrap_or_default(),
-            view! { <div flex_none flex items_center gap=Space::X2>{room.header_controls()}{workspace.switch()}</div> },
+            workspace.switch(),
         );
-        let conversation = view! {
+        Some(view! {
             <div relative size_full>
                 {workspace.view(Header::Floating, move |reveal| workspace.dock(reveal))}
                 {header}
             </div>
-        };
-        Some(self.shell.with_room(room, conversation))
+        })
     }
 }
 
@@ -422,4 +411,3 @@ fn waiting(source: Threads, info: HostedThread) -> impl View {
 }
 
 const APPEARANCE_KEY: &str = "hosted-appearance";
-const ROOM_WIDTH_KEY: &str = "hosted-chat-room-width";

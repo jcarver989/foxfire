@@ -31,13 +31,6 @@ pub struct Cli {
 
     #[arg(
         long,
-        env = "FOXFIRE_RELAY_DATA",
-        help = "The directory to keep chat in, outside the workspace. Defaults to `relay` in the Foxfire home directory"
-    )]
-    pub data_dir: Option<PathBuf>,
-
-    #[arg(
-        long,
         env = "FOXFIRE_RELAY_EVENTS",
         value_name = "OUTPUT",
         help = "Where to report the live session's activity as JSON Lines. `-` is standard output"

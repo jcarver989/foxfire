@@ -3,7 +3,7 @@ use foxfire_ui::ui::tokens::{Space, UNIT};
 use foxfire_ui::ui::{
     ActiveReviewTheme, ButtonVariant, IconButton, IconName, InterfaceSize, Material, ModalSize, ThemePickerEvent,
     ThemeSet, UiStyles, button, icon_button, key_hints, modal, number_field, search_picker, segment, segmented_control,
-    text_input, theme_picker, toggle,
+    theme_picker, toggle,
 };
 use rouge::core::{AnyView, Div, Placement, Styled, View, div, dynamic, input, pct, scroll, text, view};
 use rouge::reactive::{Callback, Memo, Signal, Stored, effect, memo, signal, stored, untrack};
@@ -62,7 +62,6 @@ pub struct SettingsModel {
     pub appearance: AppearanceField,
     pub reduced_motion: Option<SettingsField<bool>>,
     pub interface_size: Option<InterfaceSize>,
-    pub display_name: Option<SettingsField<String>>,
     pub edit_file: Option<Callback>,
 }
 
@@ -127,9 +126,6 @@ fn overview(model: SettingsModel, active: ActiveReviewTheme, touch_picker: Optio
     let theme = model.appearance;
     let touch = touch_picker.is_some();
     let general = [
-        model.display_name.map(|field| {
-            row("Display name", "Shown to others in shared threads; applies on reconnect", display_name(field), touch)
-        }),
         model
             .reduced_motion
             .map(|field| row("Reduce motion", "Stills the activity marks and every panel", motion(field), touch)),
@@ -161,20 +157,6 @@ fn overview(model: SettingsModel, active: ActiveReviewTheme, touch_picker: Optio
     } else {
         content.children(appearance)
     }
-}
-
-fn display_name(field: SettingsField<String>) -> AnyView {
-    let typed = signal(field.value.get_untracked());
-    effect(move || {
-        typed.set_if_changed(field.value.get());
-    });
-    effect(move || {
-        let next = typed.get();
-        if field.value.get_untracked() != next {
-            field.set.call(next);
-        }
-    });
-    view! { <text_input test_id="display-name" value=typed placeholder="Your name" w=DISPLAY_NAME_WIDTH/> }.into_any()
 }
 
 fn motion(field: SettingsField<bool>) -> AnyView {
@@ -318,4 +300,3 @@ fn row(label: &'static str, detail: &'static str, control: AnyView, stacked: boo
 }
 
 const INTERFACE_SIZE_WIDTH: f32 = 30.0 * UNIT;
-const DISPLAY_NAME_WIDTH: f32 = 48.0 * UNIT;

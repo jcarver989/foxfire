@@ -324,8 +324,6 @@ const WORDS: Wording = Wording {
     files_waiting: "Lemon reads",
     files_stopped: "Lemon rests",
     files_stopped_detail: "Lemon put the files away",
-    room: "Lemon lounge",
-    room_detail: "Lemon lounges",
 };
 
 struct HostBuilder {

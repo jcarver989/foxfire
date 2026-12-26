@@ -1,6 +1,7 @@
 use clankerdiff_ui_core::ThemePreference;
 use foxfire_core::settings::SettingsFile;
 use rouge::reactive::{Signal, Stored, signal, stored};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 pub const DESKTOP_SECTION: &str = "desktop";
@@ -10,9 +11,11 @@ pub const DESKTOP_SECTION: &str = "desktop";
 pub struct DesktopSettings {
     pub theme: ThemePreference,
     pub reduced_motion: bool,
-    pub display_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interface_size: Option<f32>,
+    /// Earlier versions always wrote one, and refusing it would discard the rest of the section.
+    #[serde(skip_serializing)]
+    display_name: IgnoredAny,
 }
 
 #[derive(Clone, Copy)]

@@ -1,4 +1,3 @@
-use foxfire_acp::chat::Participant;
 use foxfire_acp::testing::{FakeAgent, run_local};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_relay::Relay;
@@ -97,11 +96,10 @@ impl Browser {
         tokio::spawn(Relay::new(workspace.path().to_path_buf()).serve(listener, agent.serve()));
         let entered = Runtime::new().enter();
         set_tokio(Handle::current());
-        let you = Participant { id: "you".to_owned(), name: "You".to_owned() };
         let ui = component_test()
             .size(if input == InputKind::Touch { 390.0 } else { 1120.0 }, 840.0)
             .input(input)
-            .build(move || relay_view(endpoint, you, Rc::new(NoPlatform), Rc::new(MemoryStorage::default())));
+            .build(move || relay_view(endpoint, Rc::new(NoPlatform), Rc::new(MemoryStorage::default())));
         let mut browser = Self { ui, _entered: entered, _workspace: workspace };
         browser.until(|ui| ui.bounds_of("thread-relay").is_some()).await;
         Ok(browser)

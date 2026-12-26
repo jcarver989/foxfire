@@ -23,7 +23,7 @@
       try {
         const { default: init, connect } = await import('./foxfire_web.js');
         await init();
-        connect('foxfire', relay, query.get('name') ?? 'You');
+        connect('foxfire', relay);
         status.remove();
       } catch (error) {
         console.error(error);

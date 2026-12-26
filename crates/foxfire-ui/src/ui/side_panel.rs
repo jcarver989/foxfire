@@ -1,33 +1,16 @@
 use super::tokens::UNIT;
 use super::{ResizablePanel, Side, resizable_panel};
-use crate::ChatRoom;
-use rouge::core::{Div, Ground, Styled, View, div, show, view, window_size};
+use rouge::core::{Ground, Styled, View, view, window_size};
 use rouge::reactive::{Callback, Memo, effect, signal};
 
 /// What a panel leaves for the rest of the window.
 pub const MIN_MAIN_WIDTH: f32 = 80.0 * UNIT;
-/// The narrowest, usual and widest a side room can be.
-const ROOM_WIDTHS: [f32; 3] = [64.0 * UNIT, 84.0 * UNIT, 120.0 * UNIT];
 
 /// How wide a host remembers the user leaving a panel.
 #[derive(Clone, Copy)]
 pub struct PanelWidth {
     saved: Memo<Option<f32>>,
     set: Callback<(Option<f32>,)>,
-}
-
-/// A conversation with its side room beside it while the room is open.
-pub fn beside_room(room: ChatRoom, width: PanelWidth, conversation: impl View) -> Div {
-    let side = show(
-        move || room.is_open(),
-        move || width.panel(Side::Right, ROOM_WIDTHS, room.panel()).test_id("chat-room-resizable"),
-    );
-    view! {
-        <div size_full flex>
-            <div relative flex_1 min_w=0.0 h_full>{conversation}</div>
-            {side}
-        </div>
-    }
 }
 
 impl PanelWidth {

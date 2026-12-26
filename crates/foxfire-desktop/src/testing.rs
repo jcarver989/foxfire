@@ -16,7 +16,6 @@ use agent_client_protocol::v2::schema::{AbsolutePath, SessionId, SessionInfo};
 use agent_client_protocol::{Client, DynConnectTo};
 use chrono::{DateTime, Utc};
 use clankerdiff_ui_core::ReviewTheme;
-use foxfire_acp::chat::Participant;
 use foxfire_acp::testing::{Channel, FakeAgent, FakeAgentRequests, QueuedTurns};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_core::settings::{SETTINGS_FILE, SettingsFile};
@@ -614,10 +613,6 @@ impl DesktopHarness {
 
     pub fn preferences(&self) -> Preferences {
         self.app.preferences()
-    }
-
-    pub fn participant(&self) -> Participant {
-        self.app.participant()
     }
 
     pub fn history(&self) -> History {

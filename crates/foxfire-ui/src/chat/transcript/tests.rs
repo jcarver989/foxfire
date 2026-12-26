@@ -12,14 +12,14 @@ fn a_single_call_folds_without_a_reply_and_short_turns_expand_in_full() {
         let summary = Summary::new(&conversation);
         let mut folds = HashSet::new();
         assert_eq!(rows(&summary, &folds), [(0, Part::Line)]);
-        summary.apply(&mut folds, FoldAction::Toggle(Fold::Turn(summary.items[0])));
+        FoldAction::Toggle(Fold::Turn(summary.items[0])).apply(&mut folds);
         let expected = [(0, Part::Line)].into_iter().chain((0..count).map(|index| (index, Part::Work)));
         assert_eq!(rows(&summary, &folds), expected.collect::<Vec<_>>());
     }
 }
 
 #[test]
-fn showing_recent_work_keeps_its_intro_and_revealing_a_quote_opens_earlier_work() {
+fn showing_recent_work_keeps_its_intro_until_earlier_work_is_shown() {
     let updates = [message_chunk("m0", "Looking."), call(0), message_chunk("m1", "Changing it.")]
         .into_iter()
         .chain((1..7).map(call))
@@ -27,14 +27,14 @@ fn showing_recent_work_keeps_its_intro_and_revealing_a_quote_opens_earlier_work(
     let summary = Summary::new(&conversation(updates));
     let turn = Fold::Turn(summary.items[0]);
     let mut folds = HashSet::new();
-    summary.apply(&mut folds, FoldAction::Toggle(turn));
+    FoldAction::Toggle(turn).apply(&mut folds);
     let recent = rows(&summary, &folds);
     assert_eq!(&recent[..3], &[(0, Part::Line), (0, Part::Earlier), (2, Part::Work)]);
     assert_eq!(recent.last(), Some(&(9, Part::Item)));
-    summary.apply(&mut folds, FoldAction::Reveal(1));
+    FoldAction::Earlier(summary.items[0]).apply(&mut folds);
     assert!(rows(&summary, &folds).contains(&(1, Part::Work)));
-    summary.apply(&mut folds, FoldAction::Toggle(turn));
-    summary.apply(&mut folds, FoldAction::Toggle(turn));
+    FoldAction::Toggle(turn).apply(&mut folds);
+    FoldAction::Toggle(turn).apply(&mut folds);
     assert_eq!(rows(&summary, &folds), recent);
 }
 

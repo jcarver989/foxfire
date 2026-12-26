@@ -10,14 +10,10 @@ use clankerdiff_client::{ClientState, ConnectionState};
 use clankerdiff_core::{DiffDocument, ReviewCapabilities};
 use foxfire_acp::artifact::comment::{CommentStatus, Threads};
 use foxfire_acp::artifact::{Artifact, ArtifactContent, ArtifactId, ArtifactPayload, ArtifactSet, ArtifactSlot};
-use foxfire_acp::chat::{ChatChannelJoinParams, ChatChannelPostParams, FoxfireCapabilities, FoxfireMeta, Participant};
 use foxfire_acp::client::{AcpClientError, AcpEvent};
 use foxfire_acp::content::first_text;
 use foxfire_artifacts::client::LoadError;
-use foxfire_chat::{Ask, ChatChannels, ChatError, Delivery};
-use foxfire_core::command::{
-    AgentCommand, ChatCommand, ChatReply, Command, CommandResult, GitReviewCommand, PromptRejection, RequestId,
-};
+use foxfire_core::command::{AgentCommand, Command, CommandResult, GitReviewCommand, PromptRejection, RequestId};
 use foxfire_core::composer::attachment::AttachmentOutcome;
 use foxfire_core::elicitation::{
     ArtifactReviewElicitationMeta, Elicitation, ElicitationAnswer, PendingElicitation, PermissionChoice,
@@ -41,7 +37,6 @@ pub struct MemoryBackend {
     projects: Rc<Vec<Project>>,
     state: Rc<RefCell<Inventory>>,
     reply: Rc<str>,
-    people: Option<Rc<Vec<(String, String)>>>,
     question: Option<Rc<(String, Elicitation)>>,
     lifetime: Option<Duration>,
     starts_ready: bool,
@@ -63,7 +58,6 @@ struct Session {
     turn: Option<Turn>,
     next: u64,
     stopped: watch::Sender<bool>,
-    chat: Option<ChatChannels<usize>>,
     artifacts: HashMap<ArtifactId, ArtifactContent>,
     sets: Vec<ArtifactSet>,
     comments: Threads,
@@ -94,7 +88,6 @@ impl MemoryBackend {
             projects: Rc::new(projects),
             state: Rc::default(),
             reply: Rc::default(),
-            people: None,
             question: None,
             lifetime: None,
             starts_ready: true,
@@ -105,12 +98,6 @@ impl MemoryBackend {
     /// Sets the text returned by ordinary prompts.
     pub fn with_reply(mut self, text: &str) -> Self {
         self.reply = Rc::from(text);
-        self
-    }
-
-    /// Enables chat and seeds it with a first post from each named participant.
-    pub fn with_chat(mut self, people: &[(&str, &str)]) -> Self {
-        self.people = Some(Rc::new(people.iter().map(|&(who, body)| (who.to_owned(), body.to_owned())).collect()));
         self
     }
 
@@ -182,12 +169,6 @@ impl MemoryBackend {
     /// Fails every call from now on with `error`, or lets them succeed again.
     pub fn fail_with(&self, error: Option<BackendError>) {
         self.state.borrow_mut().failure = error;
-    }
-
-    /// Posts to the thread's chat channel as the first person in it.
-    pub fn post(&self, thread: &ThreadId, body: &str) -> Result<(), ChatError> {
-        let session = self.state.borrow().threads.get(thread).cloned();
-        session.ok_or(ChatError::NotJoined)?.borrow_mut().post(0, body)
     }
 
     pub fn submit_artifact(
@@ -313,22 +294,18 @@ impl HostedBackend for MemoryBackend {
                 created_at,
                 expires_at: self.lifetime.map(|lifetime| created_at + lifetime),
             };
-            let mut session = Session {
+            let session = Session {
                 info: info.clone(),
                 history: Vec::new(),
                 clients: BTreeMap::new(),
-                next_client: self.people.as_ref().map_or(0, |people| people.len()),
+                next_client: 0,
                 turn: None,
                 next: 0,
                 stopped: watch::Sender::new(false),
-                chat: self.people.is_some().then(ChatChannels::in_memory),
                 artifacts: HashMap::new(),
                 sets: Vec::new(),
                 comments: Threads::default(),
             };
-            if let Some(people) = &self.people {
-                session.seed_people(people).map_err(|error| BackendError::Unavailable(error.to_string()))?;
-            }
             inventory.threads.insert(id, Rc::new(RefCell::new(session)));
             Ok(info)
         })
@@ -385,12 +362,11 @@ impl Session {
 
     fn attach(&mut self, sender: &UnboundedSender<SessionEvent>) -> usize {
         let config = SessionCoreConfig {
-            initialize_response: initialize(self.chat.is_some()),
+            initialize_response: initialize(),
             session_response: acp::NewSessionResponse::new(self.session_id()),
             working_dir: format!("/workspace/{}", self.info.project.id).into(),
             workspace_status: WorkspaceStatus { display_dir: self.info.project.name.clone(), git_ref: None },
             workspace_access: WorkspaceAccess::Remote,
-            participant: Some(person(YOU)),
         };
         let replay = self.history.iter().map(|update| Input::Event(update.clone().into())).collect();
         let _ = sender.send(SessionEvent::Connected(Box::new(config), replay));
@@ -401,24 +377,14 @@ impl Session {
     }
 
     fn detach(&mut self, client: usize) {
-        if self.clients.remove(&client).is_none() {
-            return;
-        }
-        let session = self.session_id();
-        if let Some(left) = self.chat.as_mut().and_then(|chat| chat.leave(client, &session)) {
-            self.deliver([left]);
-        }
+        self.clients.remove(&client);
     }
 
     fn disconnect(&mut self) {
         self.finish(acp::StopReason::Cancelled);
         self.stopped.send_replace(true);
         self.stopped = watch::Sender::new(false);
-        let session = self.session_id();
-        for (client, link) in take(&mut self.clients) {
-            if let Some(chat) = &mut self.chat {
-                chat.leave(client, &session);
-            }
+        for link in take(&mut self.clients).into_values() {
             let _ = link.send(SessionEvent::Input(Input::Event(AcpEvent::ConnectionClosed)));
         }
     }
@@ -463,7 +429,6 @@ async fn run(
         let mut state = session.borrow_mut();
         match command {
             Command::Agent(AgentCommand::Prompt { request_id, request }) => {
-                let sources = foxfire_acp::chat::PromptMeta::from_meta(request.meta.as_ref()).sources;
                 let mut content = request.prompt;
                 if state.turn.is_some() {
                     answer(
@@ -482,13 +447,7 @@ async fn run(
                 }
                 let echo = first_text(&content).unwrap_or_default().trim().to_owned();
                 let id = format!("user-{number}");
-                state.update(acp::SessionUpdate::UserMessage(acp::UserMessage::new(id.clone()).content(content)));
-                let session_id = state.session_id();
-                if let Some(chat) = &mut state.chat {
-                    let ask = Ask { session_id, author: person(YOU), body: echo.clone(), sources };
-                    let recorded = chat.record_ask(ask, id.into());
-                    state.deliver(recorded.unwrap_or_default());
-                }
+                state.update(acp::SessionUpdate::UserMessage(acp::UserMessage::new(id).content(content)));
                 state
                     .update(acp::SessionUpdate::StateUpdate(acp::StateUpdate::Running(acp::RunningStateUpdate::new())));
                 let question =
@@ -502,7 +461,6 @@ async fn run(
                 });
             }
             Command::Agent(AgentCommand::Cancel { .. }) => state.finish(acp::StopReason::Cancelled),
-            Command::Agent(AgentCommand::Chat(command)) => state.request_chat(attachment.client, command),
             Command::Agent(AgentCommand::ResolveComment(params)) => {
                 let result = match state.comments.resolve(params.number, params.resolved) {
                     Some(slot) => {
@@ -549,67 +507,6 @@ impl Session {
             let _ = link.send(SessionEvent::Input(Input::Event(AcpEvent::Artifact(payload.clone()))));
         }
     }
-
-    fn seed_people(&mut self, people: &[(String, String)]) -> Result<(), ChatError> {
-        let params = ChatChannelJoinParams { session_id: self.session_id(), after: None };
-        for (client, (who, said)) in people.iter().enumerate() {
-            self.chat.as_mut().ok_or(ChatError::NotJoined)?.join(client, &person(who), &params)?;
-            self.post(client, said)?;
-        }
-        Ok(())
-    }
-
-    fn post(&mut self, client: usize, body: &str) -> Result<(), ChatError> {
-        let post = ChatChannelPostParams {
-            session_id: self.session_id(),
-            key: body.into(),
-            body: body.into(),
-            anchor: None,
-            after_item: None,
-        };
-        let (_, deliveries) = self.chat.as_mut().ok_or(ChatError::NotJoined)?.post(client, post)?;
-        self.deliver(deliveries);
-        Ok(())
-    }
-
-    fn request_chat(&mut self, client: usize, command: ChatCommand) {
-        let Some(chat) = &mut self.chat else { return };
-        let (session_id, reply, deliveries) = match command {
-            ChatCommand::Join(params) => {
-                let (joined, deliveries) = answered(chat.join(client, &person(YOU), &params));
-                (params.session_id, ChatReply::Joined(joined), deliveries)
-            }
-            ChatCommand::Post(params) => {
-                let (session_id, key) = (params.session_id.clone(), params.key.clone());
-                let (result, deliveries) = answered(chat.post(client, params));
-                (session_id, ChatReply::Posted { key, result }, deliveries)
-            }
-            ChatCommand::History(params) => {
-                let page = chat.history(client, &params).map_err(|error| refusal(&error));
-                (params.session_id, ChatReply::History(page), Vec::new())
-            }
-            ChatCommand::Read(params) => {
-                let deliveries = chat.read(client, &params).unwrap_or_default();
-                return self.deliver(deliveries);
-            }
-        };
-        self.send(client, Input::Result(CommandResult::Chat { session_id, reply }));
-        self.deliver(deliveries);
-    }
-
-    fn deliver(&self, deliveries: impl IntoIterator<Item = Delivery<usize>>) {
-        for Delivery { to, payload } in deliveries {
-            for client in to {
-                self.send(client, Input::Event(AcpEvent::ChatChannelEvent(payload.clone())));
-            }
-        }
-    }
-
-    fn send(&self, client: usize, input: Input) {
-        if let Some(link) = self.clients.get(&client) {
-            let _ = link.send(SessionEvent::Input(input));
-        }
-    }
 }
 
 async fn respond(
@@ -641,27 +538,9 @@ async fn respond(
     session.borrow_mut().finish(acp::StopReason::EndTurn);
 }
 
-fn initialize(chat: bool) -> acp::InitializeResponse {
-    let session = acp::SessionCapabilities::new().meta(Some(FoxfireCapabilities { chat }.to_meta()));
+fn initialize() -> acp::InitializeResponse {
     acp::InitializeResponse::new(ProtocolVersion::V2, acp::Implementation::new("Test agent", "0.1.0"))
-        .capabilities(acp::AgentCapabilities::new().session(session))
-}
-
-fn answered<T>(
-    result: Result<(T, Vec<Delivery<usize>>), ChatError>,
-) -> (Result<T, AcpClientError>, Vec<Delivery<usize>>) {
-    match result {
-        Ok((answer, deliveries)) => (Ok(answer), deliveries),
-        Err(error) => (Err(refusal(&error)), Vec::new()),
-    }
-}
-
-fn refusal(error: &ChatError) -> AcpClientError {
-    AcpClientError::Protocol(Error::invalid_request().data(error.to_string()))
-}
-
-fn person(name: &str) -> Participant {
-    Participant { id: name.to_lowercase(), name: name.to_owned() }
+        .capabilities(acp::AgentCapabilities::new().session(acp::SessionCapabilities::new()))
 }
 
 fn answer(sender: &UnboundedSender<SessionEvent>, request_id: RequestId, result: Result<(), PromptRejection>) {

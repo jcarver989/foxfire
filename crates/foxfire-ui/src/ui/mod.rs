@@ -1,7 +1,6 @@
 mod activity;
 mod cells;
 mod components;
-mod person_avatar;
 mod side_panel;
 mod themes;
 pub mod tokens;
@@ -13,8 +12,7 @@ pub use components::{
     StyledExt, chord, dispatch, hint, icon_slot, picker_closed, popping, presence, scroll_edge, selection,
     thread_header,
 };
-pub use person_avatar::{format_names, people_avatars, person_avatar, person_color};
-pub use side_panel::{MIN_MAIN_WIDTH, PanelWidth, beside_room};
+pub use side_panel::{MIN_MAIN_WIDTH, PanelWidth};
 pub use themes::ThemeSet;
 pub use wording::Wording;
 

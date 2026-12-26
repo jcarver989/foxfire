@@ -63,20 +63,6 @@ fn the_interface_size_steps_and_is_typed_from_settings() -> Result<(), TestError
 }
 
 #[test]
-fn the_display_name_can_be_cleared() -> Result<(), TestError> {
-    let mut harness = DesktopHarnessBuilder::default().build();
-    harness.press("secondary-,");
-    harness.click("display-name")?;
-    harness.type_text("J");
-    assert_eq!(harness.participant().name, "J");
-    harness.press("backspace");
-    assert_eq!(harness.participant().name, "");
-    harness.type_text("Maya");
-    assert_eq!(harness.participant().name, "Maya");
-    Ok(())
-}
-
-#[test]
 fn clicking_outside_settings_closes_it() {
     let mut harness = DesktopHarnessBuilder::default().build();
 
@@ -209,6 +195,21 @@ fn a_desktop_section_that_cannot_be_read_is_not_written_over() -> Result<(), Box
     harness.click("reduce-motion")?;
 
     assert_eq!(fs::read_to_string(&settings)?, broken);
+    Ok(())
+}
+
+#[test]
+fn settings_saved_with_a_display_name_still_load_and_drop_it() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let settings = dir.path().join("settings.json");
+    fs::write(&settings, r#"{"desktop": {"displayName": "Maya", "interfaceSize": 20.0}}"#)?;
+    let mut harness = DesktopHarnessBuilder::default().settings_file(&settings).build();
+    assert_eq!(harness.interface_size(), 20.0);
+
+    harness.press("secondary-,");
+    harness.click("reduce-motion")?;
+    assert!(saved(&harness).reduced_motion);
+    assert!(!fs::read_to_string(&settings)?.contains("Maya"));
     Ok(())
 }
 
