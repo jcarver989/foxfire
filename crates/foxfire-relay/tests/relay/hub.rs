@@ -8,8 +8,8 @@ use agent_client_protocol::v2::schema::{
 use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::artifact::comment::{ArtifactComment, CommentStatus, ResolveCommentParams};
 use foxfire_acp::artifact::{ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse, ArtifactSet};
-use foxfire_acp::chat::{EnqueuePromptParams, FoxfirePromptCapabilities};
 use foxfire_acp::client::{AcpClient, AcpEvent};
+use foxfire_acp::enqueue_prompt::{EnqueuePromptParams, FoxfirePromptCapabilities};
 use foxfire_acp::testing::{FakeAgent, idle_notification, message_chunk, model_select, pricing_comment, run_local};
 use serde_json::json;
 use std::fs;

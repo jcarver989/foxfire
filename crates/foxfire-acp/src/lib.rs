@@ -13,6 +13,8 @@ pub mod content;
 #[cfg(feature = "client")]
 pub mod conversation;
 pub mod display_meta;
+#[cfg(feature = "protocol")]
+pub mod enqueue_prompt;
 pub mod mcp_status;
 mod meta;
 pub mod reasoning;

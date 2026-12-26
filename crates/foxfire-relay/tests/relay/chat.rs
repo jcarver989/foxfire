@@ -7,9 +7,10 @@ use agent_client_protocol::{Error, ErrorCode, JsonRpcNotification, JsonRpcReques
 use foxfire_acp::chat::{
     CHAT_MESSAGES_URI, ChatChannelEvent, ChatChannelHistoryFrom, ChatChannelHistoryParams, ChatChannelJoinParams,
     ChatChannelJoinResponse, ChatChannelPage, ChatChannelPostParams, ChatChannelReadParams, ChatMessage,
-    ChatMessageKind, EnqueuePromptParams, FoxfireCapabilities, FoxfireMeta, Participant, PromptMeta,
+    ChatMessageKind, FoxfireCapabilities, FoxfireMeta, Participant, PromptMeta,
 };
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent};
+use foxfire_acp::enqueue_prompt::EnqueuePromptParams;
 use foxfire_acp::testing::{FakeAgent, run_local};
 use foxfire_core::composer::submission::Submission;
 use serde::{Deserialize, Serialize};

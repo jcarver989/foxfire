@@ -12,11 +12,9 @@ use agent_client_protocol::{
 use foxfire_acp::aether::{GitDiffCommandPayload, RemoteServerInfo};
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactFetchParams, ArtifactPayload};
-use foxfire_acp::chat::{
-    EnqueuePromptParams, EnqueuePromptResponse, FOXFIRE_METHOD_PREFIX, FoxfireCapabilities, FoxfireMeta,
-    FoxfirePromptCapabilities, Participant,
-};
+use foxfire_acp::chat::{FoxfireCapabilities, FoxfireMeta, Participant};
 use foxfire_acp::client::replay_complete;
+use foxfire_acp::enqueue_prompt::{EnqueuePromptParams, EnqueuePromptResponse, FoxfirePromptCapabilities};
 use foxfire_chat::{Ask, ChatChannels, Delivery};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -25,6 +23,8 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::mem;
 use std::path::PathBuf;
 use tokio::sync::mpsc;
+
+const FOXFIRE_METHOD_PREFIX: &str = "_foxfire/";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct ClientId(pub(crate) u64);

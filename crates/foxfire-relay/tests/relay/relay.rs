@@ -1,8 +1,8 @@
 use crate::support::{RelayBuilder, SESSION, TestError, TestRelay, prompt, until};
 use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{NewSessionRequest, NewSessionResponse, PromptRequest};
-use foxfire_acp::chat::EnqueuePromptParams;
 use foxfire_acp::client::AcpEvent;
+use foxfire_acp::enqueue_prompt::EnqueuePromptParams;
 use foxfire_acp::testing::{FakeAgent, run_local};
 use foxfire_relay::RelayError;
 use tokio::process::{Child, Command};
