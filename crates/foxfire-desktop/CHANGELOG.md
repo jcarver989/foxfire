@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.14...foxfire-desktop-v0.2.0) - 2026-12-26
+
+### Added
+
+- [**breaking**] remove chat channels from the relay and apps
+
 ## [0.1.14](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.13...foxfire-desktop-v0.1.14) - 2026-12-23
 
 ### Other

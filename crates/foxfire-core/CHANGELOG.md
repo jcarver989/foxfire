@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.15...foxfire-core-v0.2.0) - 2026-12-26
+
+### Other
+
+- [**breaking**] remove relay chat from foxfire-acp and foxfire-core
+
 ## [0.1.15](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.14...foxfire-core-v0.1.15) - 2026-12-23
 
 ### Added

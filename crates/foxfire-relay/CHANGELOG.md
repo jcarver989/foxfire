@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-relay-v0.1.15...foxfire-relay-v0.2.0) - 2026-12-26
+
+### Added
+
+- [**breaking**] remove chat channels from the relay and apps
+
+### Other
+
+- *(acp)* [**breaking**] move prompt enqueueing out of the chat module
+
 ## [0.1.15](https://github.com/jcarver989/foxfire/compare/foxfire-relay-v0.1.14...foxfire-relay-v0.1.15) - 2026-12-23
 
 ### Other
