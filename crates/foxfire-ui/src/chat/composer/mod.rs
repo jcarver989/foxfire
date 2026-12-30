@@ -16,7 +16,7 @@ use crate::ui::{
 };
 use crate::ui::{chord, spawn_in};
 use completion::{CompletionItem, CompletionMenu, active_token};
-use foxfire_core::composer::attachment::{AttachedFile, PromptAttachment, attach_missing};
+use foxfire_core::composer::attachment::{AttachedFile, PromptAttachment, attach_missing, mentioned};
 use foxfire_core::composer::completion_token::Trigger;
 use foxfire_core::composer::prompt_history::PromptHistory;
 use foxfire_core::composer::prompt_search::PromptSearchStatus;
@@ -29,7 +29,10 @@ use rouge::core::{
     KeyEvent, Modifiers, Styled, View, div, dynamic, editable, focus_handle, input, px, show, view,
 };
 use rouge::reactive::{Callback, Scope, Signal, Stored, batch, effect, memo, signal, stored, untrack};
+use std::mem;
 use std::ops::Range;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
 use suggestions::prompt_suggestions;
@@ -88,7 +91,7 @@ impl Composer {
         effect(move || {
             composer.text.get();
             untrack(|| {
-                if !composer.recalled.update(std::mem::take) {
+                if !composer.recalled.update(mem::take) {
                     composer.history.update(PromptHistory::reset);
                 }
             });
@@ -127,7 +130,7 @@ impl Composer {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn attach_files(self, files: &[rouge::core::IncomingFile]) {
-        let paths: Vec<_> = files.iter().filter_map(|file| file.path().map(std::path::Path::to_owned)).collect();
+        let paths: Vec<_> = files.iter().filter_map(|file| file.path().map(Path::to_owned)).collect();
         self.attach(&paths);
     }
 
@@ -349,9 +352,9 @@ impl Composer {
         if text.trim().is_empty() && media.is_empty() && self.drafts.is_empty() {
             return;
         }
-        let mentions = mentioned(&text, &self.mentions.get_untracked());
+        let mentions = self.mentions.with_untracked(|files| mentioned(&text, files));
         let comments = self.drafts.take();
-        let submission = Submission { text: text.clone(), mentions, media, comments, links: Vec::new() };
+        let submission = Submission { text: text.clone(), mentions, media, comments, ..Submission::default() };
         self.history.update(|history| history.push(&text));
         batch(|| {
             self.close_completion();
@@ -389,7 +392,7 @@ impl Composer {
     }
 
     fn insert_mention(self, range: Range<usize>, file: PromptAttachment) {
-        self.replace(range, &format!("{} ", mention_text(&file)));
+        self.replace(range, &format!("{} ", file.mention()));
         self.mentions.update(|mentions| attach_missing(mentions, [file]));
     }
 
@@ -416,7 +419,7 @@ impl Composer {
             ClipboardMedia::Files(_) => {}
             ClipboardMedia::Png(png) => match self.platform.with(|platform| platform.save_pasted_image(&png)) {
                 Ok(image) => self.media.update(|media| attach_missing(media, [image])),
-                Err(message) => self.thread.report_error(&message),
+                Err(error) => self.thread.report_error(&format!("Couldn't save the pasted image: {error}")),
             },
         }
     }
@@ -434,7 +437,8 @@ impl Composer {
     fn refresh_completion(self) {
         let text = self.text.get_untracked();
         let cursor = self.selection.get_untracked().end.min(text.len());
-        let spans = mention_spans(&text, &self.mentions.get_untracked());
+        let spans: Vec<_> =
+            self.mentions.with_untracked(|files| files.iter().flat_map(|file| file.mentions_in(&text)).collect());
         let Some(token) = active_token(&text, cursor, &spans) else {
             self.close_completion();
             return;
@@ -650,24 +654,6 @@ pub(super) enum Face {
     Filled,
     Idle,
     Busy,
-}
-
-fn mention_text(file: &PromptAttachment) -> String {
-    format!("@{}", file.display_name)
-}
-
-fn mention_spans(text: &str, mentions: &[PromptAttachment]) -> Vec<Range<usize>> {
-    mentions
-        .iter()
-        .flat_map(|mention| {
-            let needle = mention_text(mention);
-            text.match_indices(&needle).map(|(start, _)| start..start + needle.len()).collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-fn mentioned(text: &str, mentions: &[PromptAttachment]) -> Vec<PromptAttachment> {
-    mentions.iter().filter(|mention| text.contains(&mention_text(mention))).cloned().collect()
 }
 
 fn floor_boundary(text: &str, index: usize) -> usize {

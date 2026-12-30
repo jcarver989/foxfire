@@ -3,9 +3,10 @@ use crate::thread::Thread;
 use crate::ui::tokens::{HAIRLINE, Space};
 use crate::ui::{ButtonVariant, Material, MaterialExt, UiStyles, button, field, popping, text_input};
 use foxfire_core::elicitation::{
-    Elicitation, ElicitationAnswer, ElicitationId, FieldInput, FormError, FormField, FormFieldKind, accept_content,
+    Elicitation, ElicitationAnswer, ElicitationId, FieldInput, FormError, FormField, FormFieldKind, LinkCheck,
+    accept_content,
 };
-use rouge::core::{AnyView, Ink, Styled, View, div, dynamic, text, view};
+use rouge::core::{AnyView, Ink, Styled, Theme, View, div, dynamic, text, view};
 use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, stored, untrack};
 use std::rc::Rc;
 
@@ -63,7 +64,18 @@ impl ElicitationCard {
 
     fn card(self, elicitation: &Elicitation) -> AnyView {
         let body = match elicitation {
-            Elicitation::Url { url, .. } => view! { <div><text small muted>{url.clone()}</text></div> }.into_any(),
+            Elicitation::Url { url, .. } => {
+                let theme = Theme::current();
+                let warnings = LinkCheck::new(url).warnings.into_iter().enumerate().map(|(index, warning)| {
+                    view! {
+                        <div test_id={format!("elicitation-warning-{index}")}>
+                            <text small color={move || theme.get().warning}>{warning}</text>
+                        </div>
+                    }
+                });
+                view! { <div flex col gap=Space::X1><text small muted>{url.clone()}</text>{..warnings}</div> }
+                    .into_any()
+            }
             Elicitation::ArtifactReview(meta) => {
                 let path = meta.path.as_ref().map_or_default(|path| path.display().to_string());
                 view! { <div><text small muted>{path}</text></div> }.into_any()
