@@ -28,9 +28,19 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 
+[[test]]
+name = "blocks_test"
+path = "tests/blocks_test.rs"
+harness = false
+
 [dev-dependencies]
+libtest-mimic = "0.8.2"
+agent-client-protocol = { workspace = true, features = ["stdio"] }
+foxfire-acp = { workspace = true, features = ["testing"] }
 foxfire-blocks.workspace = true
+foxfire-relay = { path = "../foxfire-relay" }
 futures.workspace = true
+serde.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["net", "process"] }
+tokio = { workspace = true, features = ["io-util", "net", "process"] }
 tokio-tungstenite.workspace = true

@@ -321,9 +321,16 @@ impl<R: acp::Role> RunWithConnectionTo<R> for CaptureConnection<R> {
 
 /// An SDK v1 agent with HTTP MCP support and a legacy mode, for connection tests.
 pub fn v1_agent(session: &str) -> Channel {
+    let (server, client) = Channel::duplex();
+    spawn_local(v1_agent_builder(session).connect_to(server));
+    client
+}
+
+/// Extend the fake v1 handshake with custom handlers and a transport.
+pub fn v1_agent_builder(session: &str) -> acp::v1::Builder<Agent, impl HandleDispatchFrom<Client> + use<>> {
     let session = v1::NewSessionResponse::new(session.to_owned())
         .modes(v1::SessionModeState::new("ask", vec![v1::SessionMode::new("ask", "Ask")]));
-    let agent = Agent
+    Agent
         .v1()
         .on_receive_request(
             async |_: v1::InitializeRequest, responder, _| {
@@ -345,10 +352,7 @@ pub fn v1_agent(session: &str) -> Channel {
         .on_receive_request(
             async move |_: v1::NewSessionRequest, responder, _| responder.respond(session.clone()),
             on_receive_request!(),
-        );
-    let (server, client) = Channel::duplex();
-    spawn_local(agent.connect_to(server));
-    client
+        )
 }
 
 /// Initialization request from an in-memory v2 client.
