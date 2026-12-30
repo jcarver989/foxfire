@@ -1,4 +1,5 @@
 use super::support::*;
+use foxfire_core::testing::TestWorkspace;
 
 #[test]
 fn remote_workspace_move_keeps_paths_server_side() {
@@ -18,11 +19,30 @@ fn remote_workspace_move_keeps_paths_server_side() {
 }
 
 #[test]
+fn a_local_workspace_move_shows_the_branch_of_the_checkout_it_moved_to() {
+    let repo = TestWorkspace::new().file("README.md", "hi").git_init();
+    repo.commit("first");
+    repo.git(&["switch", "-c", "moved-here"]);
+    let root = repo.root().display().to_string();
+    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).dimensions(160, 24).build();
+
+    open_workspace_picker(&mut ui, vec![workspace_entry(&root, false)]);
+    ui.key(key(KeyCode::Enter));
+    workspace_moved(&mut ui, &root);
+    session_loaded(&mut ui, Vec::new());
+
+    while ui.app().core().session().workspace_status().git_ref.is_none() {
+        ui.settle_tasks();
+    }
+    ui.assert_viewport_contains("moved-here");
+}
+
+#[test]
 fn workspace_move_command_hidden_without_capability() {
     let mut ui = TestUi::new();
 
     ui.key(key(KeyCode::Char('/')));
-    assert!(ui.app().composer().has_completion());
+    assert!(ui.app().composer().completion().is_some());
 
     ui.assert_viewport_contains("/clear");
     ui.assert_viewport_not_contains("/move");
@@ -33,7 +53,7 @@ fn workspace_move_command_visible_with_capability() {
     let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
 
     ui.key(key(KeyCode::Char('/')));
-    assert!(ui.app().composer().has_completion());
+    assert!(ui.app().composer().completion().is_some());
 
     ui.assert_viewport_contains("/move");
 }
