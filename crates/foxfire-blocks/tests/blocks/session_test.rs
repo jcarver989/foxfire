@@ -4,12 +4,12 @@ use super::{
     wait_for_review,
 };
 use agent_client_protocol::v2::schema::{
-    ContentBlock, EmbeddedResourceResource, PromptRequest, RequestPermissionOutcome, RequestPermissionResponse,
+    ContentBlock, EmbeddedResourceResource, RequestPermissionOutcome, RequestPermissionResponse,
     SessionConfigOptionCategory, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification,
     UsageUpdate,
 };
 use foxfire_acp::conversation::{ConversationContent, ConversationItem, ToolStatus};
-use foxfire_acp::testing::{FakeAgentRequests, plan_notification, running_state, spawned, thought_chunk, tool_call};
+use foxfire_acp::testing::{plan_notification, running_state, spawned, thought_chunk, tool_call};
 use foxfire_blocks::agent::{Activity, AgentExt, SettingValue};
 use foxfire_blocks::diff::Diff;
 use foxfire_blocks::session::BlockSession;
@@ -20,37 +20,30 @@ use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
 use foxfire_core::session_config_view::LocalConfigView;
 use foxfire_core::session_core::{Effect, Input, SessionCore, ViewAction};
 use foxfire_core::testing::TestWorkspace;
+use foxfire_runtime::testing::link;
 use foxfire_runtime::{Block, BlockId, BlockKey, Client, RuntimeError};
-use foxfire_runtime::{FrameTransport, Grants, Remote, RpcServer};
+use foxfire_runtime::{FrameTransport, Remote, RpcServer};
 use futures::StreamExt;
 use std::future::ready;
 use std::time::Duration;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::oneshot;
 
 #[tokio::test]
 async fn setting_categories_survive_attach_and_changes() -> TestResult {
-    let fixture = AgentFixture::open().await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let (fixture, mut view) = AgentFixture::session().await?;
     let current = |core: &SessionCore| {
         LocalConfigView::new(core.session().config_options()).current_display_name(&SessionConfigOptionCategory::Model)
     };
     assert_eq!(current(&view.core).as_deref(), Some("Base"));
     fixture.attach().await?.configure("model".into(), SettingValue::Selection("fast".into())).await?;
     view.until(|core| current(core).as_deref() == Some("Fast")).await;
-    view.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(view).await
 }
 
 #[tokio::test]
 async fn questions_do_not_wait_for_transcript_delivery() -> TestResult {
     let mut fixture = AgentFixture::open().await?;
-    let server = RpcServer::new(&fixture.host, Duration::ZERO);
-    let (client, transport) = FrameTransport::pair();
-    let (policy, grants) = watch::channel(Grants::all());
-    tokio::spawn(async move {
-        server.serve(transport, "delayed".into(), grants).await;
-        drop(policy);
-    });
+    let (client, _, _policy) = link(&RpcServer::new(&fixture.host, Duration::ZERO), "delayed");
     let incoming = client.incoming.filter(|frame| ready(!frame.as_ref().is_ok_and(|s| s.contains("block.event"))));
     let remote = Remote::connect_once(FrameTransport::new(incoming, client.outgoing)).await?;
     let mut view = SessionView::open(&remote.client(), None).await?;
@@ -58,24 +51,15 @@ async fn questions_do_not_wait_for_transcript_delivery() -> TestResult {
     let mut state = agent.watch().await?;
     let _answer = fixture.requests.turns.ask(permission("root"));
     wait(&mut state, |s| !s.pending.is_empty()).await?;
-    view.core.list_sessions();
-    view.dispatch();
-    loop {
-        view.next().await;
-        if view.core.take_effects().iter().any(|effect| matches!(effect, Effect::Reply(_, Reply::SessionsListed(_)))) {
-            break;
-        }
-    }
+    view.list_sessions().await;
     assert_eq!(view.core.conversation().items(), []);
     assert!(view.core.elicitation().is_some());
-    view.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(view).await
 }
 
 #[tokio::test]
 async fn local_notices_keep_their_slots_across_edits_and_clear_on_session_switch() -> TestResult {
-    let mut fixture = AgentFixture::open().await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let (mut fixture, mut view) = AgentFixture::session().await?;
     let agent = fixture.start("work").await?;
     fixture.requests.turns.update(thought_chunk("real", "hello"));
     view.until(|core| core.conversation().items().len() == 2).await;
@@ -104,43 +88,23 @@ async fn local_notices_keep_their_slots_across_edits_and_clear_on_session_switch
     view.core.take_effects();
     let before = view.core.conversation().revision();
     agent.configure("model".into(), SettingValue::Selection("fast".into())).await?;
-    loop {
-        view.next().await;
-        if view.core.take_effects().iter().any(|effect| matches!(effect, Effect::SessionSettingsChanged(_))) {
-            break;
-        }
-    }
+    view.effect(|effect| matches!(effect, Effect::SessionSettingsChanged(_))).await;
     assert_eq!(view.core.conversation().changed_indices(before).len(), 0);
     assert_eq!(view.core.session().config_options().len(), 1);
     let generation = view.core.conversation().id();
     agent.new_session().await?;
     view.until(|core| core.conversation().id() != generation).await;
     assert_eq!(view.core.conversation().items(), []);
-    view.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(view).await
 }
 
 #[tokio::test]
 async fn repeated_session_lists_arrive_on_the_existing_watch() -> TestResult {
-    let fixture = AgentFixture::open().await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let (fixture, mut view) = AgentFixture::session().await?;
     for _ in 0..2 {
-        view.core.list_sessions();
-        view.dispatch();
-        loop {
-            view.next().await;
-            if let Some(sessions) = view.core.take_effects().into_iter().find_map(|effect| match effect {
-                Effect::Reply(None, Reply::SessionsListed(sessions)) => Some(sessions),
-                _ => None,
-            }) {
-                assert_eq!(sessions.len(), 1);
-                assert_eq!(sessions[0].session_id.to_string(), "saved");
-                break;
-            }
-        }
+        view.list_sessions().await;
     }
-    view.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(view).await
 }
 
 #[tokio::test]
@@ -154,8 +118,7 @@ async fn a_wrong_agent_contract_is_not_an_agent_free_workspace() -> TestResult {
 
 #[tokio::test]
 async fn agent_failure_withdraws_open_questions_but_keeps_the_link() -> TestResult {
-    let mut fixture = AgentFixture::open().await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let (mut fixture, mut view) = AgentFixture::session().await?;
     let agent = fixture.start("work").await?;
     fixture.requests.turns.update(tool_call("task", "Run child", ToolCallStatus::InProgress));
     for notice in spawned::<UpdateSessionNotification>(
@@ -166,10 +129,8 @@ async fn agent_failure_withdraws_open_questions_but_keeps_the_link() -> TestResu
         fixture.requests.turns.update(notice.update);
     }
     view.until(|core| {
-        core.conversation()
-            .items()
-            .iter()
-            .any(|item| matches!(item.content(), ConversationContent::Tool(tool) if !tool.sub_agents.is_empty()))
+        matches!(core.conversation().items().get(1).map(ConversationItem::content),
+            Some(ConversationContent::Tool(tool)) if !tool.sub_agents.is_empty())
     })
     .await;
     let before = view.core.conversation().revision();
@@ -178,16 +139,9 @@ async fn agent_failure_withdraws_open_questions_but_keeps_the_link() -> TestResu
     assert_eq!(view.core.conversation().activity(), Activity::RequiresAction);
     assert!(view.core.conversation().revision() > before);
     assert_eq!(view.core.conversation().changed_indices(before).len(), 0);
-    let tool = view
-        .core
-        .conversation()
-        .items()
-        .iter()
-        .find_map(|item| match item.content() {
-            ConversationContent::Tool(tool) => Some(tool),
-            _ => None,
-        })
-        .ok_or(TestError::Ended)?;
+    let ConversationContent::Tool(tool) = view.core.conversation().items()[1].content() else {
+        return Err(TestError::Ended);
+    };
     assert_eq!(tool.sub_agents.len(), 1);
     assert_eq!(tool.sub_agents[0].title(), Some("Explore"));
     agent.close().await?;
@@ -203,24 +157,22 @@ async fn agent_failure_withdraws_open_questions_but_keeps_the_link() -> TestResu
     assert_eq!(tool.status, ToolStatus::Cancelled);
     assert_eq!(tool.sub_agents[0].status(), Some(ToolStatus::Cancelled));
     assert!(items.last().and_then(ConversationItem::text).is_some_and(|text| text.starts_with("Agent unavailable:")));
-    view.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(view).await
 }
 
 #[tokio::test]
 async fn remote_uploads_use_client_bytes_without_disclosing_client_paths() -> TestResult {
-    let mut fixture = AgentFixture::open().await?;
+    let (mut fixture, mut view) = AgentFixture::session().await?;
     let local = TestWorkspace::new();
     let note = local.write("notes.txt", "client text");
     let image = local.write("photo.png", b"\x89PNG\r\n\x1a\n");
-    let mut view = SessionView::open(&fixture.client, None).await?;
     let draft = Submission {
         mentions: vec![PromptAttachment::new(note, local.root())],
         media: vec![PromptAttachment::new(image, local.root())],
         ..Submission::default()
     };
     view.session.dispatch(Command::View(ViewAction::Submit(None, draft)));
-    let request = view.prompt(&mut fixture.requests).await?;
+    let request = view.drive(fixture.prompt()).await?;
     let [ContentBlock::Resource(note), ContentBlock::Image(image)] = request.prompt.as_slice() else {
         panic!("missing uploads")
     };
@@ -228,31 +180,27 @@ async fn remote_uploads_use_client_bytes_without_disclosing_client_paths() -> Te
         matches!(&note.resource, EmbeddedResourceResource::TextResourceContents(t) if t.text == "client text" && t.uri == "attachment:///notes.txt")
     );
     assert_eq!(image.data, "iVBORw0KGgo=");
-    view.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(view).await
 }
 
 #[tokio::test]
 async fn shared_history_reattaches_without_replaying_a_prompt() -> TestResult {
-    let mut fixture = AgentFixture::open().await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let (mut fixture, mut view) = AgentFixture::session().await?;
     assert_eq!(view.session.agent_error(), None);
     assert_eq!(view.core.session_id().to_string(), "root");
     view.core.submit(None, "hello".into());
     view.dispatch();
-    view.prompt(&mut fixture.requests).await?;
+    view.drive(fixture.prompt()).await?;
     fixture.requests.turns.reply("response");
     view.until(|core| core.conversation().items().len() >= 2).await;
-    let lease = view.session.detach();
-    let mut restored = SessionView::open(&fixture.client, Some(lease)).await?;
+    let mut restored = SessionView::open(&fixture.client, Some(view.session.detach())).await?;
     assert_eq!(restored.core.conversation().items().len(), 2);
     assert!(fixture.requests.prompt.try_recv().is_err());
     let answer = fixture.requests.turns.ask(permission("root"));
     restored.until(|core| core.elicitation().is_some()).await;
     let (id, _) = restored.core.elicitation().ok_or(TestError::Ended)?;
     restored.allow(id, answer).await?;
-    restored.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(restored).await
 }
 
 #[tokio::test]
@@ -284,30 +232,28 @@ async fn workspace_only_restores_drafts_and_rebinds_only_its_own_review() -> Tes
 
 #[tokio::test]
 async fn session_history_and_live_edits_retain_plan_and_usage() -> TestResult {
-    let mut fixture = AgentFixture::open().await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let (mut fixture, mut view) = AgentFixture::session().await?;
     fixture.start("work").await?;
     let usage = UsageUpdate::new().used(10_u64).size(100_u64);
     fixture.requests.turns.update(SessionUpdate::UsageUpdate(usage.clone()));
     fixture.requests.turns.update(plan_notification("root", "plan", vec![]).update);
     fixture.requests.turns.reply("done");
     view.until(|core| core.conversation().items().len() == 2).await;
-    let restored = SessionView::open(&fixture.client, None).await?;
+    let restored = fixture.view().await?;
     for session in [view, restored] {
         assert_eq!(session.core.conversation().context_usage(), Some(&usage));
         assert!(session.core.conversation().plan().is_some());
         session.session.shutdown().await;
     }
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
 async fn coalesced_updates_count_both_turns_and_refresh_once() -> TestResult {
-    let mut fixture = AgentFixture::open().await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let (mut fixture, mut view) = AgentFixture::session().await?;
     let agent = fixture.start("first").await?;
     let mut state = agent.watch().await?;
-    view.until(SessionCore::is_agent_busy).await;
+    view.until(|core| core.is_agent_busy()).await;
     view.core.take_effects();
     // Pause the view across both completions so it cannot rely on observing each idle transition.
     for (index, reply) in ["one", "two"].into_iter().enumerate() {
@@ -326,11 +272,9 @@ async fn coalesced_updates_count_both_turns_and_refresh_once() -> TestResult {
         effects.iter().filter(|e| matches!(e, Effect::Dispatch(Command::ReadWorkspaceStatus { .. }))).count(),
         1
     );
-    let lease = view.session.detach();
-    let mut reopened = SessionView::open(&fixture.client, Some(lease)).await?;
+    let mut reopened = SessionView::open(&fixture.client, Some(view.session.detach())).await?;
     assert!(!reopened.core.take_effects().iter().any(|e| matches!(e, Effect::TurnFinished)));
-    reopened.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(reopened).await
 }
 
 #[tokio::test]
@@ -341,7 +285,7 @@ async fn concurrent_questions_keep_their_session_and_independent_answers() -> Te
     let child = fixture.requests.turns.ask(permission("child"));
     let root = fixture.requests.turns.ask(permission("root"));
     wait(&mut state, |s| s.pending.len() == 2).await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let mut view = fixture.view().await?;
     let questions: Vec<_> = view.core.questions().map(|(id, session, _)| (id, session)).collect();
     let [(child_id, Some("child")), (root_id, Some("root"))] = questions.as_slice() else {
         panic!("unexpected questions: {questions:?}");
@@ -353,8 +297,7 @@ async fn concurrent_questions_keep_their_session_and_independent_answers() -> Te
     assert_eq!(view.core.elicitation().map(|(id, _)| id), Some(root_id));
     view.allow(root_id, root).await?;
     wait(&mut state, |s| s.pending.is_empty()).await?;
-    view.session.shutdown().await;
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown_view(view).await
 }
 
 impl SessionView {
@@ -372,8 +315,25 @@ impl SessionView {
         self.core.on_input(input);
     }
 
-    async fn until(&mut self, ready: impl Fn(&SessionCore) -> bool) {
-        while !ready(&self.core) {
+    async fn list_sessions(&mut self) {
+        self.core.list_sessions();
+        self.dispatch();
+        self.effect(|effect| {
+            let Effect::Reply(None, Reply::SessionsListed(sessions)) = effect else { return false };
+            assert_eq!(sessions.len(), 1);
+            assert_eq!(sessions[0].session_id.to_string(), "saved");
+            true
+        })
+        .await;
+    }
+
+    async fn effect(&mut self, matches: impl Fn(&Effect) -> bool) {
+        self.next().await;
+        self.until(|core| core.take_effects().iter().any(&matches)).await;
+    }
+
+    pub(super) async fn until(&mut self, ready: impl Fn(&mut SessionCore) -> bool) {
+        while !ready(&mut self.core) {
             self.next().await;
         }
     }
@@ -381,26 +341,20 @@ impl SessionView {
     async fn allow(
         &mut self,
         id: ElicitationId,
-        mut answer: oneshot::Receiver<Result<RequestPermissionResponse, agent_client_protocol::Error>>,
+        answer: oneshot::Receiver<Result<RequestPermissionResponse, agent_client_protocol::Error>>,
     ) -> TestResult {
         self.core.answer_elicitation(id, ElicitationAnswer::Choose("allow".into()));
         self.dispatch();
-        loop {
-            tokio::select! {
-                () = self.next() => {},
-                result = &mut answer => {
-                    assert!(matches!(result??.outcome, RequestPermissionOutcome::Selected(_)));
-                    return Ok(());
-                }
-            }
-        }
+        assert!(matches!(self.drive(answer).await??.outcome, RequestPermissionOutcome::Selected(_)));
+        Ok(())
     }
 
-    async fn prompt(&mut self, requests: &mut FakeAgentRequests) -> TestResult<PromptRequest> {
+    async fn drive<T>(&mut self, pending: impl Future<Output = T>) -> T {
+        tokio::pin!(pending);
         loop {
             tokio::select! {
                 () = self.next() => {},
-                prompt = requests.prompt.recv() => return prompt.ok_or(TestError::Ended),
+                result = &mut pending => return result,
             }
         }
     }

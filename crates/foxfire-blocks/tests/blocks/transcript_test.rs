@@ -1,4 +1,7 @@
-use super::{TestError, TestResult, agent_test::AgentFixture};
+use super::{
+    TestError, TestResult,
+    agent_test::{AgentFixture, wait_for_items},
+};
 use agent_client_protocol::v2::schema::{ContentBlock, SessionUpdate, ToolCallUpdate, ToolKind};
 use foxfire_acp::conversation::ConversationContent;
 use foxfire_acp::testing::thought_chunk;
@@ -21,9 +24,7 @@ async fn a_paged_snapshot_and_live_edits_share_the_same_filtered_items() -> Test
         .raw_input(json!({"path":"private"}))
         .raw_output(json!("private"));
     fixture.requests.turns.update(SessionUpdate::ToolCallUpdate(tool));
-    while live.conversation().items().len() < 102 {
-        live.changed().await?;
-    }
+    wait_for_items(&mut live, 102).await?;
     let snapshot = TranscriptSync::attach(&agent).await?;
     assert_eq!(snapshot.history_reads(), 2);
     assert_eq!(snapshot.conversation().items(), live.conversation().items());
@@ -34,21 +35,17 @@ async fn a_paged_snapshot_and_live_edits_share_the_same_filtered_items() -> Test
     assert_eq!(tool.kind(), &ToolKind::Read);
     assert_eq!(tool.raw_input(), "");
     assert_eq!(tool.raw_output(), None);
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
 async fn concurrent_reads_pin_their_revision_until_eviction() -> TestResult {
     let mut fixture = AgentFixture::open().await?;
-    let agent = fixture.attach().await?;
+    let agent = fixture.start("work").await?;
     let other = fixture.attach().await?;
-    agent.prompt("work".into()).await?;
-    fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
     let mut view = TranscriptSync::attach(&agent).await?;
     fixture.requests.turns.reply("start");
-    while view.conversation().items().len() < 2 {
-        view.changed().await?;
-    }
+    wait_for_items(&mut view, 2).await?;
     let (a, b) = tokio::try_join!(agent.history(None, Some(1)), other.history(None, Some(1)))?;
     assert_eq!(a, b);
     assert!(a.next.is_some());
@@ -61,20 +58,16 @@ async fn concurrent_reads_pin_their_revision_until_eviction() -> TestResult {
     assert_eq!(fresh.patch.revision(), view.conversation().revision());
     assert!(matches!(agent.history(a.next, None).await, Err(CallError::Domain(AgentError::StaleCursor))));
     assert!(matches!(agent.history(None, Some(0)).await, Err(CallError::Domain(AgentError::InvalidInput))));
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
 async fn long_turn_appends_without_refetching_and_lagged_reader_recovers() -> TestResult {
     let mut fixture = AgentFixture::open().await?;
-    let agent = fixture.attach().await?;
-    agent.prompt("work".into()).await?;
-    fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+    let agent = fixture.start("work").await?;
     let mut live = TranscriptSync::attach(&agent).await?;
     fixture.requests.turns.reply("start");
-    while live.conversation().items().len() < 2 {
-        live.changed().await?;
-    }
+    wait_for_items(&mut live, 2).await?;
     // The local ring overflows independently of transport flow control.
     let local = fixture.host.client().attach(*agent.id()).await?;
     let mut slow = TranscriptSync::attach(&local).await?;
@@ -94,5 +87,5 @@ async fn long_turn_appends_without_refetching_and_lagged_reader_recovers() -> Te
     assert_eq!(slow.history_reads(), 2);
     assert_eq!(slow.conversation().items(), live.conversation().items());
     assert_eq!(live.conversation().items(), agent.history(None, None).await?.patch.items);
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }

@@ -1,8 +1,8 @@
 use super::{SessionView, TestError, TestResult};
 use agent_client_protocol::v2::schema::{
     AgentCapabilities, ContentBlock, EmbeddedResourceResource, Implementation, NewSessionResponse, PermissionOption,
-    PermissionOptionKind, PromptCapabilities, PromptImageCapabilities, ReplayFrom, RequestPermissionOutcome,
-    RequestPermissionRequest, SessionCapabilities, SessionInfo, StopReason,
+    PermissionOptionKind, PromptCapabilities, PromptImageCapabilities, PromptRequest, ReplayFrom,
+    RequestPermissionOutcome, RequestPermissionRequest, SessionCapabilities, SessionInfo, StopReason,
 };
 use foxfire_acp::conversation::ConversationContent;
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, model_select};
@@ -64,7 +64,7 @@ async fn reattachment_keeps_independent_subagent_requests_and_accepts_one_answer
     wait(&mut state, |s| s.pending.is_empty()).await?;
     let cancel = fixture.requests.cancel.recv().await.ok_or(TestError::Ended)?;
     assert_eq!(cancel.session_id.to_string(), "root");
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
@@ -78,20 +78,16 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     agent.prompt("first".into()).await?;
     view.changed().await?;
     fixture.requests.turns.reply("answer");
-    while view.conversation().items().len() < 2 {
-        view.changed().await?;
-    }
+    wait_for_items(&mut view, 2).await?;
     let page = agent.history(None, Some(1)).await?;
     assert!(page.next.is_some());
     assert!(matches!(agent.prompt("busy".into()).await, Err(CallError::Domain(AgentError::Busy))));
     agent.submit("second".into(), Vec::new()).await?;
     for _ in 0..2 {
-        fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+        fixture.prompt().await?;
     }
     fixture.requests.turns.end(StopReason::EndTurn);
-    while view.conversation().items().len() < 3 {
-        view.changed().await?;
-    }
+    wait_for_items(&mut view, 3).await?;
     let rest = agent.history(page.next.clone(), None).await?;
     assert_eq!(rest.patch.revision(), page.patch.revision());
     assert_eq!(rest.patch.items.len(), 1);
@@ -118,7 +114,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     agent
         .submit(String::new(), vec![Attachment::Text { name: RepoPath::parse("note.txt")?, text: "next".into() }])
         .await?;
-    let next = fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+    let next = fixture.prompt().await?;
     assert_eq!(next.session_id.to_string(), "saved");
     assert!(matches!(next.prompt.as_slice(), [ContentBlock::Resource(_)]));
     wait(&mut state, |s| s.activity != Activity::Idle && s.queued == 0).await?;
@@ -127,7 +123,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     agent.new_session().await?;
     wait(&mut state, |s| s.session_id == "root" && s.activity == Activity::Idle).await?;
     assert_eq!(agent.history(None, None).await?.patch.items, []);
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
@@ -148,7 +144,7 @@ async fn submissions_preserve_attachment_order_and_queue_behind_a_live_turn() ->
             ],
         )
         .await?;
-    let request = fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+    let request = fixture.prompt().await?;
     let [
         ContentBlock::Text(prompt),
         ContentBlock::Resource(file),
@@ -171,7 +167,7 @@ async fn submissions_preserve_attachment_order_and_queue_behind_a_live_turn() ->
     assert_eq!(agent.state().await?.state.queued, 1);
     fixture.requests.turns.end(StopReason::EndTurn);
     fixture.requests.turns.end(StopReason::EndTurn);
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
@@ -206,7 +202,7 @@ async fn invalid_attachments_reject_the_entire_submission() -> TestResult {
     assert!(matches!(agent.submit("text".into(), vec![image]).await, Err(CallError::Domain(AgentError::InvalidInput))));
     assert_eq!(agent.state().await?.state.queued, 0);
     assert!(fixture.requests.prompt.try_recv().is_err());
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
@@ -218,11 +214,11 @@ async fn remote_workspace_paths_never_resolve_against_the_hosts_disk() -> TestRe
     let result = agent.submit(String::new(), vec![Attachment::File { path: name.clone() }]).await;
     assert!(matches!(result, Err(CallError::Domain(AgentError::InvalidInput))));
     agent.submit(String::new(), vec![Attachment::Text { name, text: "supplied".into() }]).await?;
-    let request = fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+    let request = fixture.prompt().await?;
     let [ContentBlock::Resource(note)] = request.prompt.as_slice() else { panic!("expected inline resource") };
     assert!(matches!(&note.resource, EmbeddedResourceResource::TextResourceContents(t) if t.text == "supplied"));
     fixture.requests.turns.end(StopReason::EndTurn);
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
@@ -258,7 +254,7 @@ async fn artifact_bytes_are_loaded_separately_and_paged_by_digest() -> TestResul
         [original.id.clone(), revised.id.clone()]
     );
 
-    let session = SessionView::open(client, None).await?;
+    let session = fixture.view().await?;
     let projected = session.core.conversation().artifacts().next().ok_or(TestError::Ended)?;
     assert_eq!(projected.id.to_string(), revised.id);
     assert_eq!(projected.versions.len(), 2);
@@ -285,7 +281,7 @@ async fn artifact_bytes_are_loaded_separately_and_paged_by_digest() -> TestResul
     assert!(
         client.create::<Artifact>(ArtifactConfig { transcript: view.conversation().id(), ..original }).await.is_err()
     );
-    Ok(fixture.host.shutdown().await?)
+    fixture.shutdown().await
 }
 
 pub(super) struct AgentFixture {
@@ -338,10 +334,34 @@ impl AgentFixture {
         let client = crate::client(&host).await?;
         Ok(Self { host, client, repo, requests })
     }
+
+    pub(super) async fn session() -> TestResult<(Self, SessionView)> {
+        let fixture = Self::open().await?;
+        let view = fixture.view().await?;
+        Ok((fixture, view))
+    }
+
+    pub(super) async fn view(&self) -> TestResult<SessionView> {
+        SessionView::open(&self.client, None).await
+    }
+
+    pub(super) async fn shutdown_view(self, view: SessionView) -> TestResult {
+        view.session.shutdown().await;
+        self.shutdown().await
+    }
+
+    pub(super) async fn shutdown(self) -> TestResult {
+        Ok(self.host.shutdown().await?)
+    }
+
+    pub(super) async fn prompt(&mut self) -> TestResult<PromptRequest> {
+        self.requests.prompt.recv().await.ok_or(TestError::Ended)
+    }
+
     pub(super) async fn start(&mut self, text: &str) -> TestResult<BlockHandle<Agent>> {
         let agent = self.attach().await?;
         agent.prompt(text.into()).await?;
-        self.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+        self.prompt().await?;
         Ok(agent)
     }
 
@@ -361,6 +381,13 @@ pub(super) fn permission(session: &'static str) -> RequestPermissionRequest {
 pub(super) async fn wait(state: &mut Watch<AgentState>, ready: impl Fn(&AgentState) -> bool) -> TestResult {
     while !ready(&state.current().state) {
         state.changed().await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn wait_for_items(view: &mut TranscriptSync, count: usize) -> TestResult {
+    while view.conversation().items().len() < count {
+        view.changed().await?;
     }
     Ok(())
 }

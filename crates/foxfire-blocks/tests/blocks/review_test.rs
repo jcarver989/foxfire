@@ -1,4 +1,7 @@
-use super::{Fixture, TestError, TestResult, agent_test::AgentFixture};
+use super::{
+    Fixture, TestError, TestResult,
+    agent_test::{AgentFixture, wait},
+};
 use agent_client_protocol::v2::schema::{
     CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope,
 };
@@ -54,7 +57,7 @@ async fn delivery_enqueues_once_and_answers_only_the_bound_question() -> TestRes
     review.edit(comments()).await?;
     let id = review.submit().await?;
     deliver(&review, id, &agent).await?;
-    upstream.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+    upstream.prompt().await?;
     assert!(matches!(
         deliver(&review, id, &agent).await,
         Err(DeliveryError::Review(CallError::Domain(ReviewError::Stale)))
@@ -68,9 +71,7 @@ async fn delivery_enqueues_once_and_answers_only_the_bound_question() -> TestRes
     for draft in [comments(), vec![]] {
         let response = upstream.requests.turns.ask(request.clone());
         let mut watch = agent.watch().await?;
-        while watch.current().state.pending.is_empty() {
-            watch.changed().await?;
-        }
+        wait(&mut watch, |state| !state.pending.is_empty()).await?;
         let request_id = watch.current().state.pending[0].id;
         let review = fixture.client.create::<Review>(ReviewConfig::Request { source: *agent.id(), request_id }).await?;
         let approved = draft.is_empty();
@@ -91,8 +92,8 @@ async fn delivery_enqueues_once_and_answers_only_the_bound_question() -> TestRes
         assert!(!state.claimed);
         assert_eq!(state.pending.map(|p| p.id), Some(id));
     }
-    wrong.host.shutdown().await?;
-    upstream.host.shutdown().await?;
+    wrong.shutdown().await?;
+    upstream.shutdown().await?;
     fixture.shutdown().await
 }
 
@@ -102,7 +103,7 @@ async fn transport_failure_keeps_the_claim_until_reconciled() -> TestResult {
     let review = fixture.client.create::<Review>(resource()).await?;
     let upstream = AgentFixture::open().await?;
     let agent = upstream.attach().await?;
-    upstream.host.shutdown().await?;
+    upstream.shutdown().await?;
 
     let id = review.submit().await?;
     let Err(DeliveryError::Uncertain { receipt, .. }) = deliver(&review, id, &agent).await else {
