@@ -34,7 +34,6 @@ use ratatui::backend::Backend;
 use cache::RenderCache;
 use history::NativeHistoryCursor;
 use layout::FrameLayout;
-use stats::Lap;
 pub use stats::RenderStats;
 use streaming::StreamEntry;
 
@@ -103,19 +102,11 @@ impl Renderer {
         self.sync_conversation(app.core().conversation().id());
         self.reconcile_history(terminal, app)?;
 
-        let lap = Lap::start();
         let layout = FrameLayout::new(area, app, self);
         let capacity = usize::from(layout.transcript_height).saturating_sub(usize::from(layout.progress_height));
-        self.stats.ns_layout += lap.ns();
-
-        let lap = Lap::start();
         let live = self.commit_overflow(terminal, app, area.width, capacity)?;
-        self.stats.ns_live += lap.ns();
-
         let live = if app.full_screen_active() { Vec::new() } else { live };
-        let lap = Lap::start();
         terminal.draw(|frame| draw_frame(frame, app, self, &layout, &live)).map_err(RenderError::Backend)?;
-        self.stats.ns_draw += lap.ns();
         self.stats.frames += 1;
         self.render_cache.current = std::mem::take(&mut self.render_cache.frame);
         Ok(())

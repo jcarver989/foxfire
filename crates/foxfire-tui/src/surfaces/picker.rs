@@ -61,9 +61,7 @@ impl CompletionOverlay {
             Err(reason) => (Vec::new(), reason),
         };
         self.empty_message = empty_message;
-        let query = self.entries.query().to_string();
-        self.entries = FilterableList::new(entries, CompletionEntry::match_key);
-        self.entries.set_query(query);
+        self.entries.replace_entries(entries, CompletionEntry::match_key);
     }
 
     /// The trigger that opened this overlay, and the one whose token the
@@ -84,18 +82,8 @@ impl CompletionOverlay {
         &mut self.entries
     }
 
-    pub fn selected_command(&self) -> Option<SlashCommand> {
-        match self.entries.selected_entry()? {
-            CompletionEntry::Command(command) => Some(command.clone()),
-            CompletionEntry::File(_) => None,
-        }
-    }
-
-    pub fn selected_file(&self) -> Option<PromptAttachment> {
-        match self.entries.selected_entry()? {
-            CompletionEntry::File(file) => Some(file.clone()),
-            CompletionEntry::Command(_) => None,
-        }
+    pub fn selected(&self) -> Option<&CompletionEntry> {
+        self.entries.selected_entry()
     }
 
     /// Rows the overlay occupies above the composer: a rule plus either the

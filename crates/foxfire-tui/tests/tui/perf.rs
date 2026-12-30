@@ -2,8 +2,7 @@
 //!
 //! Each test bounds the *work* a frame does — items rebuilt, bytes re-parsed,
 //! cells repainted — rather than timing the clock, so the gate is deterministic
-//! on any machine. The `#[ignore]`d benchmark at the bottom prints the
-//! per-phase breakdown for profiling instead.
+//! on any machine.
 
 use super::support::*;
 use agent_client_protocol::schema::MaybeUndefined;
@@ -71,48 +70,26 @@ fn reprocess_budget(total: usize) -> u64 {
 }
 
 #[test]
-fn streaming_prose_rerenders_bounded_work() {
-    let mut ui = perf_ui();
-    seed_long_history(&mut ui, LONG_HISTORY);
-    ui.settle();
-    ui.render_stats();
+fn streaming_rerenders_bounded_work() {
+    for (content, total) in [(StreamContent::Prose, 16 * 1024), (StreamContent::CodeBlock, 24 * 1024)] {
+        let mut ui = perf_ui();
+        seed_long_history(&mut ui, LONG_HISTORY);
+        ui.settle();
+        ui.render_stats();
 
-    let total = 16 * 1024;
-    stream_message(&mut ui, StreamContent::Prose, total, 256);
+        stream_message(&mut ui, content, total, 256);
 
-    let stats = ui.render_stats();
-    assert!(
-        stats.markdown_bytes_parsed <= reprocess_budget(total),
-        "streaming {} bytes re-parsed {} bytes: per-chunk work must not scale with the message so far",
-        total,
-        stats.markdown_bytes_parsed
-    );
-}
-
-#[test]
-fn streaming_code_block_rerenders_bounded_work() {
-    let mut ui = perf_ui();
-    seed_long_history(&mut ui, LONG_HISTORY);
-    ui.settle();
-    ui.render_stats();
-
-    let total = 24 * 1024;
-    stream_message(&mut ui, StreamContent::CodeBlock, total, 256);
-
-    let stats = ui.render_stats();
-    let budget = reprocess_budget(total);
-    assert!(
-        stats.markdown_bytes_parsed <= budget,
-        "streaming {} bytes re-parsed {} bytes: per-chunk work must not scale with the message so far",
-        total,
-        stats.markdown_bytes_parsed
-    );
-    assert!(
-        stats.markdown_bytes_highlighted <= budget,
-        "streaming {} bytes re-highlighted {} bytes: a growing code block must not re-highlight from the top each chunk",
-        total,
-        stats.markdown_bytes_highlighted
-    );
+        let stats = ui.render_stats();
+        let budget = reprocess_budget(total);
+        for (work, bytes) in
+            [("parsed", stats.markdown_bytes_parsed), ("highlighted", stats.markdown_bytes_highlighted)]
+        {
+            assert!(
+                bytes <= budget,
+                "streaming {total} bytes of {content:?} re-{work} {bytes} bytes: per-chunk work must not scale with the message so far"
+            );
+        }
+    }
 }
 
 #[test]
@@ -260,135 +237,6 @@ fn assert_matches_one_shot_at_every_chunk(message: &str, stream: impl Fn(&str) -
             seen.len()
         );
     }
-}
-
-#[test]
-#[ignore = "benchmark: run with `cargo nextest run -p foxfire-tui --features testing perf -- --ignored --nocapture`"]
-fn rendering_work_breakdown() {
-    println!();
-    println!(
-        "{:<44} {:>6} {:>8} {:>10} {:>10} {:>10} {:>9} {:>9} {:>9} {:>10} {:>8}",
-        "scenario",
-        "frames",
-        "rebuilds",
-        "md bytes",
-        "hl bytes",
-        "max live",
-        "layout",
-        "live",
-        "draw",
-        "rebuild",
-        "cells"
-    );
-
-    bench("seed 200-turn history", |_| {}, |ui| seed_long_history(ui, LONG_HISTORY));
-    bench(
-        "settle + 20 no-op frames",
-        |ui| seed_long_history(ui, LONG_HISTORY),
-        |ui| {
-            ui.settle();
-            for _ in 0..20 {
-                ui.draw();
-            }
-        },
-    );
-    bench(
-        "stream prose 32KB/256B, long history",
-        |ui| {
-            seed_long_history(ui, LONG_HISTORY);
-            ui.settle();
-        },
-        |ui| stream_message(ui, StreamContent::Prose, 32 * 1024, 256),
-    );
-    bench(
-        "stream thought 16KB/256B, long history",
-        |ui| {
-            seed_long_history(ui, LONG_HISTORY);
-            ui.settle();
-        },
-        |ui| {
-            stream_message(ui, StreamContent::Thought, 16 * 1024, 256);
-        },
-    );
-    bench(
-        "stream code 24KB/256B, long history",
-        |ui| {
-            seed_long_history(ui, LONG_HISTORY);
-            ui.settle();
-        },
-        |ui| stream_message(ui, StreamContent::CodeBlock, 24 * 1024, 256),
-    );
-    bench("stream code 24KB/256B, empty", TestUi::settle, |ui| {
-        stream_message(ui, StreamContent::CodeBlock, 24 * 1024, 256);
-    });
-    bench(
-        "running tool + 50 ticks, long history",
-        |ui| {
-            seed_long_history(ui, LONG_HISTORY);
-            ui.settle();
-            ui.acp_event(tool_call("bench-tool", "Editing src/lib.rs"));
-            ui.draw();
-        },
-        |ui| {
-            let mut now = Instant::now();
-            for _ in 0..50 {
-                ui.tick(now);
-                now += Duration::from_millis(100);
-                ui.draw();
-            }
-        },
-    );
-    bench(
-        "20 keypresses, settled long history",
-        |ui| {
-            seed_long_history(ui, LONG_HISTORY);
-            ui.settle();
-        },
-        |ui| {
-            for _ in 0..20 {
-                ui.key(key(KeyCode::Char('a')));
-                ui.draw();
-            }
-        },
-    );
-}
-
-/// Runs one benchmark scenario: `prepare` builds it up unmeasured, then `measure`
-/// runs with the counters reset and the row is printed.
-fn bench(
-    name: &str,
-    prepare: impl FnOnce(&mut TestUi<InstrumentedBackend>),
-    measure: impl FnOnce(&mut TestUi<InstrumentedBackend>),
-) {
-    let mut ui = perf_ui();
-    prepare(&mut ui);
-    ui.draw();
-    ui.render_stats();
-    ui.backend_mut().take_stats();
-
-    measure(&mut ui);
-
-    let stats = ui.render_stats();
-    let backend = ui.backend_mut().take_stats();
-    println!(
-        "{:<44} {:>6} {:>8} {:>10} {:>10} {:>10} {:>8.2}ms {:>8.2}ms {:>8.2}ms {:>9.2}ms {:>8}",
-        name,
-        stats.frames,
-        stats.item_rebuilds,
-        stats.markdown_bytes_parsed,
-        stats.markdown_bytes_highlighted,
-        stats.max_live_rows,
-        ms(stats.ns_layout),
-        ms(stats.ns_live),
-        ms(stats.ns_draw),
-        ms(stats.ns_item_rebuild),
-        backend.cells_drawn,
-    );
-}
-
-#[expect(clippy::cast_precision_loss)]
-fn ms(nanos: u64) -> f64 {
-    nanos as f64 / 1e6
 }
 
 /// Seeds a deterministic long conversation: `turns` completed turns of

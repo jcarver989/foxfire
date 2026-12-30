@@ -3,10 +3,10 @@ use crate::surfaces::input::UiOutput;
 use crate::theme::Theme;
 use crate::view::edit_buffer::{EditBuffer, apply_edit_key};
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use crate::view::widgets::visible_window;
 use crate::view::wrap::as_u16;
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{Event, KeyCode, KeyEvent};
 use foxfire_core::aether::{WorkspaceEntry, WorkspaceMoveTarget};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -41,7 +41,7 @@ impl WorkspacePicker {
             workspaces.into_iter().filter(|w| !w.is_current).map(WorkspaceRow::Existing).collect();
         rows.push(WorkspaceRow::CreateNew);
         Self {
-            rows: FilterableList::new(rows, move |row| match row {
+            rows: FilterableList::new(rows, |row| match row {
                 WorkspaceRow::Existing(entry) => entry.path.display().to_string(),
                 WorkspaceRow::CreateNew => CREATE_NEW_LABEL.to_string(),
             }),
@@ -102,18 +102,16 @@ impl WorkspacePicker {
             .render(Rect { height: 1, ..inner }, buf);
         Position::new(inner.x + as_u16(prefix.len() + cursor), inner.y)
     }
-}
 
-impl WorkspacePicker {
-    pub(crate) fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
+    pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
         if matches!(self.mode, Mode::NamingNew { .. }) {
             return match event {
-                UiEvent::Key(key) => self.on_naming_key(*key),
-                UiEvent::Paste(text) => self.on_paste(text),
-                UiEvent::Mouse(..) => Vec::new(),
+                Event::Key(key) => self.on_naming_key(*key),
+                Event::Paste(text) => self.on_paste(text),
+                _ => Vec::new(),
             };
         }
-        if let UiEvent::Key(key) = event
+        if let Event::Key(key) = event
             && key.code == KeyCode::Tab
         {
             return self.activate();
@@ -146,9 +144,7 @@ impl WorkspacePicker {
             None => Vec::new(),
         }
     }
-}
 
-impl WorkspacePicker {
     pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut DrawContext<'_>) -> Option<Position> {
         match &mut self.mode {
             Mode::NamingNew { name } => {

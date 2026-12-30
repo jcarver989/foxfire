@@ -3,11 +3,11 @@ mod view;
 pub(crate) use queued_prompts_view::QueuedPromptsView;
 pub(crate) use view::ComposerBodyView;
 
-use crate::surfaces::picker::{CompletionOverlay, SlashCommand};
+use crate::surfaces::picker::{CompletionEntry, CompletionOverlay, SlashCommand};
 use crate::surfaces::prompt_search::PromptSearchPicker;
 use crate::view::edit_buffer::{EditBuffer, apply_edit_key, is_composed_char};
-use crate::view::input::{Nav, UiEvent};
-use crossterm::event::{KeyCode, KeyEvent};
+use crate::view::input::Nav;
+use crossterm::event::{Event, KeyCode, KeyEvent};
 use foxfire_core::composer::attachment::{AttachedFile, PromptAttachment, attach_missing};
 use foxfire_core::composer::completion_token::{CompletionToken, Trigger};
 use foxfire_core::composer::file_listing::FileListing;
@@ -185,18 +185,6 @@ impl Composer {
         self.buffer.backspace();
     }
 
-    pub fn move_left(&mut self) {
-        self.buffer.move_left();
-    }
-
-    pub fn move_line_start(&mut self) {
-        self.buffer.move_line_start();
-    }
-
-    pub fn move_line_end(&mut self) {
-        self.buffer.move_line_end();
-    }
-
     /// Moves the cursor to the visual row above, reporting whether there was
     /// one. A long line the composer soft-wrapped has rows above without any
     /// newline before the cursor, so this follows what is on screen rather than
@@ -242,10 +230,6 @@ impl Composer {
         }
     }
 
-    pub fn has_completion(&self) -> bool {
-        matches!(self.overlay, Some(Overlay::Completion(_)))
-    }
-
     pub fn completion(&self) -> Option<&CompletionOverlay> {
         match self.overlay.as_ref()? {
             Overlay::Completion(overlay) => Some(overlay),
@@ -283,7 +267,7 @@ impl Composer {
     /// Routes a mouse event to whichever overlay is open. Browsing history
     /// results previews each candidate in the composer, the way the arrow keys
     /// do.
-    pub fn on_overlay_mouse(&mut self, event: &UiEvent, search: &PromptSearchState) {
+    pub fn on_overlay_mouse(&mut self, event: &Event, search: &PromptSearchState) {
         match self.overlay.as_mut() {
             Some(Overlay::Completion(overlay)) => {
                 overlay.entries_mut().navigate(event);
@@ -295,10 +279,6 @@ impl Composer {
             }
             None => {}
         }
-    }
-
-    pub fn has_prompt_search(&self) -> bool {
-        matches!(self.overlay, Some(Overlay::PromptSearch { .. }))
     }
 
     pub fn open_prompt_search(&mut self) {
@@ -322,7 +302,7 @@ impl Composer {
     pub fn on_prompt_search_key(&mut self, key: KeyEvent, search: &PromptSearchState) -> Option<ComposerOutcome> {
         let picker = self.prompt_search_mut()?;
         let mut query = search.query().to_owned();
-        match picker.navigate(&UiEvent::Key(key), search) {
+        match picker.navigate(&Event::Key(key), search) {
             Nav::Close => {
                 self.close_prompt_search(false);
                 return Some(ComposerOutcome::Handled);
@@ -350,9 +330,7 @@ impl Composer {
     /// Applies a paste to the open history search, or reports that there is none
     /// for it to go to.
     pub fn on_prompt_search_paste(&mut self, text: &str, search: &PromptSearchState) -> Option<ComposerOutcome> {
-        if !self.has_prompt_search() {
-            return None;
-        }
+        self.prompt_search()?;
         let query = search.query().chars().chain(text.chars().filter(|c| !c.is_control())).collect();
         Some(self.search_outcome(query))
     }
@@ -360,13 +338,30 @@ impl Composer {
     /// Applies a keystroke to the open completion list, or reports that there is
     /// none for it to go to.
     pub fn on_completion_key(&mut self, key: KeyEvent) -> Option<ComposerOutcome> {
-        if !self.has_completion() {
-            return None;
+        let overlay = self.completion_mut()?;
+        let query_is_empty = overlay.query().is_empty();
+        match overlay.entries_mut().navigate(&Event::Key(key)) {
+            Nav::Close => self.close_overlay(),
+            Nav::Activate => return Some(self.accept_selected()),
+            Nav::Moved | Nav::Clicked => {}
+            Nav::Unhandled => match key.code {
+                KeyCode::Tab => return Some(self.accept_selected()),
+                KeyCode::Backspace => {
+                    self.backspace();
+                    if query_is_empty {
+                        self.close_overlay();
+                    } else {
+                        self.refresh_overlay_query();
+                    }
+                }
+                KeyCode::Char(character) if !is_composed_char(key) => {
+                    self.insert_char(character);
+                    self.refresh_overlay_query();
+                }
+                _ => {}
+            },
         }
-        Some(match self.completion_on_key(key) {
-            Some(command) => ComposerOutcome::AcceptedCommand(command),
-            None => ComposerOutcome::Handled,
-        })
+        Some(ComposerOutcome::Handled)
     }
 
     fn search_outcome(&mut self, query: String) -> ComposerOutcome {
@@ -394,66 +389,27 @@ impl Composer {
         self.buffer.set_cursor(match_end);
     }
 
-    /// Applies a keystroke to the open completion list, returning the command it
-    /// accepted.
-    ///
-    /// The mirror of [`Composer::on_prompt_search_key`]: the composer owns the
-    /// list's own keys and the edits they imply, and the app decides what an
-    /// accepted command means.
-    fn completion_on_key(&mut self, key: KeyEvent) -> Option<SlashCommand> {
-        match self.completion_mut()?.entries_mut().navigate(&UiEvent::Key(key)) {
-            Nav::Close => self.close_overlay(),
-            Nav::Activate => return self.accept_selected(),
-            Nav::Moved | Nav::Clicked => {}
-            Nav::Unhandled => match key.code {
-                KeyCode::Tab => return self.accept_selected(),
-                KeyCode::Backspace if self.completion().is_some_and(|overlay| overlay.query().is_empty()) => {
-                    self.backspace();
-                    self.close_overlay();
-                }
-                KeyCode::Backspace => {
-                    self.backspace();
-                    self.refresh_overlay_query();
-                }
-                KeyCode::Char(character) if !is_composed_char(key) => {
-                    self.insert_char(character);
-                    if character.is_whitespace() {
-                        self.close_overlay();
-                    } else {
-                        self.refresh_overlay_query();
-                    }
-                }
-                _ => {}
-            },
-        }
-        None
-    }
-
-    fn accept_selected(&mut self) -> Option<SlashCommand> {
-        let command = self.accept_command();
-        if command.is_none() {
-            self.accept_file();
-        }
-        command
-    }
-
     pub(crate) fn close_overlay(&mut self) {
         self.overlay = None;
     }
 
-    pub fn accept_command(&mut self) -> Option<SlashCommand> {
-        let command = self.completion()?.selected_command()?;
-        self.replace_token(Trigger::Command, &format!("/{}", command.name()));
+    /// Completes the token under the cursor with the selected entry.
+    pub fn accept_selected(&mut self) -> ComposerOutcome {
+        let Some(entry) = self.completion().and_then(CompletionOverlay::selected).cloned() else {
+            return ComposerOutcome::Handled;
+        };
         self.overlay = None;
-        Some(command)
-    }
-
-    pub fn accept_file(&mut self) -> Option<PromptAttachment> {
-        let file = self.completion()?.selected_file()?;
-        self.replace_token(Trigger::File, &format!("@{} ", file.display_name));
-        self.mentions.push(file.clone());
-        self.overlay = None;
-        Some(file)
+        match entry {
+            CompletionEntry::Command(command) => {
+                self.replace_token(Trigger::Command, &format!("/{}", command.name()));
+                ComposerOutcome::AcceptedCommand(command)
+            }
+            CompletionEntry::File(file) => {
+                self.replace_token(Trigger::File, &format!("@{} ", file.display_name));
+                self.mentions.push(file);
+                ComposerOutcome::Handled
+            }
+        }
     }
 
     pub fn refresh_overlay_query(&mut self) {

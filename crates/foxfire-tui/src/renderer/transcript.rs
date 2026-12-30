@@ -9,54 +9,24 @@ use ratatui::text::Line;
 
 use super::Renderer;
 use super::cache::{RenderKey, RenderShape};
-use super::history::streams_into_history;
-use super::stats::Lap;
+use super::history::{CommitPoint, streams_into_history};
 
 impl Renderer {
     /// The rendered rows native scrollback does not hold yet, from the commit
-    /// point to the end of the conversation.
+    /// point to the end of the conversation, with a blank line between runs of
+    /// different content kinds.
     pub(super) fn live_lines(&mut self, app: &App, width: u16) -> Result<Vec<Line<'static>>, MarkdownStreamError> {
-        let lines = self.live_lines_inner(app, width)?;
-        self.stats.max_live_rows = self.stats.max_live_rows.max(lines.len());
-        Ok(lines)
-    }
-
-    /// The rows of a run of items, with a blank line between runs of different
-    /// content kinds.
-    pub(super) fn lines(
-        &mut self,
-        items: &[ConversationItem],
-        previous_kind: Option<ContentKind>,
-        width: u16,
-        padding: usize,
-        spinner_tick: usize,
-    ) -> Result<Vec<Line<'static>>, MarkdownStreamError> {
-        let mut lines = Vec::new();
-        let mut previous = previous_kind;
-        for item in items {
-            lines.extend(self.item_suffix(item, previous, width, padding, spinner_tick, 0)?);
-            previous = content_kind(item).or(previous);
-        }
-        Ok(lines)
-    }
-
-    fn live_lines_inner(&mut self, app: &App, width: u16) -> Result<Vec<Line<'static>>, MarkdownStreamError> {
         let items = app.core().conversation().items();
-        let commit = self.native_history.commit;
-        let Some(item) = items.get(commit.item_index) else {
-            return Ok(Vec::new());
-        };
-        let previous_kind = kind_before(items, commit.item_index);
-        let (item_width, item_padding) = commit.dimensions(width, app.content_padding());
-        let mut lines =
-            self.item_suffix(item, previous_kind, item_width, item_padding, app.spinner_tick(), commit.rows)?;
-        lines.extend(self.lines(
-            &items[commit.item_index + 1..],
-            content_kind(item).or(previous_kind),
-            width,
-            app.content_padding(),
-            app.spinner_tick(),
-        )?);
+        let mut commit = self.native_history.commit;
+        let mut previous = kind_before(items, commit.item_index);
+        let mut lines = Vec::new();
+        for item in items.iter().skip(commit.item_index) {
+            let (item_width, padding) = commit.dimensions(width, app.content_padding());
+            lines.extend(self.item_suffix(item, previous, item_width, padding, app.spinner_tick(), commit.rows)?);
+            previous = content_kind(item).or(previous);
+            commit = CommitPoint::default();
+        }
+        self.stats.max_live_rows = self.stats.max_live_rows.max(lines.len());
         Ok(lines)
     }
 
@@ -107,14 +77,12 @@ impl Renderer {
             shape,
             spinner: animated.then_some(spinner_tick),
         };
-        let lap = Lap::start();
         let (lines, built) =
             render_cache.get_or_insert_with(key, || Rc::from(item_lines(item, width, padding, spinner_tick, theme)));
         if !built {
             return lines;
         }
         stats.item_rebuilds += 1;
-        stats.ns_item_rebuild += lap.ns();
         if let (ConversationContent::Assistant(_), Some(text)) = (item.content(), item.text()) {
             stats.markdown_bytes_parsed += text.len() as u64;
         }

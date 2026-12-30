@@ -63,15 +63,9 @@ impl Renderer {
             let work = entry.state.take_stats();
             self.stats.item_rebuilds += 1;
             self.stats.markdown_bytes_parsed += work.parsed_bytes as u64;
-            self.stats.markdown_bytes_scanned += work.scanned_bytes as u64;
-
-            self.stats.markdown_source_bytes_copied += work.source_bytes_copied as u64;
             self.stats.markdown_bytes_highlighted += work.highlighted_bytes as u64;
-            self.stats.markdown_rows_generated += work.rows_generated as u64;
         }
-        let rows = entry.rows.iter().skip(skip).map(|row| row.line.clone()).collect::<Vec<_>>();
-        self.stats.markdown_rows_materialized += rows.len() as u64;
-        Ok(indent_lines(rows, padding))
+        Ok(indent_lines(entry.rows.iter().skip(skip).map(|row| row.line.clone()).collect(), padding))
     }
 
     pub(super) fn acknowledge_stream_rows(

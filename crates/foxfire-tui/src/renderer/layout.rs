@@ -37,7 +37,7 @@ impl FrameLayout {
         let composer_layout = app.composer().layout(area.width, renderer.theme());
         let completion_rows =
             as_u16(app.composer().completion().map_or(0, |overlay| overlay.row_count(COMPLETION_MAX_ROWS)));
-        let prompt_search_rows = if app.composer().has_prompt_search() {
+        let prompt_search_rows = if app.composer().prompt_search().is_some() {
             as_u16(PromptSearchPicker::height(app.core().prompt_search(), PROMPT_SEARCH_MAX_ROWS))
         } else {
             0

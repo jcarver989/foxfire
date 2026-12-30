@@ -5,9 +5,7 @@ use ratatui::text::Line;
 use rouge_syntax::{HighlightLine, analyze};
 use std::rc::Rc;
 
-pub type HighlightedLines = Rc<[Line<'static>]>;
-
-pub fn highlight(code: &str, language: &str, theme: &Theme) -> HighlightedLines {
+pub fn highlight(code: &str, language: &str, theme: &Theme) -> Rc<[Line<'static>]> {
     let syntax = analyze(language, code);
     let base = Style::from((theme.code_fg, theme.code_bg));
     code.split('\n')

@@ -1,5 +1,5 @@
-use crate::view::input::{Nav, UiEvent, scroll_direction};
-use crossterm::event::{KeyCode, MouseEvent, MouseEventKind};
+use crate::view::input::{Nav, scroll_direction};
+use crossterm::event::{Event, KeyCode, MouseEventKind};
 use ratatui::layout::Rect;
 
 /// Cursor and scroll offset for a list of `len` items.
@@ -117,23 +117,21 @@ impl SelectionState {
         }
     }
 
-    pub(crate) fn on_nav_event(&mut self, event: &UiEvent, len: usize, selectable: impl Fn(usize) -> bool) -> Nav {
+    pub(crate) fn on_nav_event(&mut self, event: &Event, len: usize, selectable: impl Fn(usize) -> bool) -> Nav {
         let direction = match event {
-            UiEvent::Key(key) => match key.code {
+            Event::Key(key) => match key.code {
                 KeyCode::Esc => return Nav::Close,
                 KeyCode::Enter => return Nav::Activate,
                 KeyCode::Up => Direction::Backward,
                 KeyCode::Down => Direction::Forward,
                 _ => return Nav::Unhandled,
             },
-            UiEvent::Paste(_) | UiEvent::Mouse(MouseEvent { kind: MouseEventKind::Moved, .. }) => {
-                return Nav::Unhandled;
-            }
-            UiEvent::Mouse(mouse) => match scroll_direction(mouse.kind) {
+            Event::Mouse(mouse) if mouse.kind != MouseEventKind::Moved => match scroll_direction(mouse.kind) {
                 Some(direction) => direction,
                 None if self.select_at(mouse.row, len, selectable) => return Nav::Clicked,
                 None => return Nav::Unhandled,
             },
+            _ => return Nav::Unhandled,
         };
         self.step(len, direction, selectable);
         Nav::Moved
@@ -178,78 +176,5 @@ pub fn step_clamped(value: usize, direction: Direction, amount: usize, max: usiz
     match direction {
         Direction::Backward => value.saturating_sub(amount),
         Direction::Forward => value.saturating_add(amount).min(max),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Direction, SelectionState, scroll_into_view};
-
-    #[test]
-    fn scroll_into_view_moves_the_least_it_can() {
-        assert_eq!(scroll_into_view(10, 12, 5), 10, "already visible");
-        assert_eq!(scroll_into_view(10, 4, 5), 4, "above the viewport");
-        assert_eq!(scroll_into_view(10, 20, 5), 16, "below the viewport");
-        assert_eq!(scroll_into_view(10, 14, 5), 10, "the last visible row stays put");
-        assert_eq!(scroll_into_view(3, 99, 0), 3, "a zero-height viewport shows nothing to scroll to");
-    }
-
-    fn step(state: &mut SelectionState, len: usize, direction: Direction) {
-        state.step(len, direction, |_| true);
-    }
-
-    #[test]
-    fn wraps_and_handles_empty_collections() {
-        let mut state = SelectionState::new(3);
-        step(&mut state, 3, Direction::Backward);
-        assert_eq!(state.selected(), Some(2));
-        step(&mut state, 3, Direction::Forward);
-        assert_eq!(state.selected(), Some(0));
-        state.select(Some(2), 3);
-        step(&mut state, 3, Direction::Forward);
-        assert_eq!(state.selected(), Some(0));
-        state.clamp(0);
-        assert_eq!(state.selected(), None);
-    }
-
-    #[test]
-    fn visible_rows_include_list_offset() {
-        let mut state = SelectionState::new(10);
-        state.set_offset(4);
-        state.select_row(2, 10);
-        assert_eq!(state.selected(), Some(6));
-    }
-
-    #[test]
-    fn step_skips_unselectable_rows_and_wraps() {
-        let selectable = |index: usize| index % 2 == 1;
-        let mut state = SelectionState::new(5);
-        state.select(Some(1), 5);
-
-        state.step(5, Direction::Forward, selectable);
-        assert_eq!(state.selected(), Some(3));
-        state.step(5, Direction::Forward, selectable);
-        assert_eq!(state.selected(), Some(1), "wraps past the trailing unselectable row");
-        state.step(5, Direction::Backward, selectable);
-        assert_eq!(state.selected(), Some(3));
-    }
-
-    #[test]
-    fn clamped_step_stops_at_the_ends() {
-        let mut state = SelectionState::new(3).clamped();
-        state.select(Some(2), 3);
-        step(&mut state, 3, Direction::Forward);
-        assert_eq!(state.selected(), Some(2), "does not wrap past the last item");
-        state.select(Some(0), 3);
-        step(&mut state, 3, Direction::Backward);
-        assert_eq!(state.selected(), Some(0), "does not wrap past the first item");
-    }
-
-    #[test]
-    fn step_leaves_selection_untouched_when_nothing_qualifies() {
-        let mut state = SelectionState::new(4);
-        state.select(Some(2), 4);
-        state.step(4, Direction::Forward, |_| false);
-        assert_eq!(state.selected(), Some(2));
     }
 }

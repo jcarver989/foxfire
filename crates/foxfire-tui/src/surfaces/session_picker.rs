@@ -2,9 +2,10 @@ use crate::renderer::DrawContext;
 use crate::surfaces::input::{UiOutput, one};
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use crate::view::wrap::truncate_to_width;
 use agent_client_protocol::v2::schema::{self as acp, SessionId};
+use crossterm::event::Event;
 use foxfire_acp::client::AcpClientError;
 use foxfire_core::aether::SessionPreviewResponse;
 use ratatui::buffer::Buffer;
@@ -143,10 +144,8 @@ impl SessionPicker {
 
         Paragraph::new(lines).block(block).render(area, buf);
     }
-}
 
-impl SessionPicker {
-    pub(crate) fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
+    pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
         match self.sessions.on_nav_event(event) {
             Nav::Close => vec![UiOutput::Close],
             Nav::Activate => self.activate(),
@@ -161,9 +160,7 @@ impl SessionPicker {
             cwd: session.cwd.0.clone(),
         }))
     }
-}
 
-impl SessionPicker {
     pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut DrawContext<'_>) -> Option<Position> {
         if !self.has_sessions() {
             Paragraph::new("  No previous sessions found")

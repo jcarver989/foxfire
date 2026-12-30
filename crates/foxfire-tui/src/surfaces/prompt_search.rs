@@ -1,8 +1,9 @@
 use crate::theme::Theme;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use crate::view::list_view::ListView;
 use crate::view::selection::SelectionState;
 use crate::view::wrap::truncate_spans;
+use crossterm::event::Event;
 use foxfire_core::aether::PromptSearchResult;
 use foxfire_core::composer::prompt_search::{PromptSearchState, PromptSearchStatus};
 use ratatui::buffer::Buffer;
@@ -31,7 +32,7 @@ impl PromptSearchPicker {
         self.selection.selected().and_then(|selected| search.results().get(selected))
     }
 
-    pub(crate) fn navigate(&mut self, event: &UiEvent, search: &PromptSearchState) -> Nav {
+    pub(crate) fn navigate(&mut self, event: &Event, search: &PromptSearchState) -> Nav {
         self.selection.on_nav_event(event, search.results().len(), |_| true)
     }
 

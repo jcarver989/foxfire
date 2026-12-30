@@ -268,276 +268,114 @@ mod tests {
     use ratatui::style::{Color, Style};
     use ratatui::text::Span;
 
-    /// A line that keeps its newlines: `Line::raw` splits them into separate
-    /// spans and drops the newlines themselves.
-    fn raw_line(text: &str) -> Line<'static> {
-        Line::from(Span::raw(text.to_string()))
-    }
-
-    fn wrapped(line: Line<'static>, width: u16) -> Vec<String> {
-        wrap_line(line, width).iter().map(line_text).collect()
-    }
-
     #[test]
-    fn fit_prefix_respects_display_width_and_utf8_boundaries() {
-        assert_eq!(fit_prefix("a界b", 0).0, 0);
-        assert_eq!(fit_prefix("a界b", 1).0, 1);
-        assert_eq!(fit_prefix("a界b", 2).0, 1);
-        assert_eq!(fit_prefix("a界b", 3).0, 4);
-        assert_eq!(fit_prefix("a界b", 4).0, 5);
-    }
-
-    #[test]
-    fn fit_prefix_reports_the_width_it_consumed() {
-        assert_eq!(fit_prefix("a界b", 3), (4, 3));
-        assert_eq!(fit_prefix("a界b", 2), (1, 1), "a wide char that does not fit is excluded entirely");
-    }
-
-    #[test]
-    fn truncate_spans_no_truncation_needed() {
-        let spans = vec![Span::raw("hi")];
-        let result = truncate_spans(&spans, 10, Style::new());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].content, "hi");
-    }
-
-    #[test]
-    fn truncate_spans_adds_ellipsis() {
-        let spans = vec![Span::raw("hello world")];
-        let result = truncate_spans(&spans, 7, Style::new());
-        let total: usize = result.iter().map(Span::width).sum();
-        assert!(total <= 7);
-        assert!(result.iter().any(|s| s.content.contains('…')));
-    }
-
-    #[test]
-    fn truncate_spans_narrow_width_returns_empty() {
-        let spans = vec![Span::raw("abc")];
-        let result = truncate_spans(&spans, 0, Style::new());
-        assert_eq!(result.len(), 0);
-    }
-
-    #[test]
-    fn truncate_spans_styles_the_ellipsis_for_the_caller() {
-        let spans = vec![Span::raw("hello world")];
-        let result = truncate_spans(&spans, 7, Style::from(Color::Red));
-        let ellipsis = result.last().expect("truncation appends an ellipsis");
-        assert_eq!(ellipsis.content, "…");
-        assert_eq!(ellipsis.style.fg, Some(Color::Red));
-    }
-
-    #[test]
-    fn truncate_to_width_never_exceeds_the_budget() {
-        assert_eq!(truncate_to_width("hello", 10), "hello");
-        assert_eq!(truncate_to_width("hello", 0), "");
-        assert!(truncate_to_width("hello world", 7).width() <= 7);
-        assert!(truncate_to_width("界界界界", 5).width() <= 5);
-    }
-
-    #[test]
-    fn tail_to_width_keeps_the_end_of_the_text() {
-        assert_eq!(tail_to_width("hello", 10), "hello");
-        assert_eq!(tail_to_width("hello", 0), "");
-        assert_eq!(tail_to_width("hello world", 7), "… world");
-        assert!(tail_to_width("hello world", 7).width() <= 7);
-    }
-
-    #[test]
-    fn tail_to_width_never_splits_a_wide_character() {
-        let tail = tail_to_width("界界界界", 5);
-        assert!(tail.width() <= 5, "{tail}");
-        assert_eq!(tail, "…界界");
-    }
-
-    #[test]
-    fn wrap_text_preserves_existing_newlines() {
-        let text = "line1\nline2\nline3";
-        let result = wrap_text(text, 80);
-        assert_eq!(result, vec!["line1", "line2", "line3"]);
-    }
-
-    #[test]
-    fn wrap_text_word_breaks_long_line() {
-        let text = "the quick brown fox jumps over";
-        let result = wrap_text(text, 10);
-        assert_eq!(result, vec!["the quick", "brown fox", "jumps over"]);
-    }
-
-    #[test]
-    fn wrap_text_breaks_long_word_by_char() {
-        let text = "supercalifragilistic";
-        let result = wrap_text(text, 5);
-        assert!(!result.iter().any(|line| line.width() > 5));
-    }
-
-    #[test]
-    fn wrap_text_agrees_with_wrap_line() {
-        let text = "the quick brown\tfox jumps over the lazy dog";
-        for width in 1..24 {
-            assert_eq!(wrap_text(text, width), wrapped(raw_line(text), as_u16(width)), "disagree at width {width}");
+    fn prefixes_and_tails_fit_the_display_width_without_splitting_characters() {
+        for (width, prefix) in [(0, (0, 0)), (1, (1, 1)), (2, (1, 1)), (3, (4, 3)), (4, (5, 4))] {
+            assert_eq!(fit_prefix("a界b", width), prefix, "{width}");
+        }
+        for (text, width, head, tail) in [
+            ("hello", 10, "hello", "hello"),
+            ("hello", 0, "", ""),
+            ("hello world", 7, "hello …", "… world"),
+            ("界界界界", 5, "界界…", "…界界"),
+        ] {
+            assert_eq!(truncate_to_width(text, width), head, "{text:?} at {width}");
+            assert_eq!(tail_to_width(text, width), tail, "{text:?} at {width}");
         }
     }
 
     #[test]
-    fn wrap_text_char_wraps_by_character() {
-        let text = "abcdefghij";
-        let result = wrap_text_char(text, 3);
-        assert_eq!(result, vec!["abc", "def", "ghi", "j"]);
+    fn wrapping_breaks_at_whitespace_newlines_and_overlong_words() {
+        for (text, width, rows) in [
+            ("line1\nline2\nline3", 80, &["line1", "line2", "line3"][..]),
+            ("the quick brown fox jumps over", 10, &["the quick", "brown fox", "jumps over"]),
+            ("hello world", 7, &["hello", "world"]),
+            ("hello world foo", 12, &["hello world", "foo"]),
+            ("superlongword next", 5, &["super", "longw", "ord", "next"]),
+            ("a\n\nb", 10, &["a", "", "b"]),
+            ("a\n", 10, &["a"]),
+            ("", 10, &[""]),
+            ("\tabc def", 6, &["    ab", "c def"]),
+            ("界界界", 1, &["…", "…", "…"]),
+        ] {
+            assert_eq!(wrapped(text, width), rows, "{text:?} at {width}");
+        }
+        assert_eq!(wrap_line(Line::default(), 10).len(), 1, "an empty line stays one blank row");
     }
 
     #[test]
-    fn wrap_text_char_empty_input() {
-        assert_eq!(wrap_text_char("", 10), vec![String::new()]);
-        assert_eq!(wrap_text_char("text", 0), vec![String::new()]);
-    }
-
-    #[test]
-    fn wrap_text_char_makes_progress_on_oversized_characters() {
-        assert_eq!(wrap_text_char("界界", 1), vec!["界", "界"]);
-    }
-
-    #[test]
-    fn wrap_line_wraps_at_word_boundary() {
-        assert_eq!(wrapped(raw_line("hello world"), 7), ["hello", "world"]);
-    }
-
-    #[test]
-    fn wrap_line_fills_each_row_with_as_many_words_as_fit() {
-        assert_eq!(wrapped(raw_line("hello world foo"), 12), ["hello world", "foo"]);
-    }
-
-    #[test]
-    fn wrap_line_falls_back_to_char_break_without_whitespace() {
-        assert_eq!(wrapped(raw_line("superlongword next"), 5), ["super", "longw", "ord", "next"]);
-    }
-
-    #[test]
-    fn wrap_line_breaks_at_whitespace_across_span_boundaries() {
-        let line =
-            Line::from(vec![Span::styled("@aaaaa", Color::Red), Span::raw(" "), Span::styled("@bbbbbb", Color::Blue)]);
-
-        let rows = wrap_line(line, 10);
-
-        assert_eq!(rows.iter().map(line_text).collect::<Vec<_>>(), ["@aaaaa", "@bbbbbb"]);
-        assert_eq!(rows[0].spans[0].style.fg, Some(Color::Red));
-        assert_eq!(rows[1].spans[0].style.fg, Some(Color::Blue));
-    }
-
-    #[test]
-    fn wrap_line_drops_whitespace_when_a_new_span_starts_at_the_wrap_boundary() {
-        let line = Line::from(vec![Span::styled("abcdefghij", Color::Red), Span::styled(" klm", Color::Blue)]);
-
-        let rows = wrap_line(line, 10);
-
-        assert_eq!(rows.iter().map(line_text).collect::<Vec<_>>(), ["abcdefghij", "klm"]);
-        assert_eq!(rows[1].spans[0].style.fg, Some(Color::Blue));
-    }
-
-    #[test]
-    fn wrap_line_hard_wraps_a_long_styled_token_without_whitespace() {
-        let line = Line::from(Span::styled("@abcdefghijk", Color::Green));
-
-        let rows = wrap_line(line, 5);
-
-        assert_eq!(rows.iter().map(line_text).collect::<Vec<_>>(), ["@abcd", "efghi", "jk"]);
-        assert!(rows.iter().all(|row| row.spans[0].style.fg == Some(Color::Green)));
-    }
-
-    #[test]
-    fn wrap_line_honours_embedded_newlines() {
-        assert_eq!(wrapped(raw_line("a\nb"), 10), ["a", "b"]);
-        assert_eq!(wrapped(raw_line("a\n\nb"), 10), ["a", "", "b"], "a blank source line stays a blank row");
-    }
-
-    #[test]
-    fn wrap_line_does_not_add_a_row_for_a_trailing_newline() {
-        assert_eq!(wrapped(raw_line("a\n"), 10), ["a"]);
-    }
-
-    #[test]
-    fn wrap_line_keeps_an_empty_line_as_one_blank_row() {
-        assert_eq!(wrapped(Line::default(), 10), [""]);
-        assert_eq!(wrapped(raw_line(""), 10), [""]);
-    }
-
-    #[test]
-    fn wrap_line_expands_tabs_without_breaking_inside_indentation() {
-        assert_eq!(wrapped(raw_line("\tabc def"), 6), ["    ab", "c def"]);
-    }
-
-    #[test]
-    fn wrap_line_replaces_characters_wider_than_the_whole_row() {
-        assert_eq!(wrapped(raw_line("界界界"), 1), ["…", "…", "…"]);
-    }
-
-    #[test]
-    fn wrap_line_merges_adjacent_spans_that_share_a_style() {
-        let style = Style::from(Color::Red);
-        let line = Line::from(vec![Span::styled("hello ", style), Span::styled("world", style)]);
-
-        let rows = wrap_line(line, 20);
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].spans.len(), 1);
-        assert_eq!(rows[0].spans[0].content, "hello world");
-    }
-
-    #[test]
-    fn wrap_line_carries_line_style_and_alignment_onto_every_row() {
-        let line = Line {
-            spans: vec![Span::raw("hello world")],
-            style: Style::from(Color::Red),
-            alignment: Some(Alignment::Center),
-        };
-
-        let rows = wrap_line(line, 7);
-
-        assert_eq!(rows.len(), 2);
-        assert!(rows.iter().all(|row| row.style.fg == Some(Color::Red)));
-        assert!(rows.iter().all(|row| row.alignment == Some(Alignment::Center)));
-    }
-
-    #[test]
-    fn wrap_line_never_exceeds_the_available_width() {
-        let line = raw_line("界 the quick\tbrown fox jumps");
-        for width in 1..16u16 {
-            for row in wrap_line(line.clone(), width) {
-                assert!(row.width() <= usize::from(width), "{:?} exceeds width {width}", line_text(&row));
+    fn text_and_lines_wrap_alike_and_never_exceed_the_width() {
+        for text in ["the quick brown\tfox jumps over the lazy dog", "界 the quick\tbrown fox jumps", "a\n\nb"] {
+            for width in 1..24 {
+                let rows = wrapped(text, width);
+                assert_eq!(wrap_text(text, usize::from(width)), rows, "{text:?} at {width}");
+                assert!(rows.iter().all(|row| row.width() <= usize::from(width)), "{rows:?} at {width}");
             }
         }
     }
 
     #[test]
-    fn fit_line_truncates_long_line() {
-        let result = fit_line(Line::from("hello world"), 5, Style::new());
-        assert_eq!(line_text(&result), "hell…");
-        assert_eq!(result.width(), 5);
+    fn wrap_text_char_wraps_by_character() {
+        for (text, width, rows) in [
+            ("abcdefghij", 3, &["abc", "def", "ghi", "j"][..]),
+            ("", 10, &[""]),
+            ("text", 0, &[""]),
+            ("界界", 1, &["界", "界"]),
+        ] {
+            assert_eq!(wrap_text_char(text, width), rows, "{text:?} at {width}");
+        }
     }
 
     #[test]
-    fn fit_line_truncates_at_the_overflowing_character_not_the_word() {
-        let result = fit_line(Line::from("hello world"), 8, Style::new());
-        assert_eq!(line_text(&result), "hello w…", "truncation fills the row rather than wrapping to a word");
-        assert_eq!(result.width(), 8);
+    fn wrapped_rows_keep_span_styles_and_merge_equal_neighbours() {
+        use Color::{Blue, Green, Red};
+        for (spans, width, rows) in [
+            (&[("@aaaaa", Red), (" ", Green), ("@bbbbbb", Blue)][..], 10, &[("@aaaaa", Red), ("@bbbbbb", Blue)][..]),
+            (&[("abcdefghij", Red), (" klm", Blue)], 10, &[("abcdefghij", Red), ("klm", Blue)]),
+            (&[("@abcdefghijk", Green)], 5, &[("@abcd", Green), ("efghi", Green), ("jk", Green)]),
+            (&[("hello ", Red), ("world", Red)], 20, &[("hello world", Red)]),
+        ] {
+            let line: Line<'_> = spans.iter().map(|&(text, color)| Span::styled(text, color)).collect();
+            let wrapped = wrap_line(line, width);
+            let found: Vec<_> =
+                wrapped.iter().map(|row| (row.spans[0].content.trim_end(), row.spans[0].style.fg)).collect();
+            let expected: Vec<_> = rows.iter().map(|&(text, color)| (text, Some(color))).collect();
+            assert_eq!(found, expected, "{spans:?} at {width}");
+        }
     }
 
     #[test]
-    fn fit_line_styles_the_ellipsis_with_the_fill() {
+    fn wrap_line_carries_line_style_and_alignment_onto_every_row() {
+        let line = Line::from("hello world").style(Color::Red).alignment(Alignment::Center);
+
+        let rows = wrap_line(line, 7);
+
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.style.fg == Some(Color::Red) && row.alignment == Some(Alignment::Center)));
+    }
+
+    #[test]
+    fn overflowing_spans_and_lines_end_in_an_ellipsis_styled_by_the_caller() {
         let fill = Style::from(Color::Red);
-        let result = fit_line(Line::from("hello world"), 8, fill);
-        assert_eq!(result.spans.last().map(|span| span.style.fg), Some(Some(Color::Red)));
+        for (text, width, spans, line) in [
+            ("hi", 10, "hi", "hi        "),
+            ("hello world", 7, "hello …", "hello …"),
+            ("hello world", 5, "hell…", "hell…"),
+            ("hello world", 8, "hello w…", "hello w…"),
+            ("abc", 0, "", ""),
+        ] {
+            let truncated = Line::from(truncate_spans(&[Span::raw(text)], width, fill));
+            let fitted = fit_line(Line::from(text), width, fill);
+            assert_eq!(line_text(&truncated), spans, "{text:?} at {width}");
+            assert_eq!(line_text(&fitted), line, "{text:?} at {width}");
+            for last in [&truncated, &fitted].map(|line| line.spans.last()).into_iter().flatten() {
+                assert!(!last.content.contains('…') || (last.content == "…" && last.style == fill), "{last:?}");
+            }
+        }
     }
 
-    #[test]
-    fn fit_line_pads_short_line() {
-        let line = Line::from("hi");
-        let result = fit_line(line, 10, Style::new());
-        assert_eq!(result.width(), 10);
-    }
-
-    #[test]
-    fn fit_line_zero_width_returns_default() {
-        let result = fit_line(Line::from("hi"), 0, Style::new());
-        assert_eq!(result.width(), 0);
+    /// A line that keeps its newlines, which `Line::raw` would split into spans.
+    fn wrapped(text: &str, width: u16) -> Vec<String> {
+        wrap_line(Line::from(Span::raw(text.to_string())), width).iter().map(line_text).collect()
     }
 }
