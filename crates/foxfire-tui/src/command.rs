@@ -1,7 +1,9 @@
+use crate::platform::PlatformError;
 use crate::settings::{ThemeFile, UiSettings};
 use crate::theme::{Theme, ThemeApplicationError};
 use foxfire_core::elicitation::ElicitationId;
 use foxfire_core::session_core::Intent;
+use std::io;
 use tokio::task::JoinError;
 
 #[derive(Debug, Clone)]
@@ -33,9 +35,9 @@ pub enum HostCommand {
 pub enum HostCommandResult {
     ThemesListed(Vec<ThemeFile>),
     ThemeApplied(Result<(Box<UiSettings>, Theme), ThemeApplicationError>),
-    BellFailed(String),
-    UrlOpened { elicitation: ElicitationId, result: Result<(), String> },
-    UrlCopied { elicitation: ElicitationId, result: Result<(), String> },
+    BellFailed(io::Error),
+    UrlOpened { elicitation: ElicitationId, result: Result<(), PlatformError> },
+    UrlCopied { elicitation: ElicitationId, result: Result<(), PlatformError> },
     TaskFailed(JoinError),
 }
 

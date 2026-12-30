@@ -2,84 +2,91 @@ pub mod terminal;
 
 use crossterm::execute;
 use crossterm::style::Print;
-use std::io;
+use std::io::{self, Write};
+use std::process::{Command, ExitStatus, Stdio};
+use thiserror::Error;
 
-pub(crate) fn ring_bell() -> Result<(), String> {
-    execute!(io::stdout(), Print("\x07")).map_err(|error| error.to_string())
+/// Why the operating system could not open a URL or copy text.
+#[derive(Debug, Error)]
+pub enum PlatformError {
+    #[error("Unsupported platform for {0}")]
+    Unsupported(&'static str),
+    #[error("No clipboard tool found (wl-copy, xclip, or xsel)")]
+    NoClipboardTool,
+    #[error("Failed to run '{command}': {source}")]
+    Run { command: String, source: io::Error },
+    #[error("'{command}' exited with status {status}")]
+    Failed { command: String, status: ExitStatus },
+}
+
+pub(crate) fn ring_bell() -> io::Result<()> {
+    execute!(io::stdout(), Print("\x07"))
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn open_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_url(url: &str) -> Result<(), PlatformError> {
     run("open", &[url])
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn open_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_url(url: &str) -> Result<(), PlatformError> {
     run("xdg-open", &[url])
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn open_url(url: &str) -> Result<(), String> {
+pub(crate) fn open_url(url: &str) -> Result<(), PlatformError> {
     run("cmd", &["/C", "start", "", url])
 }
 
 // Every other platform falls back to the caller's copy-URL affordance.
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub(crate) fn open_url(_url: &str) -> Result<(), String> {
-    Err("Unsupported platform for opening URLs".to_string())
+pub(crate) fn open_url(_url: &str) -> Result<(), PlatformError> {
+    Err(PlatformError::Unsupported("opening URLs"))
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn write_clipboard(text: &str) -> Result<(), String> {
+pub(crate) fn write_clipboard(text: &str) -> Result<(), PlatformError> {
     pipe_to("pbcopy", &[], text)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn write_clipboard(text: &str) -> Result<(), String> {
+pub(crate) fn write_clipboard(text: &str) -> Result<(), PlatformError> {
     pipe_to("wl-copy", &[], text)
         .or_else(|_| pipe_to("xclip", &["-selection", "clipboard"], text))
         .or_else(|_| pipe_to("xsel", &["--clipboard", "--input"], text))
-        .map_err(|_| "No clipboard tool found (wl-copy, xclip, or xsel)".to_string())
+        .map_err(|_| PlatformError::NoClipboardTool)
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn write_clipboard(text: &str) -> Result<(), String> {
+pub(crate) fn write_clipboard(text: &str) -> Result<(), PlatformError> {
     pipe_to("clip", &[], text)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
-pub(crate) fn write_clipboard(_text: &str) -> Result<(), String> {
-    Err("Unsupported platform for copying text".to_string())
+pub(crate) fn write_clipboard(_text: &str) -> Result<(), PlatformError> {
+    Err(PlatformError::Unsupported("copying text"))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn run(command: &str, args: &[&str]) -> Result<(), String> {
-    let status = std::process::Command::new(command)
-        .args(args)
-        .status()
-        .map_err(|error| format!("Failed to spawn '{command}': {error}"))?;
-    exit_ok(command, status)
+fn run(command: &str, args: &[&str]) -> Result<(), PlatformError> {
+    finish(command, Command::new(command).args(args).status())
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn pipe_to(command: &str, args: &[&str], text: &str) -> Result<(), String> {
-    use std::io::Write;
-    let mut child = std::process::Command::new(command)
-        .args(args)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("Failed to spawn '{command}': {error}"))?;
-    child
-        .stdin
-        .as_mut()
-        .ok_or_else(|| format!("'{command}' has no stdin"))?
-        .write_all(text.as_bytes())
-        .map_err(|error| format!("Failed to write to '{command}': {error}"))?;
-    let status = child.wait().map_err(|error| format!("Failed to wait for '{command}': {error}"))?;
-    exit_ok(command, status)
+fn pipe_to(command: &str, args: &[&str], text: &str) -> Result<(), PlatformError> {
+    let pipe = || {
+        let mut child = Command::new(command).args(args).stdin(Stdio::piped()).spawn()?;
+        child.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.write_all(text.as_bytes())?;
+        child.wait()
+    };
+    finish(command, pipe())
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
-fn exit_ok(command: &str, status: std::process::ExitStatus) -> Result<(), String> {
-    status.success().then_some(()).ok_or_else(|| format!("'{command}' exited with status {status}"))
+fn finish(command: &str, exit: io::Result<ExitStatus>) -> Result<(), PlatformError> {
+    match exit {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(PlatformError::Failed { command: command.to_string(), status }),
+        Err(source) => Err(PlatformError::Run { command: command.to_string(), source }),
+    }
 }

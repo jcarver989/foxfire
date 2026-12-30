@@ -2,7 +2,10 @@ use crate::command::{HostCommand, HostCommandResult};
 use crate::platform::{open_url, ring_bell, write_clipboard};
 use crate::settings::{UiSettings, list_theme_files, save_settings};
 use crate::theme::{Theme, ThemeApplicationError};
+use std::convert::identity;
+use std::future::pending;
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
+use tracing::error;
 
 pub trait Host {
     fn execute(&mut self, command: HostCommand);
@@ -60,7 +63,7 @@ impl TuiHost {
                 Some(Ok((_, result))) => return result,
                 Some(Err(error)) if error.is_cancelled() => {}
                 Some(Err(error)) => return HostCommandResult::from(error),
-                None => return std::future::pending().await,
+                None => return pending().await,
             }
         }
     }
@@ -73,7 +76,7 @@ impl TuiHost {
             if let Err(error) = result
                 && !error.is_cancelled()
             {
-                tracing::error!(%error, "background task failed during shutdown");
+                error!(%error, "background task failed during shutdown");
             }
         }
     }
@@ -88,6 +91,6 @@ async fn apply_theme(settings: Box<UiSettings>) -> HostCommandResult {
         })
         .await
         .map_err(ThemeApplicationError::Task)
-        .and_then(std::convert::identity),
+        .and_then(identity),
     )
 }
