@@ -1,5 +1,5 @@
 use crate::artifact::ArtifactSet;
-use crate::content::{display_content_blocks, map_content_blocks_to_text};
+use crate::content::{block_text, display_block, display_content_blocks, map_content_blocks_to_text};
 use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::tool_calls::ToolCall;
 
 /// Id for one generation of a [`super::Conversation`]'s items.
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, JsonSchema)]
 pub struct ConversationId(u64);
 
 /// Id for an item within one [`ConversationId`].
@@ -17,7 +17,7 @@ pub struct ConversationId(u64);
 pub struct ConversationItemId(pub(super) u64);
 
 #[derive(Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, JsonSchema)]
-pub struct Revision(u64);
+pub struct Revision(pub(super) u64);
 
 impl Revision {
     pub fn value(self) -> u64 {
@@ -65,10 +65,10 @@ pub enum NoticeLevel {
 #[derive(Deserialize, Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationItem {
-    id: ConversationItemId,
+    pub(super) id: ConversationItemId,
     pub(super) message_id: Option<acp::MessageId>,
     revision: Revision,
-    #[serde(skip)]
+    #[serde(default)]
     replacement_revision: Revision,
     pub(super) state: ItemState,
     #[serde(flatten)]
@@ -76,6 +76,37 @@ pub struct ConversationItem {
 }
 
 impl ConversationItem {
+    pub(super) fn text_suffix(&self, start: usize) -> Option<acp::ContentChunk> {
+        let (ConversationContent::Assistant(blocks) | ConversationContent::Thought(blocks)) = &self.content else {
+            return None;
+        };
+        let acp::ContentBlock::Text(last) = blocks.last()? else { return None };
+        Some(acp::ContentChunk::new(last.text.get(start..)?.into(), self.message_id.clone()?))
+    }
+
+    pub(super) fn redact(&mut self) {
+        match &mut self.content {
+            ConversationContent::Tool(tool) => tool.redact(),
+            ConversationContent::User(blocks)
+            | ConversationContent::Assistant(blocks)
+            | ConversationContent::Thought(blocks) => {
+                for block in blocks {
+                    match block {
+                        acp::ContentBlock::Text(text) => {
+                            text.meta = None;
+                            if let Some(annotations) = &mut text.annotations {
+                                annotations.meta = None;
+                            }
+                        }
+                        acp::ContentBlock::Resource(_) => *block = display_block(block),
+                        _ => *block = block_text(block).into_owned().into(),
+                    }
+                }
+            }
+            ConversationContent::Notice(_) | ConversationContent::Artifact(_) => {}
+        }
+    }
+
     pub fn id(&self) -> ConversationItemId {
         self.id
     }

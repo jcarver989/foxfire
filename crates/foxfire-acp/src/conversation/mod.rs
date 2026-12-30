@@ -15,14 +15,17 @@ use crate::artifact::{Artifact, ArtifactSet, ArtifactSlot};
 use crate::client::AcpEvent;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use items::MessageRole;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
+use std::mem;
 use std::ops::Bound::{Excluded, Unbounded};
+use thiserror::Error;
 use turn::WorkState;
 
 /// One session's conversation items and state of the current turn.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(from = "ConversationPatch", into = "ConversationPatch")]
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(try_from = "ConversationPatch", into = "ConversationPatch")]
 pub struct Conversation {
     session_id: acp::SessionId,
     id: ConversationId,
@@ -31,21 +34,44 @@ pub struct Conversation {
     revisions: BTreeSet<(Revision, ConversationItemId)>,
     tool_index: HashMap<String, usize>,
     message_index: HashMap<acp::MessageId, usize>,
-    next_item_id: u64,
     work: WorkState,
     activity: Activity,
     compactions: HashMap<acp::CompactionId, acp::CompactionStatus>,
     context_usage: Option<acp::UsageUpdate>,
     plan: Option<acp::PlanItems>,
     unclaimed: Vec<SubAgent>,
+    last_append: Option<(Revision, usize)>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+impl PartialEq for Conversation {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.revision == other.revision
+            && self.session_id == other.session_id
+            && self.items == other.items
+            && self.work == other.work
+            && self.activity == other.activity
+            && self.compactions == other.compactions
+            && self.context_usage == other.context_usage
+            && self.plan == other.plan
+            && self.unclaimed == other.unclaimed
+    }
+}
+
+/// Snapshot or incremental edits of one conversation generation.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema)]
 pub struct ConversationPatch {
     session_id: acp::SessionId,
     id: ConversationId,
     revision: Revision,
-    items: Vec<ConversationItem>,
+    /// Required base revision for an incremental patch. Snapshots have no base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Revision>,
+    /// Complete items, in conversation order.
+    pub items: Vec<ConversationItem>,
+    /// A single streamed text suffix instead of retransmitting the accumulated item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub append: Option<acp::ContentChunk>,
     next_item_id: u64,
     work: WorkState,
     activity: Activity,
@@ -55,48 +81,78 @@ pub struct ConversationPatch {
 }
 
 impl ConversationPatch {
-    /// Start a fresh generation for a display-only transcript.
-    pub fn new(session: impl Into<acp::SessionId>) -> Self {
-        Conversation::new(session).into()
+    pub fn id(&self) -> ConversationId {
+        self.id
     }
 
-    /// Move out changed items, retaining the generation and revision for the next delivery.
-    pub fn take_changes(&mut self) -> Self {
-        let items = std::mem::take(&mut self.items);
-        Self { items, ..self.clone() }
+    pub fn revision(&self) -> Revision {
+        self.revision
     }
 
-    /// Set the reported activity without inferring transitions from message content.
-    pub fn set_activity(&mut self, activity: Activity) {
-        let work = if activity == Activity::Idle { WorkState::Idle(ToolStatus::Success) } else { WorkState::Running };
-        if self.activity != activity || self.work != work {
-            self.activity = activity;
-            self.work = work;
-            self.revision.advance();
+    /// Exclude host-only tool data and embedded files from a shared view, including child sessions.
+    pub fn for_sharing(mut self) -> Self {
+        for item in &mut self.items {
+            item.redact();
         }
+        if let Some(plan) = &mut self.plan {
+            plan.meta = None;
+            for entry in &mut plan.entries {
+                entry.meta = None;
+            }
+        }
+        if let Some(usage) = &mut self.context_usage {
+            usage.meta = MaybeUndefined::Undefined;
+            if let MaybeUndefined::Value(cost) = &mut usage.cost {
+                cost.meta = None;
+            }
+        }
+        self
     }
 
-    /// Append a display item, or replace a slot returned by this generation.
-    pub fn set_item(
-        &mut self,
-        slot: Option<ConversationItemId>,
-        message_id: Option<acp::MessageId>,
-        state: ItemState,
-        content: ConversationContent,
-    ) -> ConversationItemId {
-        let id = slot.unwrap_or_else(|| {
-            let id = ConversationItemId(self.next_item_id);
-            self.next_item_id += 1;
-            id
-        });
-        let mut item = ConversationItem::new(id, self.revision.advance(), state, content);
-        item.message_id = message_id;
-        self.items.push(item);
+    /// Insert a notice in a single view without advancing the upstream cursor.
+    pub fn notice(&mut self, level: NoticeLevel, text: String) -> ConversationItemId {
+        let id = ConversationItemId(self.next_item_id);
+        self.next_item_id += 1;
+        let content = ConversationContent::Notice(Notice { level, text });
+        self.items.push(ConversationItem::new(id, self.revision.advance(), ItemState::Sealed, content));
         id
     }
 
-    pub fn items(&self) -> &[ConversationItem] {
-        &self.items
+    /// Keep view-only notices in place while installing the next upstream edit.
+    pub fn present(&mut self, mut patch: Self, notices: &[ConversationItemId], activity: Activity) {
+        if let Some(from) = patch.from {
+            // A local notice takes a slot and a revision; activity-only updates take just a revision.
+            let offset = self.revision.0 - from.0;
+            patch.from = Some(self.revision);
+            patch.revision.0 += offset;
+            for item in &mut patch.items {
+                for notice in notices {
+                    if *notice > item.id {
+                        break;
+                    }
+                    item.id.0 += 1;
+                }
+                item.touch(Revision(item.revision().0 + offset), false);
+            }
+            patch.next_item_id += notices.len() as u64;
+            if patch.revision == self.revision && self.activity != activity {
+                patch.revision.advance();
+            }
+        }
+        patch.activity = activity;
+        if activity != Activity::Idle {
+            patch.work = WorkState::Running;
+        }
+        *self = patch;
+    }
+
+    /// Drain the edits but retain the view's metadata for client-local notices.
+    pub fn take_changes(&mut self) -> Self {
+        let items = mem::take(&mut self.items);
+        let append = self.append.take();
+        let changes = Self { items, append, ..self.clone() };
+        self.from = Some(self.revision);
+        changes
     }
 }
 
@@ -106,11 +162,20 @@ impl From<Conversation> for ConversationPatch {
     }
 }
 
-impl From<ConversationPatch> for Conversation {
-    fn from(patch: ConversationPatch) -> Self {
+/// An incremental or incomplete patch cannot initialize a replica.
+#[derive(Debug, Error)]
+#[error("expected a complete conversation snapshot")]
+pub struct InvalidSnapshot;
+
+impl TryFrom<ConversationPatch> for Conversation {
+    type Error = InvalidSnapshot;
+
+    fn try_from(patch: ConversationPatch) -> Result<Self, Self::Error> {
         let mut conversation = Self::new(patch.session_id.clone());
-        conversation.apply_patch(patch);
-        conversation
+        if patch.from.is_some() || !conversation.apply_patch(patch) {
+            return Err(InvalidSnapshot);
+        }
+        Ok(conversation)
     }
 }
 
@@ -128,13 +193,13 @@ impl Conversation {
             revisions: BTreeSet::new(),
             tool_index: HashMap::new(),
             message_index: HashMap::new(),
-            next_item_id: 0,
             work: WorkState::default(),
             activity: Activity::default(),
             compactions: HashMap::new(),
             context_usage: None,
             plan: None,
             unclaimed: Vec::new(),
+            last_append: None,
         }
     }
 
@@ -143,27 +208,36 @@ impl Conversation {
         let mut indices: Vec<_> = self
             .revisions
             .range((Excluded((after, ConversationItemId(u64::MAX))), Unbounded))
-            .map(|(_, id)| {
-                self.items.binary_search_by_key(id, ConversationItem::id).expect("indexed conversation item")
-            })
+            .map(|(_, id)| usize::try_from(id.0).expect("indexed conversation item"))
             .collect();
         indices.sort_unstable();
         indices
     }
 
+    /// Return a snapshot for a new generation or edits from the supplied cursor.
     pub fn patch_since(&self, previous: Option<(ConversationId, Revision)>) -> ConversationPatch {
-        let items = match previous {
-            Some((id, after)) if id == self.id => {
-                self.changed_indices(after).into_iter().map(|i| self.items[i].clone()).collect()
+        let from = previous.filter(|(id, _)| *id == self.id).map(|(_, revision)| revision);
+        let mut append = None;
+        let items = if let Some(after) = from {
+            let changed = self.changed_indices(after);
+            if let [index] = changed.as_slice()
+                && let Some((base, start)) = self.last_append
+                && after >= base
+            {
+                append = self.items[*index].text_suffix(start);
             }
-            _ => self.items.clone(),
+            if append.is_some() { Vec::new() } else { changed.into_iter().map(|i| self.items[i].clone()).collect() }
+        } else {
+            self.items.clone()
         };
         ConversationPatch {
+            from,
             session_id: self.session_id.clone(),
             id: self.id,
             revision: self.revision,
             items,
-            next_item_id: self.next_item_id,
+            append,
+            next_item_id: self.items.len() as u64,
             work: self.work,
             activity: self.activity,
             compactions: self.compactions.iter().map(|(id, status)| (id.clone(), status.clone())).collect(),
@@ -172,46 +246,98 @@ impl Conversation {
         }
     }
 
-    pub fn apply_patch(&mut self, patch: ConversationPatch) {
-        if self.id != patch.id {
+    /// Apply a complete snapshot or contiguous edits. Reject a gap or malformed append without mutation.
+    pub fn apply_patch(&mut self, patch: ConversationPatch) -> bool {
+        if let Some(from) = patch.from {
+            if self.id != patch.id
+                || self.revision != from
+                || patch.revision < from
+                || patch.session_id != self.session_id
+            {
+                return false;
+            }
+        } else if patch.append.is_some() {
+            return false;
+        }
+        let mut next = if patch.from.is_some() { self.items.len() as u64 } else { 0 };
+        for item in &patch.items {
+            if item.id().0 > next || item.revision() > patch.revision {
+                return false;
+            }
+            next += u64::from(item.id().0 == next);
+        }
+        if next != patch.next_item_id || !patch.items.windows(2).all(|pair| pair[0].id() < pair[1].id()) {
+            return false;
+        }
+        if patch.from.is_none() {
             *self = Self { id: patch.id, ..Self::new(patch.session_id.clone()) };
         }
-        for item in patch.items {
-            let index = match self.items.binary_search_by_key(&item.id(), ConversationItem::id) {
-                Ok(index) => {
-                    let previous = &self.items[index];
-                    self.revisions.remove(&(previous.revision(), previous.id()));
-                    if let Some(id) = previous.message_id() {
-                        self.message_index.remove(id);
-                    }
-                    if let ConversationContent::Tool(tool) = previous.content() {
-                        self.tool_index.remove(tool.id());
-                    }
-                    self.items[index] = item;
-                    index
-                }
-                Err(index) => {
-                    self.items.insert(index, item);
-                    index
-                }
-            };
-            let current = &self.items[index];
-            self.revisions.insert((current.revision(), current.id()));
-            if let Some(message_id) = current.message_id() {
-                self.message_index.insert(message_id.clone(), index);
+        if let Some(chunk) = patch.append {
+            if !patch.items.is_empty() || !self.apply_append(&chunk, patch.revision) {
+                return false;
             }
-            if let ConversationContent::Tool(tool) = self.items[index].content() {
-                self.tool_index.insert(tool.id().to_owned(), index);
-            }
+        } else {
+            self.last_append = None;
+            self.install_items(patch.items);
         }
         self.session_id = patch.session_id;
         self.revision = patch.revision;
-        self.next_item_id = patch.next_item_id;
         self.work = patch.work;
         self.activity = patch.activity;
         self.compactions = patch.compactions.into_iter().collect();
         self.context_usage = patch.context_usage;
         self.plan = patch.plan;
+        true
+    }
+
+    fn apply_append(&mut self, chunk: &acp::ContentChunk, revision: Revision) -> bool {
+        if revision <= self.revision || !matches!(chunk.content, acp::ContentBlock::Text(_)) {
+            return false;
+        }
+        let Some(&index) = self.message_index.get(&chunk.message_id) else { return false };
+        let item = &mut self.items[index];
+        if !item.is_open() {
+            return false;
+        }
+        let previous = item.revision();
+        let (ConversationContent::Assistant(blocks) | ConversationContent::Thought(blocks)) = &mut item.content else {
+            return false;
+        };
+        let Some(acp::ContentBlock::Text(last)) = blocks.last() else { return false };
+        let start = last.text.len();
+        if !items::append_block(blocks, &chunk.content) {
+            return false;
+        }
+        self.last_append = Some((previous, start));
+        self.touch_at(index, revision, false);
+        true
+    }
+
+    fn install_items(&mut self, items: Vec<ConversationItem>) {
+        for item in items {
+            let index = usize::try_from(item.id().0).expect("validated item position");
+            if let Some(previous) = self.items.get(index) {
+                self.revisions.remove(&(previous.revision(), previous.id()));
+                if let Some(id) = previous.message_id() {
+                    self.message_index.remove(id);
+                }
+                if let ConversationContent::Tool(tool) = previous.content() {
+                    self.tool_index.remove(tool.id());
+                }
+            }
+            self.revisions.insert((item.revision(), item.id()));
+            if let Some(message_id) = item.message_id() {
+                self.message_index.insert(message_id.clone(), index);
+            }
+            if let ConversationContent::Tool(tool) = item.content() {
+                self.tool_index.insert(tool.id().to_owned(), index);
+            }
+            if index == self.items.len() {
+                self.items.push(item);
+            } else {
+                self.items[index] = item;
+            }
+        }
     }
 
     pub fn apply_event(&mut self, event: &AcpEvent) -> Option<TurnFinished> {
@@ -306,6 +432,11 @@ impl Conversation {
 
     pub fn any_running(&self) -> bool {
         self.tool_position(ToolCall::is_running).is_some()
+    }
+
+    /// Finalize outstanding work when the upstream agent disappears.
+    pub fn cancel_pending(&mut self) {
+        self.seal(ToolStatus::Cancelled);
     }
 
     fn seal(&mut self, status: ToolStatus) {
@@ -563,8 +694,15 @@ impl Conversation {
         let index = self.message_slot(role, message_id.clone());
         let item = &mut self.items[index];
         let rewrites = !item.is_open() || role == MessageRole::User;
-        if role.blocks_mut(&mut item.content).is_some_and(|blocks| items::append_block(blocks, content)) {
+        let previous = item.revision();
+        let Some(blocks) = role.blocks_mut(&mut item.content) else { return };
+        let start = match (blocks.last(), content) {
+            (Some(acp::ContentBlock::Text(last)), acp::ContentBlock::Text(_)) if !rewrites => Some(last.text.len()),
+            _ => None,
+        };
+        if items::append_block(blocks, content) {
             self.touch(index, rewrites);
+            self.last_append = start.map(|start| (previous, start));
         }
     }
 
@@ -593,8 +731,7 @@ impl Conversation {
     }
 
     fn push(&mut self, state: ItemState, content: ConversationContent) -> ConversationItemId {
-        let id = ConversationItemId(self.next_item_id);
-        self.next_item_id = self.next_item_id.saturating_add(1);
+        let id = ConversationItemId(self.items.len() as u64);
         let revision = self.advance();
         self.revisions.insert((revision, id));
         self.items.push(ConversationItem::new(id, revision, state, content));
@@ -623,6 +760,10 @@ impl Conversation {
 
     fn touch(&mut self, index: usize, rewrites: bool) {
         let revision = self.advance();
+        self.touch_at(index, revision, rewrites);
+    }
+
+    fn touch_at(&mut self, index: usize, revision: Revision, rewrites: bool) {
         let item = &mut self.items[index];
         self.revisions.remove(&(item.revision(), item.id()));
         item.touch(revision, rewrites);
@@ -630,6 +771,7 @@ impl Conversation {
     }
 
     fn advance(&mut self) -> Revision {
+        self.last_append = None;
         self.revision.advance()
     }
 }

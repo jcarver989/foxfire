@@ -1,8 +1,9 @@
-use super::{Conversation, ConversationContent, ConversationItem, ConversationPatch, WorkState};
+use super::{Conversation, ConversationContent, ConversationItem, WorkState};
 use crate::client::AcpEvent;
 use crate::content::first_line;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::borrow::Cow;
 use std::path::Path;
@@ -26,9 +27,23 @@ pub struct ToolCall {
 pub use crate::ToolStatus;
 
 impl ToolCall {
-    /// Display metadata available to a remote client, without native tool input or output.
-    pub fn projected(id: String, title: String, status: ToolStatus, sub_agents: Vec<SubAgent>) -> Self {
-        Self { status, sub_agents, protocol: Box::new(acp::ToolCallUpdate::new(id).title(title)) }
+    pub(super) fn redact(&mut self) {
+        let mut visible = acp::ToolCallUpdate::new(self.protocol.tool_call_id.clone());
+        visible.title = self.protocol.title.clone();
+        visible.kind = self.protocol.kind.clone();
+        visible.status = self.protocol.status.clone();
+        *self.protocol = visible;
+        for child in &mut self.sub_agents {
+            let mut announcement = acp::SubagentUpdate::new(child.session_id().clone());
+            announcement.title = child.announcement.title.clone();
+            child.announcement = announcement;
+            child.conversation.unclaimed.clear();
+            child.conversation.plan = None;
+            child.conversation.context_usage = None;
+            for item in &mut child.conversation.items {
+                item.redact();
+            }
+        }
     }
 
     pub fn id(&self) -> &str {
@@ -197,15 +212,6 @@ pub fn diff_change_label(change: &acp::DiffChange) -> String {
 }
 
 impl SubAgent {
-    /// A child transcript supplied as a complete snapshot by its parent tool.
-    pub fn projected(title: Option<String>, status: Option<ToolStatus>, snapshot: ConversationPatch) -> Self {
-        let mut announcement = acp::SubagentUpdate::new(snapshot.session_id.clone());
-        if let Some(title) = title {
-            announcement = announcement.title(title);
-        }
-        Self::from_snapshot(announcement, Conversation::from(snapshot), status)
-    }
-
     fn from_snapshot(
         announcement: acp::SubagentUpdate,
         mut conversation: Conversation,
@@ -320,7 +326,11 @@ impl<'de> Deserialize<'de> for SubAgent {
         let view = SubAgentJson::deserialize(deserializer)?;
         let announcement = view.subagent.into_owned();
         let mut conversation = Conversation::new(announcement.session_id.clone());
-        conversation.items = view.items.into_owned();
+        if !view.items.iter().enumerate().all(|(index, item)| item.id().0 == index as u64) {
+            return Err(T::Error::custom("invalid child conversation positions"));
+        }
+        conversation.revision = view.items.iter().map(ConversationItem::revision).max().unwrap_or_default();
+        conversation.install_items(view.items.into_owned());
         Ok(Self::from_snapshot(announcement, conversation, view.status))
     }
 }

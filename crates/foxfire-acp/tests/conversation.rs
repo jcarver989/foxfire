@@ -9,7 +9,76 @@ use foxfire_acp::testing::{
     self, announced, artifact_submitted, idle_notification, idle_state, message_chunk, on_session, plan_notification,
     running_notification, running_state, session_reference, spawned, sub_agent_tool_update,
 };
-use serde_json::{from_slice, json, to_vec};
+use serde_json::{Map, from_slice, json, to_vec};
+
+#[test]
+fn a_streamed_patch_only_applies_to_its_exact_base() -> serde_json::Result<()> {
+    let mut source = conversation();
+    source.apply_event(&agent_chunk("reply", "hello"));
+    let mut replica: Conversation = from_slice(&to_vec(&source)?)?;
+    let before = (source.id(), source.revision());
+    source.apply_event(&agent_chunk("reply", "λ"));
+    let first = source.patch_since(Some(before));
+    assert_eq!(first.items, []);
+    assert!(Conversation::try_from(first.clone()).is_err());
+    let mut incomplete = source.patch_since(None);
+    incomplete.items.clear();
+    assert!(!replica.apply_patch(incomplete));
+    assert_eq!(text(&replica, 0), "hello");
+    let middle = (source.id(), source.revision());
+    source.apply_event(&agent_chunk("reply", "!"));
+    let second = source.patch_since(Some(middle));
+    assert!(!replica.apply_patch(second.clone()));
+    assert_eq!(text(&replica, 0), "hello");
+    assert!(replica.apply_patch(from_slice(&to_vec(&first)?)?));
+    assert!(!replica.apply_patch(first.clone()));
+    assert!(replica.apply_patch(second));
+    assert!(!replica.apply_patch(first));
+    assert_eq!(replica.items(), source.items());
+    assert_eq!(source.patch_since(Some(before)).items, source.items());
+    let current = (source.id(), source.revision());
+    source.apply_event(&agent_message("reply", "replacement"));
+    assert_eq!(source.patch_since(Some(current)).items, source.items());
+    let snapshot: Conversation = from_slice(&to_vec(&replica)?)?;
+    assert_eq!(replica, snapshot);
+    Ok(())
+}
+
+#[test]
+fn shared_history_and_edits_hide_tool_payloads_and_attachments_recursively() -> serde_json::Result<()> {
+    let mut source = with_sub_agent(spawn().title("Explore").raw_input(json!("secret input")));
+    let private =
+        acp::ToolCallUpdate::new("read").title("Read").kind(acp::ToolKind::Read).raw_output(json!("secret output"));
+    source.apply_event(&sub_agent_tool_update("child", private.clone()));
+    let file = acp::EmbeddedResource::new(acp::EmbeddedResourceResource::TextResourceContents(
+        acp::TextResourceContents::new("secret file", "file:///a"),
+    ));
+    let meta = || Map::from_iter([("private".into(), json!("secret metadata"))]);
+    let visible = acp::TextContent::new("visible").annotations(acp::Annotations::new().meta(meta()));
+    source.apply_event(&update(testing::user_message(
+        "user",
+        vec![acp::ContentBlock::Text(visible), acp::ContentBlock::Resource(file)],
+    )));
+    let cost = acp::Cost::new(0.5, "USD").meta(meta());
+    source.apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().cost(cost))));
+    let patch = source.patch_since(None).for_sharing();
+    assert!(!serde_json::to_string(&patch)?.contains("secret"));
+    let mut replica = conversation();
+    assert!(replica.apply_patch(patch));
+    assert_eq!(tool(&replica, 0).raw_input(), "");
+    assert_eq!(first_tool_call(sub_agent(&replica)).kind(), &acp::ToolKind::Read);
+    assert_eq!(first_tool_call(sub_agent(&replica)).raw_output(), None);
+    assert_eq!(text(&replica, 1), "visible\n[Resource: file:///a]");
+    let previous = (source.id(), source.revision());
+    source.apply_event(&sub_agent_tool_update("child", private.title("Updated")));
+    let patch = source.patch_since(Some(previous)).for_sharing();
+    assert!(!serde_json::to_string(&patch)?.contains("secret"));
+    assert!(replica.apply_patch(from_slice(&to_vec(&patch)?)?));
+    assert_eq!(first_tool_call(sub_agent(&replica)).title(), "Updated");
+    assert_eq!(first_tool_call(sub_agent(&replica)).raw_output(), None);
+    assert!(first_tool_call(sub_agent(&source)).raw_output().is_some());
+    Ok(())
+}
 
 #[test]
 fn a_replica_forwards_only_the_latest_edit_in_a_long_transcript() -> serde_json::Result<()> {
@@ -22,8 +91,8 @@ fn a_replica_forwards_only_the_latest_edit_in_a_long_transcript() -> serde_json:
     source.apply_event(&agent_chunk("123", "!"));
     source.apply_event(&agent_chunk("123", "?"));
     replica.apply_patch(source.patch_since(Some(previous)));
-    assert_eq!(replica.patch_since(Some(previous)).items(), &source.items()[123..124]);
-    assert_eq!(replica.patch_since(Some((source.id(), source.revision()))).items(), []);
+    assert_eq!(replica.patch_since(Some(previous)).items, &source.items()[123..124]);
+    assert_eq!(replica.patch_since(Some((source.id(), source.revision()))).items, []);
     Ok(())
 }
 
@@ -36,12 +105,12 @@ fn a_patch_carries_only_changed_items_and_replaces_old_generations() -> serde_js
     source.apply_event(&agent_chunk("first", "!"));
     source.apply_event(&agent_message("third", "New"));
     let patch = source.patch_since(Some((replica.id(), replica.revision())));
-    assert_eq!(patch.items().len(), 2);
+    assert_eq!(patch.items.len(), 2);
     replica.apply_patch(from_slice(&to_vec(&patch)?)?);
     assert_eq!(text(&replica, 0), "Hello!");
     assert_eq!(text(&replica, 1), "Unchanged");
     assert_eq!(text(&replica, 2), "New");
-    assert_eq!(source.patch_since(Some((replica.id(), replica.revision()))).items(), []);
+    assert_eq!(source.patch_since(Some((replica.id(), replica.revision()))).items, []);
     source.clear();
     source.apply_event(&agent_message("first", "Replaced"));
     replica.apply_patch(source.patch_since(Some((replica.id(), replica.revision()))));
@@ -60,12 +129,12 @@ fn a_patch_orders_and_deduplicates_edits_and_keeps_all_items_sealed_together() {
     source.apply_event(&agent_chunk("second", "2"));
     source.apply_event(&agent_chunk("first", "1"));
     source.apply_event(&agent_chunk("first", "!"));
-    assert_eq!(source.patch_since(Some(before)).items(), source.items());
+    assert_eq!(source.patch_since(Some(before)).items, source.items());
     let before = (source.id(), source.revision());
     source.apply_event(&idle(None));
     assert!(source.items().iter().all(|item| !item.is_open()));
     let patch = source.patch_since(Some(before));
-    assert_eq!(patch.items(), source.items());
+    assert_eq!(patch.items, source.items());
 }
 
 #[test]
@@ -91,6 +160,20 @@ fn a_tool_call_with_a_sub_agent_keeps_its_wire_form_across_a_round_trip() -> ser
     assert_eq!(to_vec(&replica)?, sent);
     assert_eq!(sub_agent(&replica).status(), sub_agent(&source).status());
     assert_eq!(first_tool_call(sub_agent(&replica)).id(), "early");
+    Ok(())
+}
+
+#[test]
+fn cancelling_a_wire_replica_seals_child_tools_at_a_new_revision() -> serde_json::Result<()> {
+    let mut source = with_sub_agent(spawn());
+    source.apply_event(&sub_agent_tool_call("child", "early"));
+    let mut replica: Conversation = from_slice(&to_vec(&source)?)?;
+    let before = sub_agent(&replica).items()[0].revision();
+    replica.cancel_pending();
+    let child = sub_agent(&replica);
+    assert_eq!(first_tool_call(child).status, ToolStatus::Cancelled);
+    assert!(!child.items()[0].is_open());
+    assert!(child.items()[0].revision() > before);
     Ok(())
 }
 
@@ -871,18 +954,18 @@ fn items_serialize_with_their_kind_and_protocol_content() {
         items,
         json!([
             {
-                "id": 0, "messageId": "reply", "revision": 8, "state": "sealed",
+                "id": 0, "messageId": "reply", "revision": 8, "replacementRevision": 3, "state": "sealed",
                 "kind": "assistant", "content": [{"type": "text", "text": "hello"}]
             },
             {
-                "id": 1, "messageId": null, "revision": 8, "state": "sealed", "kind": "tool",
+                "id": 1, "messageId": null, "revision": 8, "replacementRevision": 6, "state": "sealed", "kind": "tool",
                 "content": {
                     "status": "cancelled",
                     "subAgents": [],
                     "toolCall": {"toolCallId": "tool", "title": "Bash"}
                 }
             },
-            {"id": 2, "messageId": null, "revision": 9, "state": "sealed", "kind": "notice",
+            {"id": 2, "messageId": null, "revision": 9, "replacementRevision": 9, "state": "sealed", "kind": "notice",
              "content": {"level": "error", "text": "note"}}
         ])
     );

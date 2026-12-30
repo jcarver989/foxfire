@@ -22,7 +22,7 @@ impl TurnPhase {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
 pub(super) enum WorkState {
     #[default]
     Unconfirmed,

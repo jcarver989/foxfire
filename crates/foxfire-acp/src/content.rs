@@ -3,23 +3,20 @@ use agent_client_protocol::v2::schema as acp;
 use std::borrow::Cow;
 
 pub fn display_content_blocks(blocks: &[acp::ContentBlock]) -> Vec<acp::ContentBlock> {
-    blocks
-        .iter()
-        .map(|block| match block {
-            acp::ContentBlock::Resource(resource) => {
-                let uri = match &resource.resource {
-                    acp::EmbeddedResourceResource::TextResourceContents(text) if comment_number(block).is_some() => {
-                        return acp::ContentBlock::from(text.text.clone());
-                    }
-                    acp::EmbeddedResourceResource::TextResourceContents(text) => &text.uri,
-                    acp::EmbeddedResourceResource::BlobResourceContents(blob) => &blob.uri,
-                    _ => return acp::ContentBlock::from("[Unknown resource type]"),
-                };
-                acp::ContentBlock::from(format!("[Resource: {uri}]"))
-            }
-            block => block.clone(),
-        })
-        .collect()
+    blocks.iter().map(display_block).collect()
+}
+
+pub(crate) fn display_block(block: &acp::ContentBlock) -> acp::ContentBlock {
+    let acp::ContentBlock::Resource(resource) = block else { return block.clone() };
+    let uri = match &resource.resource {
+        acp::EmbeddedResourceResource::TextResourceContents(text) if comment_number(block).is_some() => {
+            return acp::ContentBlock::from(text.text.clone());
+        }
+        acp::EmbeddedResourceResource::TextResourceContents(text) => &text.uri,
+        acp::EmbeddedResourceResource::BlobResourceContents(blob) => &blob.uri,
+        _ => return acp::ContentBlock::from("[Unknown resource type]"),
+    };
+    acp::ContentBlock::from(format!("[Resource: {uri}]"))
 }
 
 /// Converts ACP `ContentBlock` to plain text.
@@ -68,7 +65,7 @@ pub fn format_embedded_resource(resource: &acp::EmbeddedResource) -> String {
     }
 }
 
-fn block_text(block: &acp::ContentBlock) -> Cow<'_, str> {
+pub(crate) fn block_text(block: &acp::ContentBlock) -> Cow<'_, str> {
     match block {
         acp::ContentBlock::Text(text) => Cow::Borrowed(&text.text),
         acp::ContentBlock::Image(_) => Cow::Borrowed("[Image content]"),
