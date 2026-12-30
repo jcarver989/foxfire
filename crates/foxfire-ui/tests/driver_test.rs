@@ -1,18 +1,10 @@
-#[cfg(not(target_arch = "wasm32"))]
-use agent_client_protocol::v2::schema::Implementation;
 use agent_client_protocol::v2::schema::SessionId;
-use foxfire_acp::client::AcpEvent;
-#[cfg(not(target_arch = "wasm32"))]
 use foxfire_acp::testing::texts;
 use foxfire_acp::testing::{Channel, FakeAgent, run_local};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_blocks::{diff::Diff, workspace};
-use foxfire_core::command::{Command, CommandResult, GitReviewCommand, ReviewSource};
-#[cfg(not(target_arch = "wasm32"))]
-use foxfire_core::connection::Connection;
-use foxfire_core::session_core::Input;
-#[cfg(not(target_arch = "wasm32"))]
-use foxfire_core::session_core::SessionCore;
+use foxfire_core::command::{GitReviewCommand, ReviewSource};
+use foxfire_core::session_core::{Intent, SessionView, ViewInput};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::testing::websocket;
 use foxfire_runtime::{Block, BlockId, Client, RpcServer, RuntimeError};
@@ -28,31 +20,28 @@ use tokio::sync::oneshot::{self, error::RecvError};
 use tokio::task::{JoinError, JoinHandle, spawn_local};
 
 mod support;
-use support::open;
+use support::connect;
 
-#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn an_embedded_link_replays_its_initial_projection_before_opening_review() -> Result<(), TestError> {
     driven(async {
         let cwd = std::env::current_dir()?;
         let (client, agent) = fake_agent(FakeAgent::new(SESSION).replay_message(SESSION, "before reconnect"));
-        let mut link = drive(|_| async move {
-            let connection = Connection::connect_to(Implementation::new("foxfire-test", "1"), client).await?;
-            OpenedSession::embed(connection.open(Some(SESSION.into()), cwd).await?).await
-        });
+        let mut link =
+            drive(|_| async move { OpenedSession::embed(connect(client, Some(SESSION.into()), cwd).await?).await });
         let SessionEvent::Connected(config, replay) = next(&mut link).await? else {
             return Err(TestError::NotConnected);
         };
         assert_eq!(config.session_id, SessionId::new(SESSION));
-        assert!(matches!(replay.first(), Some(Input::Projection(_))));
-        let mut core = SessionCore::new(*config);
+        assert!(matches!(replay.first(), Some(ViewInput::Projection(_))));
+        let mut core = SessionView::new(*config);
         for input in replay {
             core.on_input(input);
         }
         assert_eq!(texts(core.conversation()), ["before reconnect"]);
         assert!(matches!(next(&mut link).await?, SessionEvent::OpenReview));
         agent.abort();
-        while !matches!(next(&mut link).await?, SessionEvent::Input(Input::Event(AcpEvent::ConnectionClosed))) {}
+        while !matches!(next(&mut link).await?, SessionEvent::Input(ViewInput::ConnectionClosed)) {}
         assert!(link.events.recv().await.is_none());
         Ok(())
     })
@@ -89,20 +78,6 @@ fn an_instance_is_reported_even_if_its_session_fails_to_open() -> Result<(), Tes
 
         assert!(matches!(next(&mut link).await?, SessionEvent::Launched(id) if id == "vm-1"));
         assert!(matches!(next(&mut link).await?, SessionEvent::ConnectFailed(reason) if reason == failure));
-        assert!(link.events.recv().await.is_none());
-        Ok(())
-    })
-}
-
-#[test]
-fn a_link_ends_when_its_agent_disconnects() -> Result<(), TestError> {
-    driven(async {
-        let (mut link, agent) = LinkBuilder::default().open();
-        connected(&mut link).await?;
-
-        agent.abort();
-
-        while !matches!(next(&mut link).await?, SessionEvent::Input(Input::Event(AcpEvent::ConnectionClosed))) {}
         assert!(link.events.recv().await.is_none());
         Ok(())
     })
@@ -182,12 +157,10 @@ async fn review_id(link: &mut SessionLink, host: Client) -> Result<BlockId, Test
     loop {
         match next(link).await? {
             SessionEvent::OpenReview => link
-                .commands
-                .send(Command::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable(
-                    "no external review".into(),
-                ))))
+                .intents
+                .send(Intent::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable("no external review".into()))))
                 .map_err(|_| TestError::LinkEnded)?,
-            SessionEvent::Input(Input::Result(CommandResult::GitReview(state))) if state.snapshot.is_some() => break,
+            SessionEvent::Input(ViewInput::GitReview(state)) if state.snapshot.is_some() => break,
             _ => (),
         }
     }
@@ -248,7 +221,7 @@ impl LinkBuilder {
             if let Some(failure) = failure {
                 return Err(failure);
             }
-            let opened = OpenedSession::embed(open(client_end, None).await?).await?;
+            let opened = OpenedSession::embed(connect(client_end, None, "/work".into()).await?).await?;
             Ok(match review {
                 Some(found) => opened.reviewed_at(async move {
                     let _: Result<(), RecvError> = found.await;

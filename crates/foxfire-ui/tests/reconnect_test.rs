@@ -16,7 +16,7 @@ use tokio::runtime::Handle;
 use tokio::task::yield_now;
 
 mod support;
-use support::open;
+use support::connect;
 
 #[test]
 fn a_dropped_agent_is_reconnected_without_a_click() {
@@ -164,7 +164,8 @@ impl SceneBuilder {
             let client_end = agent.serve();
             drive(|_| async move {
                 attempt?;
-                OpenedSession::embed(open(client_end, resume.or(Some(SESSION.into()))).await?).await
+                let resume = resume.or(Some(SESSION.into()));
+                OpenedSession::embed(connect(client_end, resume, "/work".into()).await?).await
             })
         });
         let focused = signal(false);
