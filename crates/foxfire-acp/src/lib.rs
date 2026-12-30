@@ -5,6 +5,8 @@ pub mod aether;
 #[cfg(feature = "protocol")]
 pub mod artifact;
 pub mod artifact_review;
+#[cfg(feature = "protocol")]
+pub mod config;
 pub mod config_option_id;
 #[cfg(feature = "protocol")]
 pub mod content;

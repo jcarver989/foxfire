@@ -1,4 +1,5 @@
 use crate::ReasoningEffort;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::meta::{from_meta, to_meta};
@@ -15,7 +16,7 @@ pub struct ConfigOptionMeta {
 /// Meta for an individual `SessionConfigSelectOption` (e.g. one model choice).
 ///
 /// Media support is `None` when the agent did not say, which is not the same as `Some(false)`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SelectOptionMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasoning_levels: Vec<ReasoningEffort>,
