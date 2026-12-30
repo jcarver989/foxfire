@@ -1,7 +1,8 @@
 use super::support::TestError;
+use foxfire_blocks::diff::{Diff, DiffConfig, DiffExt};
 use foxfire_blocks::workspace;
 use foxfire_relay::BlocksRelay;
-use foxfire_runtime::{Catalog, MAX_FRAME_BYTES, Remote, RpcError, RuntimeError, connect_websocket};
+use foxfire_runtime::{CallError, Catalog, MAX_FRAME_BYTES, Remote, RpcError, RuntimeError, connect_websocket};
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tempfile::tempdir;
@@ -73,6 +74,19 @@ async fn native_connection_opens_a_workspace_runtime() -> Result<(), TestError> 
     for name in ["foxfire.workspace", "foxfire.file_tree", "foxfire.diff", "foxfire.review"] {
         assert!(catalog.blocks.iter().any(|block| block.name == name));
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn diff_writes_are_forbidden_before_argument_decoding() -> Result<(), TestError> {
+    let url = serve(BlocksRelay::new(None)).await?;
+    let remote = Remote::connect(connect_websocket(&url).await?, None).await?;
+    let diff = remote.client().create::<Diff>(DiffConfig::default()).await?;
+    assert!(matches!(diff.refresh().await, Err(CallError::Domain(_))));
+    let args = json!({"blockId":diff.id(), "method":"repository_action", "args":{}});
+    assert!(
+        matches!(remote.request("block.call", args).await, Err(error) if error.runtime() == RuntimeError::Forbidden)
+    );
     Ok(())
 }
 

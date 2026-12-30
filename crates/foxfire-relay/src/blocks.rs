@@ -1,7 +1,8 @@
 use crate::events;
 use foxfire_blocks::agent::{Agent, AgentHost};
+use foxfire_blocks::diff::{Diff, diff_api::RepositoryAction};
 use foxfire_blocks::workspace;
-use foxfire_runtime::{Access, Block, BlockKey, FrameTransport, Grants, RpcServer, RuntimeError};
+use foxfire_runtime::{Access, Block, BlockKey, FrameTransport, Grants, Method, RpcServer, RuntimeError};
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::Path;
@@ -85,6 +86,7 @@ impl BlocksRelay {
             Access::Create { kind, key, .. } => {
                 kind != Agent::NAME && key.map(BlockKey::as_str) != Some("agent/default")
             }
+            Access::Call(info, RepositoryAction::NAME) if info.kind == Diff::NAME => false,
             Access::Close(info) => info.kind != Agent::NAME && info.id != workspace_id,
             _ => true,
         }));
