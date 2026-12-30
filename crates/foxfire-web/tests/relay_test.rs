@@ -3,7 +3,8 @@ use foxfire_acp::testing::{FakeAgent, run_local};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_blocks::{agent::AgentHost, workspace};
 use foxfire_core::connection::Connection;
-use foxfire_runtime::{FrameTransport, Grants, RpcServer, RuntimeError};
+use foxfire_runtime::testing::websocket;
+use foxfire_runtime::{RpcServer, RuntimeError};
 use foxfire_ui::platform::ChatPlatform;
 use foxfire_web::relay_view;
 use rouge::core::InputKind;
@@ -16,11 +17,8 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 use tempfile::TempDir;
-use tokio::net::TcpListener;
 use tokio::runtime::Handle;
-use tokio::sync::watch;
 use tokio::task::yield_now;
-use tokio_tungstenite::accept_async;
 
 #[test]
 fn a_conversation_is_held_with_a_relay() -> Result<(), TestError> {
@@ -99,8 +97,8 @@ impl ChatPlatform for NoPlatform {
 impl Browser {
     async fn open(input: InputKind) -> Result<Self, TestError> {
         let workspace = TempDir::new()?;
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let endpoint = Endpoint::new(format!("ws://{}/blocks/v1", listener.local_addr()?));
+        let (listener, url) = websocket::bind().await?;
+        let endpoint = Endpoint::new(url);
         let root = workspace.path().to_owned();
         let host = AgentHost::register_with(workspace::builder(&root).await?, move || {
             let root = root.clone();
@@ -117,10 +115,7 @@ impl Browser {
         AgentHost::ensure(&host).await?;
         let server = RpcServer::new(&host, Duration::from_secs(30));
         tokio::spawn(async move {
-            let (stream, _) = listener.accept().await?;
-            let socket = accept_async(stream).await.map_err(io::Error::other)?;
-            let (_authority, grants) = watch::channel(Grants::all());
-            server.serve(FrameTransport::from_websocket(socket), "workspace".into(), grants).await;
+            websocket::serve(&server, websocket::accept(&listener).await?).await;
             Ok::<_, io::Error>(())
         });
         let entered = Runtime::new().enter();

@@ -2933,7 +2933,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]
@@ -3136,6 +3135,7 @@ name = "foxfire-runtime"
 version = "0.2.1"
 dependencies = [
  "derive_more",
+ "foxfire-runtime",
  "foxfire-runtime-macros",
  "futures",
  "schemars 1.2.3",
@@ -3257,7 +3257,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-tungstenite 0.30.0",
  "wasm-bindgen",
 ]
 

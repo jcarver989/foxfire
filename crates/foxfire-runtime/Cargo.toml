@@ -16,6 +16,7 @@ workspace = true
 [features]
 default = ["host", "authoring"]
 authoring = ["dep:foxfire-runtime-macros"]
+testing = ["host"]
 client = ["foxfire-runtime-macros?/client", "dep:futures", "dep:tracing", "dep:tokio", "dep:tokio-util", "dep:wasm-bindgen-futures"]
 host = ["foxfire-runtime-macros?/host", "client", "dep:uuid", "tokio-util/join-map", "tokio/time", "dep:tokio-stream"]
 websocket = ["client", "dep:tokio-tungstenite"]
@@ -41,6 +42,7 @@ tokio-tungstenite = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["rt", "macros"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+foxfire-runtime = { path = ".", default-features = false, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "test-util"] }
 

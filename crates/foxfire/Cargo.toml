@@ -35,6 +35,7 @@ path = "tests/blocks_test.rs"
 harness = false
 
 [dev-dependencies]
+foxfire-runtime = { workspace = true, features = ["testing"] }
 libtest-mimic = "0.8.2"
 agent-client-protocol = { workspace = true, features = ["stdio"] }
 foxfire-acp = { workspace = true, features = ["testing"] }
@@ -43,4 +44,3 @@ futures.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "process"] }
-tokio-tungstenite.workspace = true

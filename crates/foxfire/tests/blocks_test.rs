@@ -14,9 +14,8 @@ use foxfire_blocks::{
     workspace::{self, WorkspaceState},
 };
 use foxfire_relay::{BlocksError, BlocksRelay};
-use foxfire_runtime::{
-    BlockInfo, BlockKey, FrameTransport, Grants, Lifetime, RpcServer, RuntimeError, Snapshot, StreamError,
-};
+use foxfire_runtime::testing::websocket;
+use foxfire_runtime::{BlockInfo, BlockKey, FrameTransport, Lifetime, RpcServer, RuntimeError, Snapshot, StreamError};
 use futures::StreamExt;
 use libtest_mimic::{Arguments, Trial};
 use serde::de::DeserializeOwned;
@@ -25,11 +24,9 @@ use tempfile::tempdir;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::{
-    net::TcpListener,
     process::{ChildStdout, Command},
-    sync::{oneshot, watch},
+    sync::oneshot,
 };
-use tokio_tungstenite::{accept_async, tungstenite::Error as SocketError};
 
 const AGENT: &str = "--permission-agent";
 
@@ -54,36 +51,28 @@ async fn attach_opens_a_remote_workspace_view() -> Result<(), TestError> {
     let root = tempdir()?;
     let runtime = workspace::builder(root.path()).await?.build()?;
     let server = RpcServer::new(&runtime, Duration::ZERO);
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
+    let (listener, url) = websocket::bind().await?;
     let mut child = Command::new(env!("CARGO_BIN_EXE_foxfire"))
         .env("FOXFIRE_RUNTIME", "not-a-url")
         .args(["--agent", "missing-agent", "attach", "--runtime", &url])
         .kill_on_drop(true)
         .spawn()?;
-    let (stream, _) = tokio::select! {
+    let transport = tokio::select! {
         result = child.wait() => panic!("attach exited before connecting: {}", result?),
-        accepted = listener.accept() => accepted?,
+        accepted = websocket::accept(&listener) => accepted?,
     };
-    let mut transport = FrameTransport::from_websocket(accept_async(stream).await?);
     let (subscribed, observed) = oneshot::channel();
     let mut subscribed = Some(subscribed);
-    transport.incoming = transport
-        .incoming
-        .inspect(move |frame| {
-            let Ok(frame) = frame else { return };
-            let Ok(request) = serde_json::from_str::<Value>(frame) else { return };
-            if request["method"] == "block.subscribe"
-                && let Some(sender) = subscribed.take()
-            {
-                let _ = sender.send(());
-            }
-        })
-        .boxed();
-    let (_, grants) = watch::channel(Grants::all());
+    let transport = inspect_requests(transport, move |request| {
+        if request["method"] == "block.subscribe"
+            && let Some(sender) = subscribed.take()
+        {
+            let _ = sender.send(());
+        }
+    });
     tokio::select! {
         result = child.wait() => panic!("attach exited before subscribing: {}", result?),
-        () = server.serve(transport, "test".into(), grants) => return Err(TestError::Closed),
+        () = websocket::serve(&server, transport) => return Err(TestError::Closed),
         result = observed => result.map_err(|_| TestError::Closed)?,
     }
     child.kill().await?;
@@ -95,8 +84,7 @@ async fn separate_cli_processes_share_a_tree_with_a_rust_subscriber() -> Result<
     let root = tempdir()?;
     let runtime = workspace::builder(root.path()).await?.build()?;
     let server = RpcServer::new(&runtime, Duration::ZERO);
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
+    let (listener, url) = websocket::bind().await?;
     let exercise = async {
         let kind = "foxfire.file_tree";
         let descriptor: Value = cli(&url, &["api", "describe", kind]).await?;
@@ -122,38 +110,27 @@ async fn separate_cli_processes_share_a_tree_with_a_rust_subscriber() -> Result<
         Ok::<_, TestError>(runtime.shutdown().await?)
     };
     tokio::pin!(exercise);
-    let (_, grants) = watch::channel(Grants::all());
     loop {
-        let (stream, _) = tokio::select! {
+        let transport = tokio::select! {
             result = &mut exercise => return result,
-            accepted = listener.accept() => accepted?,
+            accepted = websocket::accept(&listener) => accepted?,
         };
-        let socket = accept_async(stream).await?;
-        let mut transport = FrameTransport::from_websocket(socket);
         let mut described = None;
-        transport.incoming = transport
-            .incoming
-            .inspect(move |frame| {
-                let Ok(frame) = frame else { return };
-                let Ok(request) = serde_json::from_str::<Value>(frame) else { return };
-                match request["method"].as_str() {
-                    Some("runtime.describe") => described = request["params"]["type"].as_str().map(str::to_owned),
-                    Some("block.create" | "block.ensure") => {
-                        assert_eq!(described.as_deref(), request["params"]["type"].as_str());
-                    }
-                    _ => {}
-                }
-            })
-            .boxed();
-        server.serve(transport, "test".into(), grants.clone()).await;
+        let transport = inspect_requests(transport, move |request| match request["method"].as_str() {
+            Some("runtime.describe") => described = request["params"]["type"].as_str().map(str::to_owned),
+            Some("block.create" | "block.ensure") => {
+                assert_eq!(described.as_deref(), request["params"]["type"].as_str());
+            }
+            _ => {}
+        });
+        websocket::serve(&server, transport).await;
     }
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn cli_clients_share_agent_turns_and_keep_the_workspace_after_exit() -> Result<(), TestError> {
     let root = tempdir()?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
+    let (listener, url) = websocket::bind().await?;
     let relay = BlocksRelay::new(None).with_agent(vec![env::current_exe()?.display().to_string(), AGENT.into()]);
     let exercise = async {
         let blocks: Vec<BlockInfo> = cli(&url, &["block", "list"]).await?;
@@ -208,6 +185,20 @@ async fn cli_clients_share_agent_turns_and_keep_the_workspace_after_exit() -> Re
     }
 }
 
+fn inspect_requests(mut transport: FrameTransport, mut inspect: impl FnMut(Value) + Send + 'static) -> FrameTransport {
+    transport.incoming = transport
+        .incoming
+        .inspect(move |frame| {
+            if let Ok(frame) = frame
+                && let Ok(request) = serde_json::from_str(frame)
+            {
+                inspect(request);
+            }
+        })
+        .boxed();
+    transport
+}
+
 async fn wait_for(lines: &mut Lines<BufReader<ChildStdout>>, activity: Activity) -> Result<AgentState, TestError> {
     while let Some(line) = lines.next_line().await? {
         let snapshot: Snapshot<AgentState> = serde_json::from_str(&line)?;
@@ -235,8 +226,6 @@ async fn cli<T: DeserializeOwned>(url: &str, args: &[&str]) -> Result<T, TestErr
 enum TestError {
     #[error(transparent)]
     Io(#[from] io::Error),
-    #[error(transparent)]
-    Socket(#[from] SocketError),
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
     #[error(transparent)]

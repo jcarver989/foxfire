@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use crate::reference::{Controls, Counter, Rejection};
 use foxfire_runtime::prelude::*;
+pub(crate) use foxfire_runtime::testing::link;
 use futures::StreamExt;
 use thiserror::Error;
-use tokio::sync::watch;
-use tokio::task::{JoinError, JoinHandle};
+use tokio::task::JoinError;
 
 pub(crate) type TestResult<T = ()> = Result<T, TestError>;
 
@@ -53,7 +53,7 @@ impl Fixture {
 
     async fn clients(&self) -> TestResult<[Client; 2]> {
         let server = RpcServer::new(&self.runtime, Duration::ZERO);
-        let (peer, _) = link(&server, "parity", watch::channel(Grants::all()).1);
+        let (peer, ..) = link(&server, "parity");
         Ok([self.client.clone(), Remote::connect_once(peer).await?.client()])
     }
 
@@ -61,18 +61,6 @@ impl Fixture {
         self.runtime.shutdown().await?;
         Ok(())
     }
-}
-
-pub(crate) fn link(
-    server: &RpcServer,
-    principal: &str,
-    grants: watch::Receiver<Grants>,
-) -> (FrameTransport, JoinHandle<()>) {
-    let (peer, transport) = FrameTransport::pair();
-    let server = server.clone();
-    let principal = principal.to_owned();
-    let task = tokio::spawn(async move { server.serve(transport, principal, grants).await });
-    (peer, task)
 }
 
 async fn next_event<T: EventType>(events: &mut Events<T>) -> TestResult<Event<T>> {

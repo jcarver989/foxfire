@@ -30,8 +30,7 @@ foxfire-acp = { workspace = true, features = ["testing", "websocket"] }
 agent-client-protocol.workspace = true
 foxfire-blocks = { workspace = true, features = ["host"] }
 foxfire-core.workspace = true
-foxfire-runtime = { workspace = true, features = ["host", "websocket"] }
-tokio-tungstenite.workspace = true
+foxfire-runtime = { workspace = true, features = ["testing", "websocket"] }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt"] }

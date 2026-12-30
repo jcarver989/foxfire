@@ -56,3 +56,7 @@ pub mod __private {
 mod rpc;
 #[cfg(feature = "client")]
 pub use rpc::*;
+
+/// In-process and loopback transports for integration tests.
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+pub mod testing;

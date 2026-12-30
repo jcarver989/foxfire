@@ -15,7 +15,7 @@ use crate::runtime::{Fixture, TestError, TestResult, link};
 async fn one_shot_connections_release_capacity_without_waiting_for_grace() -> TestResult {
     let fixture = Fixture::builder().limits(|limits| limits.sessions = 2).build()?;
     for _ in 0..3 {
-        let (link, task) = peer(&fixture);
+        let (link, task, _) = peer(&fixture);
         let remote = Remote::connect_once(link).await?;
         assert!(remote.info().resume_token.is_none());
         assert_eq!(remote.info().grace_ms, 0);
@@ -128,7 +128,7 @@ async fn cancellation_interrupts_only_the_matching_request_and_late_results_are_
 async fn disconnect_during_creation_releases_the_reservation_at_expiry() -> TestResult {
     let fixture = Fixture::builder().limits(|limits| limits.instances = 1).build()?;
     fixture.controls.hold_factory.store(true, Ordering::Relaxed);
-    let (mut peer, task) = peer(&fixture);
+    let (mut peer, task, _) = peer(&fixture);
     request(&mut peer, "runtime.info", json!({})).await?;
     let params = json!({"key":"pending","type":Counter::NAME,"version":1,"config":1,"lifetime":"session"});
     send(&mut peer, "block.ensure", params).await?;
@@ -151,7 +151,7 @@ async fn disconnect_during_creation_releases_the_reservation_at_expiry() -> Test
 #[tokio::test]
 async fn a_stalled_writer_reports_event_lag_without_stalling_the_actor() -> TestResult {
     let (fixture, counter) = Fixture::builder().limits(|limits| limits.event_buffer = 1).counter(1).await?;
-    let (mut peer, _) = peer(&fixture);
+    let (mut peer, ..) = peer(&fixture);
     request(&mut peer, "runtime.info", json!({})).await?;
     let reply =
         request(&mut peer, "block.subscribe", json!({"blockId":counter.id(),"kind":"event","event":Changed::NAME}))
@@ -174,7 +174,7 @@ async fn a_stalled_writer_reports_event_lag_without_stalling_the_actor() -> Test
 #[tokio::test]
 async fn handshake_precedes_dispatch_and_wire_errors_are_structured() -> TestResult {
     let fixture = Fixture::builder().build()?;
-    let (mut peer, _) = peer(&fixture);
+    let (mut peer, ..) = peer(&fixture);
     for (frame, code) in [("{", -32700), ("[]", -32600)] {
         peer.outgoing.send(frame.into()).await?;
         assert_eq!(receive(&mut peer).await?["error"]["code"], code);
@@ -242,13 +242,12 @@ async fn event_cursor_and_origin_match_typed_local_dispatch() -> TestResult {
 
 const GRACE: Duration = Duration::from_secs(10);
 
-fn peer(fixture: &Fixture) -> (FrameTransport, JoinHandle<()>) {
-    link(&RpcServer::new(&fixture.runtime, GRACE), "reader", watch::channel(Grants::all()).1)
+fn peer(fixture: &Fixture) -> (FrameTransport, JoinHandle<()>, watch::Sender<Grants>) {
+    link(&RpcServer::new(&fixture.runtime, GRACE), "reader")
 }
 
 async fn reader(fixture: &Fixture) -> TestResult<(Remote, watch::Sender<Grants>)> {
-    let (policy, grants) = watch::channel(Grants::all());
-    let (peer, _) = link(&RpcServer::new(&fixture.runtime, GRACE), "reader", grants);
+    let (peer, _, policy) = peer(fixture);
     Ok((Remote::connect(peer, None).await?, policy))
 }
 
@@ -257,7 +256,7 @@ async fn connect(
     principal: &str,
     token: Option<String>,
 ) -> Result<(Remote, JoinHandle<()>), RpcError> {
-    let (peer, task) = link(server, principal, watch::channel(Grants::all()).1);
+    let (peer, task, _) = link(server, principal);
     Ok((Remote::connect(peer, token).await?, task))
 }
 async fn send(peer: &mut FrameTransport, method: &str, params: Value) -> TestResult {

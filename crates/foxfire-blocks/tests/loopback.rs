@@ -7,13 +7,11 @@ use foxfire_blocks::session::BlockSession;
 use foxfire_blocks::workspace;
 use foxfire_core::command::{Command, GitReviewCommand, ReviewSource};
 use foxfire_core::testing::TestWorkspace;
-use foxfire_runtime::Lifetime;
-use foxfire_runtime::{Block, Catalog, Client, FrameTransport, Grants, Remote, RpcServer, Runtime};
+use foxfire_runtime::testing::link;
+use foxfire_runtime::{Block, Catalog, Client, Lifetime, Remote, RpcServer, Runtime};
 use serde_json::json;
 use std::time::Duration;
-use suite::TestError;
-use suite::TestResult;
-use tokio::sync::watch;
+use suite::{TestError, TestResult};
 
 #[tokio::test]
 async fn authorized_catalog_matches_local_catalog() -> TestResult {
@@ -47,10 +45,7 @@ async fn reconnect_rebinds_private_review_across_distinct_transports() -> TestRe
     let mut lease = None;
     let mut original = Vec::new();
     for reconnect in [false, true] {
-        let (client, transport) = FrameTransport::pair();
-        let (_policy, grants) = watch::channel(Grants::all());
-        let endpoint = server.clone();
-        let task = tokio::spawn(async move { endpoint.serve(transport, "workspace-test".into(), grants).await });
+        let (client, task, _policy) = link(&server, "workspace-test");
         let remote = Remote::connect(client, token.take()).await?;
         token = Some(remote.info().resume_token.clone().ok_or(TestError::Ended)?);
         let (_, mut session) = BlockSession::open(remote.client(), lease.take()).await?;
@@ -85,12 +80,6 @@ async fn client(host: &Runtime) -> TestResult<Client> {
 }
 
 async fn remote(host: &Runtime) -> TestResult<Remote> {
-    let server = RpcServer::new(host, Duration::ZERO);
-    let (client, transport) = FrameTransport::pair();
-    let (policy, grants) = watch::channel(Grants::all());
-    tokio::spawn(async move {
-        server.serve(transport, "workspace-test".into(), grants).await;
-        drop(policy);
-    });
+    let (client, ..) = link(&RpcServer::new(host, Duration::ZERO), "workspace-test");
     Ok(Remote::connect_once(client).await?)
 }

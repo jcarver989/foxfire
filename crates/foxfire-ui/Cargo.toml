@@ -46,6 +46,7 @@ tokio = { workspace = true, features = ["time"] }
 rouge = { workspace = true, features = ["tokio-rt"] }
 
 [dev-dependencies]
+foxfire-runtime = { workspace = true, features = ["testing"] }
 foxfire-core = { workspace = true, features = ["testing"] }
 foxfire-ui = { path = ".", features = ["testing"] }
 foxfire-acp = { workspace = true, features = ["testing"] }

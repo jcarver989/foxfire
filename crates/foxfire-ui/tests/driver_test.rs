@@ -14,19 +14,18 @@ use foxfire_core::session_core::Input;
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_core::session_core::SessionCore;
 use foxfire_core::testing::TestWorkspace;
-use foxfire_runtime::{Block, BlockId, Client, FrameTransport, Grants, RpcServer, RuntimeError};
+use foxfire_runtime::testing::websocket;
+use foxfire_runtime::{Block, BlockId, Client, RpcServer, RuntimeError};
 use foxfire_ui::backend::{ConnectFailure, SessionEvent, SessionLink};
 use foxfire_ui::driver::{OpenedSession, drive};
 use foxfire_ui::driver::{RuntimeLease, open_runtime};
 use rouge::reactive::{Runtime, set_tokio};
 use std::future::pending;
 use std::time::Duration;
-use tokio::net::TcpListener;
 use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use tokio::sync::oneshot::{self, error::RecvError};
-use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinError, JoinHandle, spawn_local};
-use tokio_tungstenite::accept_async;
 
 mod support;
 use support::open;
@@ -148,17 +147,15 @@ fn reconnect_reuses_private_review_until_lease_expiry() -> Result<(), TestError>
             let host = workspace::builder(repo.root()).await?.build()?;
             workspace::ensure(&host.client()).await?;
             let server = RpcServer::new(&host, grace);
-            let listener = TcpListener::bind("127.0.0.1:0").await?;
-            let endpoint = Endpoint::new(format!("ws://{}/blocks/v1", listener.local_addr()?));
+            let (listener, url) = websocket::bind().await?;
+            let endpoint = Endpoint::new(url);
             let lease = RuntimeLease::default();
             let (disconnect, mut cuts) = mpsc::channel(1);
             let serving = tokio::spawn(async move {
-                let (_authority, grants) = watch::channel(Grants::all());
-                while let Ok((stream, _)) = listener.accept().await {
-                    let Ok(socket) = accept_async(stream).await else { break };
+                while let Ok(transport) = websocket::accept(&listener).await {
                     tokio::select! {
                         _ = cuts.recv() => (),
-                        () = server.serve(FrameTransport::from_websocket(socket), "workspace".into(), grants.clone()) => (),
+                        () = websocket::serve(&server, transport) => (),
                     }
                 }
             });
