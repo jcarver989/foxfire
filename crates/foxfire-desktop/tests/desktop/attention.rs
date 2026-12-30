@@ -1,5 +1,5 @@
 use crate::support::Edges;
-use crate::support::{asked, replying, send_all};
+use crate::support::{TestError, asked, replying, send_all};
 use agent_client_protocol::v2::schema::{
     ElicitationSchema, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, ToolCallUpdate,
 };
@@ -9,7 +9,8 @@ use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 
 #[test]
-fn a_turn_that_finishes_on_an_unselected_thread_is_announced_once_and_stays_unread_until_selected() {
+fn a_turn_that_finishes_on_an_unselected_thread_is_announced_once_and_stays_unread_until_selected()
+-> Result<(), TestError> {
     let (mut harness, alpha) = unselected_alpha();
 
     harness.submit(alpha, "Fix the build");
@@ -24,10 +25,11 @@ fn a_turn_that_finishes_on_an_unselected_thread_is_announced_once_and_stays_unre
     assert!(unread.left() >= title.right(), "unread is after the title, not in the activity slot");
     assert!(harness.bounds("thread-row-0-conversation-icon").is_some());
 
-    harness.click("thread-row-0").unwrap();
+    harness.click("thread-row-0")?;
 
     assert!(!harness.threads().is_unread(alpha));
     assert!(harness.bounds("thread-row-0-unread").is_none(), "selecting alpha marks it seen");
+    Ok(())
 }
 
 #[test]
@@ -102,35 +104,36 @@ fn clicking_a_notification_brings_the_window_back_with_its_thread_selected() {
 }
 
 #[test]
-fn activity_replaces_the_conversation_icon_until_the_turn_and_its_sub_agents_end() {
+fn activity_replaces_the_conversation_icon_until_the_turn_and_its_sub_agents_end() -> Result<(), TestError> {
     let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
     let (mut harness, alpha) = DesktopHarness::alpha(agent);
     assert!(harness.bounds("thread-row-0-status-running").is_none(), "an idle thread shows no activity icon");
     let icon = harness.bounds("thread-row-0-conversation-icon").expect("idle thread has a conversation icon");
-    let title_left = harness.bounds("thread-row-0-title").unwrap().left();
+    let title_left = harness.ui().rect_of("thread-row-0-title")?.left();
 
     let turn = harness.start_turn(alpha, &mut requests, "explore in the background");
     let foxfire = harness.bounds("thread-row-0-status-running-foxfire").expect("running thread has a foxfire");
     assert!(harness.bounds("thread-row-0-conversation-icon").is_none());
     assert_eq!(foxfire.left(), icon.left());
-    assert_eq!(harness.bounds("thread-row-0-title").unwrap().left(), title_left);
+    assert_eq!(harness.ui().rect_of("thread-row-0-title")?.left(), title_left);
 
     let spawn = ToolCallUpdate::new("spawn-1").title("spawn_subagent").status(ToolCallStatus::Completed);
     turn.update(SessionUpdate::ToolCallUpdate(spawn));
-    let connection = harness.wait_for(|| requests.try_connection());
+    let connection = harness.wait_for(|_| requests.try_connection());
     let child = |state| SubagentUpdate::new("child-a").state(state);
-    send_all(&connection, spawned("alpha-session", "spawn-1", child(running_state())));
+    send_all(&connection, spawned("alpha-session", "spawn-1", child(running_state())))?;
     turn.end(StopReason::EndTurn);
     harness.run_until(|_| alpha.with_core(|core| !core.waiting_for_response()).unwrap_or(false));
     assert!(harness.bounds("thread-row-0-status-running").is_none(), "the turn is over, so nothing spins");
     assert!(harness.bounds("thread-row-0-status-background-dot").is_some(), "a sub-agent outlives the turn");
 
-    connection.send_notification(announced("alpha-session", child(idle_state(StopReason::EndTurn)))).unwrap();
+    connection.send_notification(announced("alpha-session", child(idle_state(StopReason::EndTurn))))?;
     harness.run_until(|_| alpha.status() == ThreadStatus::Idle);
 
     assert!(harness.bounds("thread-row-0-status-background").is_none());
     assert!(harness.bounds("thread-row-0-conversation-icon").is_some());
-    assert_eq!(harness.bounds("thread-row-0-title").unwrap().left(), title_left);
+    assert_eq!(harness.ui().rect_of("thread-row-0-title")?.left(), title_left);
+    Ok(())
 }
 
 #[test]

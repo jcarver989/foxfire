@@ -11,25 +11,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[test]
-fn the_next_launch_restores_what_the_user_changed() {
-    let state = tempfile::tempdir().unwrap();
+fn the_next_launch_restores_what_the_user_changed() -> TestResult {
+    let state = tempfile::tempdir()?;
     let mut harness = launch(state.path());
-    harness.click("add-project").unwrap();
+    harness.click("add-project")?;
     harness.platform().answer_path_prompt(Some(vec![PathBuf::from("/picked")]));
-    harness.click("project-beta").unwrap();
+    harness.click("project-beta")?;
     harness.start_thread("/alpha");
-    harness.click("past-sessions-toggle").unwrap();
+    harness.click("past-sessions-toggle")?;
     harness.run_until_painted("past-session-agent:saved");
-    harness.click("past-session-agent:saved").unwrap();
+    harness.click("past-session-agent:saved")?;
     let resumed = harness.connected_thread();
     harness.run_until(|_| resumed.status() == ThreadStatus::Idle);
-    choose(&mut harness, "thread-row-1", "menu-item-Rename");
+    choose(&mut harness, "thread-row-1", "menu-item-Rename")?;
     harness.type_text("Renamed");
     harness.press("enter");
     let interface_size = harness.interface_size();
     harness.press("secondary-= secondary-=");
-    let (handle, sidebar) = (harness.bounds("panel-resize-handle").unwrap(), harness.bounds("sidebar").unwrap());
-    harness.drag("panel-resize-handle", Point::new(handle.center().x + 400.0 - sidebar.size.width, 300.0)).unwrap();
+    let (handle, sidebar) = (harness.ui().rect_of("panel-resize-handle")?, harness.ui().rect_of("sidebar")?);
+    harness.drag("panel-resize-handle", Point::new(handle.center().x + 400.0 - sidebar.size.width, 300.0))?;
     harness.resize(900.0, 700.0);
     harness.quit();
 
@@ -54,6 +54,7 @@ fn the_next_launch_restores_what_the_user_changed() {
         (width * zoom - 900.0).abs() < 0.5 && (height * zoom - 700.0).abs() < 0.5,
         "the window keeps its size: {width}x{height} at {zoom}x"
     );
+    Ok(())
 }
 
 #[test]

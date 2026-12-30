@@ -1,9 +1,9 @@
 use crate::support::{Edges, define_agent, replying, texts};
-use agent_client_protocol::v2::schema::{AbsolutePath, SessionId};
+use agent_client_protocol::v2::schema::{AbsolutePath, ResumeSessionRequest, SessionId};
 use foxfire_acp::testing::FakeAgent;
 use foxfire_desktop::history::{Listing, SavedSession};
 use foxfire_desktop::sessions::SessionKey;
-use foxfire_desktop::testing::{DesktopHarnessBuilder, TEST_AGENT};
+use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, TEST_AGENT};
 use foxfire_desktop::ui::tokens::Space;
 use rouge::core::testing::TestResult;
 use rouge::widgets::tokens::MotionScale;
@@ -101,7 +101,7 @@ fn the_picker_shows_renamed_titles_skips_archived_rows_and_resumes_the_highlight
 fn switching_agents_lists_and_resumes_the_selected_agents_session_even_when_its_id_is_shared() -> TestResult {
     let project = tempfile::tempdir()?;
     let root = project.path();
-    define_agent(root, "claude", &json!({ "type": "stdio", "command": "claude-code-acp" }));
+    define_agent(root, "claude", &json!({ "type": "stdio", "command": "claude-code-acp" }))?;
     let (claude, mut requests) = FakeAgent::default().replay_message("shared", "from claude").capture();
     let (mut harness, live) = DesktopHarnessBuilder::default()
         .agent(root, FakeAgent::new("shared"))
@@ -126,14 +126,13 @@ fn switching_agents_lists_and_resumes_the_selected_agents_session_even_when_its_
     assert_eq!(resumed.target().label(), "claude");
     assert_eq!(resumed.session_id(), Some(SessionId::new("shared")));
     assert_eq!(texts(resumed), ["from claude"]);
-    assert_eq!(harness.next(&mut requests.resume).cwd, AbsolutePath::new(root));
+    assert_eq!(harness.next(requests.received::<ResumeSessionRequest>()).cwd, AbsolutePath::new(root));
     Ok(())
 }
 
 #[test]
 fn placeholder_rows_stand_in_for_the_sessions_until_the_agent_has_answered() -> TestResult {
-    let (mut harness, _) =
-        DesktopHarnessBuilder::default().agent("/alpha", replying("fresh", "unused")).start("/alpha");
+    let (mut harness, _) = DesktopHarness::alpha(replying("fresh", "unused"));
     let agent = harness.threads().default_agent(Path::new("/alpha")).expect("configured agent");
     let history = harness.history();
     harness.sessions().hold();

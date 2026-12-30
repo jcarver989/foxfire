@@ -1,20 +1,22 @@
 use foxfire_desktop::ui::{ActivityMotion, ActivityState, activity};
 use foxfire_shell::install;
+use rouge::core::testing::TestError;
 use rouge::core::testing::TestUi;
 use rouge::core::{Color, Styled, div, show};
 use rouge::reactive::{Entered, Runtime, Signal, signal};
 use rouge_widgets::testing::component_test;
 
 #[test]
-fn waiting_and_reduced_motion_have_no_clock_and_never_change_pixels() {
+fn waiting_and_reduced_motion_have_no_clock_and_never_change_pixels() -> Result<(), TestError> {
     for (state, reduced) in [(ActivityState::Waiting, false), (ActivityState::Writing, true)] {
         let mut scene = SceneBuilder::default().state(state).reduced(reduced).build();
-        let before = scene.ui.render().unwrap().pixels;
+        let before = scene.ui.render()?.pixels;
         scene.ui.advance(0.0);
         scene.ui.advance_frames(60);
         assert!(!scene.ui.is_animating());
-        assert_eq!(scene.ui.render().unwrap().pixels, before);
+        assert_eq!(scene.ui.render()?.pixels, before);
     }
+    Ok(())
 }
 
 #[test]
@@ -49,7 +51,7 @@ fn clipped_hidden_and_unfocused_foxfires_stop_and_resume_their_clocks() {
 }
 
 #[test]
-fn many_running_foxfires_animate_on_the_compositor_alone() {
+fn many_running_foxfires_animate_on_the_compositor_alone() -> Result<(), TestError> {
     let mut scene = SceneBuilder::default().count(32).build();
     scene.ui.advance(0.0);
     scene.ui.advance_frames(20);
@@ -60,14 +62,15 @@ fn many_running_foxfires_animate_on_the_compositor_alone() {
     assert_eq!(before.layouts, after.layouts);
     assert_eq!(before.paints, after.paints);
     assert_eq!(before.patches, after.patches, "no reactive work per frame");
-    let stats = scene.ui.draw().unwrap();
+    let stats = scene.ui.draw()?;
     assert_eq!(stats.groups, 0, "cells need no offscreen groups");
     assert_eq!(stats.backdrop_passes, 0);
     assert_eq!(stats.content_blurs, 0);
+    Ok(())
 }
 
 #[test]
-fn a_running_foxfire_wakes_the_compositor_at_most_thirty_times_a_second() {
+fn a_running_foxfire_wakes_the_compositor_at_most_thirty_times_a_second() -> Result<(), TestError> {
     for state in [
         ActivityState::Connecting,
         ActivityState::Thinking,
@@ -78,10 +81,11 @@ fn a_running_foxfire_wakes_the_compositor_at_most_thirty_times_a_second() {
         let mut scene = SceneBuilder::default().state(state).build();
         scene.ui.advance(0.0);
         scene.ui.advance_frames(20);
-        scene.ui.draw().unwrap();
-        let frames = scene.ui.compositor_frames(1.0).unwrap();
+        scene.ui.draw()?;
+        let frames = scene.ui.compositor_frames(1.0)?;
         assert!((1..=30).contains(&frames), "{state:?} drew {frames} frames in a second");
     }
+    Ok(())
 }
 
 const FOXFIRE_SIZE: f32 = 12.0;

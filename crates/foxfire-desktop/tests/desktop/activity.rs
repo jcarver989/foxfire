@@ -4,6 +4,7 @@ use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::testing::{FakeAgent, message_chunk, plan, thought_chunk, tool_call};
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::ThreadStatus;
+use rouge::core::testing::TestError;
 
 #[test]
 fn a_running_turn_says_what_the_agent_is_doing_and_how_long_it_took_once_it_ends() {
@@ -26,8 +27,7 @@ fn a_running_turn_says_what_the_agent_is_doing_and_how_long_it_took_once_it_ends
     harness.run_until_painted("activity-working");
     assert!(harness.shows("status-label", "Working"), "the running tool is left to the transcript");
 
-    turn.end(acp::StopReason::EndTurn);
-    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+    harness.finish_turn(thread, &turn);
 
     assert!(harness.bounds("activity").is_none(), "the activity ends with the turn");
     assert!(harness.bounds("last-turn").is_some());
@@ -43,14 +43,13 @@ fn every_turn_shows_its_clock() {
         assert!(harness.bounds("elapsed").is_some(), "the {prompt} turn is timed");
         assert!(harness.bounds("activity").is_some(), "the {prompt} turn shows activity");
 
-        turn.end(acp::StopReason::EndTurn);
-        harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+        harness.finish_turn(thread, &turn);
         assert!(harness.bounds("elapsed").is_none(), "the {prompt} turn's clock stops with it");
     }
 }
 
 #[test]
-fn the_status_names_the_plan_step_in_progress_without_moving_or_resizing_anything() {
+fn the_status_names_the_plan_step_in_progress_without_moving_or_resizing_anything() -> Result<(), TestError> {
     let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
     let (mut harness, thread) =
         DesktopHarnessBuilder::default().agent("/alpha", agent).window_size(900.0, 600.0).start("/alpha");
@@ -73,15 +72,15 @@ fn the_status_names_the_plan_step_in_progress_without_moving_or_resizing_anythin
     let label = harness.bounds("status-label").expect("the step in progress");
     assert!(label.right() <= toggle.left(), "the step is cut short of the plan's progress: {label:?} {toggle:?}");
 
-    harness.click("plan-toggle").unwrap();
+    harness.click("plan-toggle")?;
     assert!(harness.bounds("plan-panel").is_some());
     assert_eq!(harness.bounds("transcript"), transcript, "the open plan floats over the transcript");
 
     turn.update(plan("plan", vec![entry("fix bug", acp::PlanEntryStatus::Completed)]));
-    turn.end(acp::StopReason::EndTurn);
-    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+    harness.finish_turn(thread, &turn);
     assert!(harness.bounds("plan-toggle").is_none());
     assert_eq!(harness.bounds("transcript"), transcript, "the status leaves without resizing it");
+    Ok(())
 }
 
 #[test]
@@ -97,16 +96,14 @@ fn the_status_and_the_chat_tab_say_when_the_agent_waits_on_the_user() {
 }
 
 #[test]
-fn activity_details_keep_the_state_and_current_tool_when_a_plan_supplies_the_label() {
-    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, thread) = DesktopHarness::alpha(agent);
-    let turn = harness.start_turn(thread, &mut requests, "work");
+fn activity_details_keep_the_state_and_current_tool_when_a_plan_supplies_the_label() -> Result<(), TestError> {
+    let (mut harness, _, turn, _) = DesktopHarness::running("work");
     turn.update(plan("plan", vec![entry("Validate authentication", acp::PlanEntryStatus::InProgress)]));
     turn.update(tool_call("call-1", "Running tests", acp::ToolCallStatus::InProgress));
     harness.run_until_painted("activity-working");
-    harness.click("turn-summary-1").unwrap();
+    harness.click("turn-summary-1")?;
 
-    harness.click("activity-details-trigger").unwrap();
+    harness.click("activity-details-trigger")?;
     assert!(harness.shows("activity-detail-state", "Working"));
     assert!(harness.shows("activity-detail-plan", "Working on: Validate authentication"));
     assert!(harness.shows("activity-detail-tool", "Running tests"));
@@ -119,13 +116,12 @@ fn activity_details_keep_the_state_and_current_tool_when_a_plan_supplies_the_lab
     assert!(harness.bounds("activity-details").is_none());
     harness.press("enter");
     assert!(harness.bounds("activity-details").is_some(), "the focused trigger opens from the keyboard");
+    Ok(())
 }
 
 #[test]
 fn activity_details_are_reachable_by_tab_and_reopen_with_enter_and_space() {
-    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, thread) = DesktopHarness::alpha(agent);
-    let _turn = harness.start_turn(thread, &mut requests, "work");
+    let (mut harness, thread, _, _) = DesktopHarness::running("work");
     assert!(harness.bounds("activity-details").is_none());
     for _ in 0..32 {
         harness.press("tab");
@@ -144,10 +140,8 @@ fn activity_details_are_reachable_by_tab_and_reopen_with_enter_and_space() {
 }
 
 #[test]
-fn only_a_newly_completed_plan_step_gets_a_milestone_cue() {
-    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, thread) = DesktopHarness::alpha(agent);
-    let turn = harness.start_turn(thread, &mut requests, "work");
+fn only_a_newly_completed_plan_step_gets_a_milestone_cue() -> Result<(), TestError> {
+    let (mut harness, _, turn, _) = DesktopHarness::running("work");
     turn.update(plan(
         "plan",
         vec![entry("Earlier work", acp::PlanEntryStatus::Completed), entry("Tests", acp::PlanEntryStatus::InProgress)],
@@ -173,7 +167,7 @@ fn only_a_newly_completed_plan_step_gets_a_milestone_cue() {
     let first = harness.bounds("activity-milestone").expect("completing a step gets a cue");
     harness.ui().advance(0.0);
     harness.ui().advance_frames(10);
-    let settled = harness.bounds("activity-milestone").unwrap();
+    let settled = harness.ui().rect_of("activity-milestone")?;
     assert!(settled.size.width > first.size.width, "the finite outline expands");
     harness.ui().advance(0.0);
     harness.ui().advance_frames(20);
@@ -189,6 +183,7 @@ fn only_a_newly_completed_plan_step_gets_a_milestone_cue() {
     ));
     harness.run_until(|harness| harness.shows("plan-toggle", "3/3"));
     assert_eq!(harness.bounds("activity-milestone"), Some(settled), "cancellation does not restart the cue");
+    Ok(())
 }
 
 #[test]
@@ -241,9 +236,7 @@ fn waiting_for_an_answer_is_still_instead_of_looking_busy() {
 
 #[test]
 fn inactive_windows_keep_activity_labels_without_running_animation_clocks() {
-    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, thread) = DesktopHarness::alpha(agent);
-    let turn = harness.start_turn(thread, &mut requests, "work");
+    let (mut harness, _, turn, _) = DesktopHarness::running("work");
     turn.update(tool_call("call-1", "Read file", acp::ToolCallStatus::InProgress));
     harness.run_until_painted("activity-working");
     harness.deactivate();
@@ -260,16 +253,13 @@ fn inactive_windows_keep_activity_labels_without_running_animation_clocks() {
 
 #[test]
 fn the_chat_tab_marks_an_agent_at_work_while_another_tab_shows() {
-    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, thread) = DesktopHarness::alpha(agent);
-    let turn = harness.start_turn(thread, &mut requests, "work");
+    let (mut harness, thread, turn, _) = DesktopHarness::running("work");
     assert!(harness.bounds("chat-working").is_none(), "the chat itself shows the work");
 
     harness.press("secondary-2");
     assert!(harness.bounds("chat-working").is_some(), "the chat tab marks the work");
 
-    turn.end(acp::StopReason::EndTurn);
-    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+    harness.finish_turn(thread, &turn);
     assert!(harness.bounds("chat-working").is_none(), "the mark ends with the turn");
 }
 

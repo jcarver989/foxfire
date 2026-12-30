@@ -5,6 +5,7 @@ use foxfire_acp::testing::FakeAgent;
 use foxfire_core::testing::FakeGit;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, static_remote};
 use foxfire_desktop::threads::Thread;
+use rouge::core::testing::TestError;
 use serde_json::json;
 use std::path::Path;
 
@@ -27,7 +28,7 @@ fn secondary_p_finds_a_file_by_name_and_opens_it_read_only_in_the_files_tab() {
 }
 
 #[test]
-fn a_file_picked_after_switching_threads_opens_in_the_thread_it_was_listed_for() {
+fn a_file_picked_after_switching_threads_opens_in_the_thread_it_was_listed_for() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default()
         .agent("/alpha", replying("alpha-session", "a"))
         .agent("/beta", replying("beta-session", "b"))
@@ -42,21 +43,22 @@ fn a_file_picked_after_switching_threads_opens_in_the_thread_it_was_listed_for()
     open_picker(&mut harness, alpha);
     harness.threads().select(beta);
     assert_eq!(harness.selected_thread(), Some(beta));
-    harness.click("file-picker-src/util.rs").unwrap();
+    harness.click("file-picker-src/util.rs")?;
 
     assert_eq!(harness.selected_thread(), Some(alpha), "the picked file's thread is selected");
     wait_for_line(&mut harness, alpha, "src/util.rs", 1);
+    Ok(())
 }
 
 #[test]
-fn a_cloud_thread_browses_and_mentions_the_files_of_its_remote_checkout() {
+fn a_cloud_thread_browses_and_mentions_the_files_of_its_remote_checkout() -> Result<(), TestError> {
     let (agent, mut requests) = FakeAgent::new("cloud-session-0").capture();
     let mut harness = DesktopHarnessBuilder::default()
         .script("/devbox", agent)
         .git("/devbox", FakeGit::new("/devbox").with_committed("src/util.rs", UTIL))
         .remote(static_remote("devbox", "/devbox"))
         .build();
-    harness.hover_and_click("remote-devbox-new-thread").unwrap();
+    harness.hover_and_click("remote-devbox-new-thread")?;
     let thread = harness.connected_thread();
     wait_for_review(&mut harness, thread);
     let cwd = thread.target().cwd().map(Path::to_path_buf);
@@ -66,13 +68,14 @@ fn a_cloud_thread_browses_and_mentions_the_files_of_its_remote_checkout() {
     harness.press("enter");
     wait_for_line(&mut harness, thread, "src/util.rs", 1);
 
-    harness.click("tab-chat").unwrap();
+    harness.click("tab-chat")?;
     harness.type_text("explain @util");
     harness.run_until_painted("completion-item-0");
     harness.press("enter enter");
-    let prompt = harness.next(&mut requests.prompt).prompt;
+    let prompt = harness.next(requests.received::<acp::PromptRequest>()).prompt;
     let link = acp::ResourceLink::new("src/util.rs", "file:///devbox/src/util.rs");
     assert!(prompt.contains(&acp::ContentBlock::ResourceLink(link)), "the agent reads the file itself: {prompt:?}");
+    Ok(())
 }
 
 #[test]
@@ -92,49 +95,52 @@ fn only_one_modal_shows_at_a_time_and_escape_returns_to_the_chat() {
 }
 
 #[test]
-fn clicking_where_a_tool_worked_opens_that_line_without_unfolding_the_tool() {
+fn clicking_where_a_tool_worked_opens_that_line_without_unfolding_the_tool() -> Result<(), TestError> {
     let agent = working_at("/alpha/src/util.rs");
     let (mut harness, thread) = start_with(agent, FakeGit::new("/alpha").with_committed("src/util.rs", UTIL));
     harness.send(thread, "go");
 
-    harness.click("turn-summary-1").unwrap();
-    harness.click("tool-location-1").unwrap();
+    harness.click("turn-summary-1")?;
+    harness.click("tool-location-1")?;
 
     wait_for_line(&mut harness, thread, "src/util.rs", 2);
-    harness.click("tab-chat").unwrap();
+    harness.click("tab-chat")?;
     assert!(harness.bounds("tool-details-1").is_none(), "the tool stays folded");
+    Ok(())
 }
 
 #[test]
-fn clicking_where_a_tool_edited_opens_the_diff_at_that_line() {
+fn clicking_where_a_tool_edited_opens_the_diff_at_that_line() -> Result<(), TestError> {
     let git = FakeGit::new("/alpha").with_modified("src/util.rs", UTIL, UTIL_EDITED);
     let (mut harness, thread) = start_with(editing_at("/alpha/src/util.rs", 2), git);
     harness.send(thread, "go");
-    harness.click("tab-files").unwrap();
-    harness.click("files-mode-browse").unwrap();
+    harness.click("tab-files")?;
+    harness.click("files-mode-browse")?;
     assert_eq!(files_mode(&harness, thread), Some(FilesMode::Browse));
-    harness.click("tab-chat").unwrap();
+    harness.click("tab-chat")?;
 
-    harness.click("turn-summary-1").unwrap();
-    harness.click("tool-location-1").unwrap();
+    harness.click("turn-summary-1")?;
+    harness.click("tool-location-1")?;
 
     wait_for_line(&mut harness, thread, "src/util.rs", 2);
     assert_eq!(files_mode(&harness, thread), Some(FilesMode::Diff), "an edit opens in the diff, even from browsing");
     assert!(harness.bounds("source-mode-header").is_none());
+    Ok(())
 }
 
 #[test]
-fn a_tool_location_outside_the_repository_says_why_it_cannot_be_opened() {
+fn a_tool_location_outside_the_repository_says_why_it_cannot_be_opened() -> Result<(), TestError> {
     let agent = working_at("/elsewhere/notes.md");
     let (mut harness, thread) = start_with(agent, FakeGit::new("/alpha").with_committed("src/util.rs", UTIL));
     harness.send(thread, "go");
 
-    harness.click("turn-summary-1").unwrap();
-    harness.click("tool-location-1").unwrap();
+    harness.click("turn-summary-1")?;
+    harness.click("tool-location-1")?;
 
     let error = "Can't open /elsewhere/notes.md: it isn't in this thread's repository";
     harness.run_until(|_| texts(thread).iter().any(|text| text == error));
     assert!(harness.bounds("transcript").is_some(), "the chat stays put");
+    Ok(())
 }
 
 const UTIL: &str = "pub fn helper() -> u32 {\n    1\n}\n";

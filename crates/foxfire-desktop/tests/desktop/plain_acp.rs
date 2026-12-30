@@ -1,41 +1,42 @@
 //! Most agents speak only standard ACP. A whole thread against one must work without touching Aether's extensions.
 
-use crate::support::texts;
+use crate::support::{TestError, texts};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::conversation::{ConversationContent, Notice, NoticeLevel};
-use foxfire_acp::testing::{FakeAgent, Question, select};
+use foxfire_acp::testing::{ExtensionMethod, FakeAgent, Question, select};
 use foxfire_desktop::testing::DesktopHarnessBuilder;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use tempfile::TempDir;
 
 #[test]
-fn a_plain_acp_agent_runs_a_whole_thread_without_any_aether_extension() {
-    let workspace = TempDir::new().unwrap();
+fn a_plain_acp_agent_runs_a_whole_thread_without_any_aether_extension() -> Result<(), TestError> {
+    let workspace = TempDir::new()?;
     let (agent, mut requests) = plain_agent().capture();
     let (mut harness, thread) = DesktopHarnessBuilder::default().agent(workspace.path(), agent).start(workspace.path());
 
     harness.platform().copy_image(PNG);
     harness.press("secondary-v");
     harness.press("enter");
-    let prompt = harness.next(&mut requests.prompt).prompt;
+    let prompt = harness.next(requests.received::<acp::PromptRequest>()).prompt;
     assert!(
         prompt.iter().any(|block| matches!(block, acp::ContentBlock::Image(_))),
         "an image goes to an agent that takes images, though its model says nothing about them: {prompt:?}"
     );
 
     harness.run_until(|_| thread.status() == ThreadStatus::NeedsInput);
-    harness.click("permission-option-0").unwrap();
+    harness.click("permission-option-0")?;
     harness.run_until(|_| thread.status() == ThreadStatus::Idle && texts(thread).len() == 2);
 
     assert!(texts(thread).last().is_some_and(|answer| answer.contains(r#""optionId":"allow""#)));
 
     assert!(harness.shows("config-llm-value", "Fast"), "the model is found by its category, not its id");
-    harness.click("config-llm").unwrap();
-    harness.click("config-llm-picker-slow").unwrap();
-    assert_eq!(harness.next(&mut requests.config).config_id.0.as_ref(), "llm");
+    harness.click("config-llm")?;
+    harness.click("config-llm-picker-slow")?;
+    assert_eq!(harness.next(requests.received::<acp::SetSessionConfigOptionRequest>()).config_id.0.as_ref(), "llm");
 
     assert_eq!(errors(thread), Vec::<String>::new());
-    assert_eq!(requests.extensions.try_recv().ok(), None, "no Aether extension is asked for");
+    assert_eq!(requests.received::<ExtensionMethod>().try_recv().ok(), None, "no Aether extension is asked for");
+    Ok(())
 }
 
 const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];

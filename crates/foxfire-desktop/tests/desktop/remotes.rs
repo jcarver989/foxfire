@@ -1,4 +1,4 @@
-use crate::support::{Edges, choose, replying};
+use crate::support::{Edges, TestError, choose, replying};
 use clankerdiff_client::ConnectionState;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::remotes::{InstanceState, RemoteSpec};
@@ -71,10 +71,10 @@ fn an_instance_close_to_the_end_of_its_time_warns_how_little_it_has_left() {
 }
 
 #[test]
-fn a_remotes_plus_launches_an_instance_and_lists_its_thread_under_the_remote() {
+fn a_remotes_plus_launches_an_instance_and_lists_its_thread_under_the_remote() -> Result<(), TestError> {
     let mut harness = patchwave(1).project("/alpha").build();
 
-    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread")?;
     let thread = harness.connected_thread();
 
     let fleet = harness.fleet();
@@ -88,6 +88,7 @@ fn a_remotes_plus_launches_an_instance_and_lists_its_thread_under_the_remote() {
     assert!(harness.bounds("instance-row-instance-0").is_none(), "the thread stands in for its instance");
     assert!(harness.shows("thread-row-0-subtitle", "ce-0 · Running"));
     assert_eq!(harness.projects(), [PathBuf::from("/alpha")], "the remote's checkout is not added as a project");
+    Ok(())
 }
 
 #[test]
@@ -109,34 +110,36 @@ fn a_remote_agent_cannot_review_a_local_checkout_at_the_same_path() -> Result<()
 }
 
 #[test]
-fn a_static_remote_starts_threads_on_its_one_instance_without_launching() {
+fn a_static_remote_starts_threads_on_its_one_instance_without_launching() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default()
         .script("/devbox", replying("cloud-session-0", "hi"))
         .remote(static_remote("devbox", "/devbox"))
         .build();
     assert!(harness.bounds("remote-devbox-empty").is_some(), "its one instance is not listed on its own");
 
-    harness.hover_and_click("remote-devbox-new-thread").unwrap();
+    harness.hover_and_click("remote-devbox-new-thread")?;
     let thread = harness.connected_thread();
 
     assert_eq!(instance_of(thread).as_deref(), Some("devbox"));
     assert_eq!(harness.remotes().launches(), 0);
     assert!(harness.shows("thread-row-0-subtitle", "devbox"));
     assert!(harness.bounds("thread-row-0-stop-instance").is_none(), "a static remote cannot be stopped");
+    Ok(())
 }
 
 #[test]
-fn the_new_thread_shortcut_starts_a_local_thread_even_while_a_cloud_thread_is_selected() {
+fn the_new_thread_shortcut_starts_a_local_thread_even_while_a_cloud_thread_is_selected() -> Result<(), TestError> {
     let mut harness = patchwave(1).agent("/alpha", replying("local-session", "hi")).build();
-    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread")?;
     harness.connected_thread();
 
     harness.press("secondary-n");
 
-    let thread = harness.selected_thread().unwrap();
-    assert!(matches!(thread.target(), SessionTarget::Agent { .. }));
+    let thread = harness.connected_thread();
+    assert!(matches!(thread.target(), SessionTarget::Agent(_)));
     assert_eq!(thread.target().cwd().map(Path::to_path_buf), Some("/alpha".into()));
     assert_eq!(harness.remotes().launches(), 1);
+    Ok(())
 }
 
 #[test]
@@ -150,63 +153,67 @@ fn the_new_cloud_thread_shortcut_starts_a_thread_on_the_first_remote() {
 }
 
 #[test]
-fn clicking_an_instance_no_thread_is_on_opens_a_thread_on_it() {
+fn clicking_an_instance_no_thread_is_on_opens_a_thread_on_it() -> Result<(), TestError> {
     let mut harness = patchwave(1).instance("patchwave", "microvm-a3f9", InstanceState::Running, None).build();
 
-    harness.click("instance-row-microvm-a3f9").unwrap();
+    harness.click("instance-row-microvm-a3f9")?;
 
     let thread = harness.connected_thread();
     assert_eq!(instance_of(thread).as_deref(), Some("microvm-a3f9"));
     assert_eq!(harness.remotes().launches(), 0, "nothing new is launched");
     assert!(harness.bounds("instance-row-microvm-a3f9").is_none());
     assert!(harness.bounds("thread-row-0").is_some());
+    Ok(())
 }
 
 #[test]
-fn a_cloud_thread_reconnects_to_the_instance_it_launched() {
+fn a_cloud_thread_reconnects_to_the_instance_it_launched() -> Result<(), TestError> {
     let mut harness = patchwave(2).build();
-    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread")?;
     let thread = harness.connected_thread();
 
     harness.connector().kill_agents("/patchwave");
     harness.run_until(|_| thread.status().has_problem());
-    harness.click("thread-row-0-reconnect").unwrap();
+    harness.click("thread-row-0-reconnect")?;
     harness.run_until(|_| thread.status() == ThreadStatus::Idle);
 
     assert_eq!(instance_of(thread).as_deref(), Some("instance-0"));
     assert_eq!(harness.remotes().launches(), 1);
+    Ok(())
 }
 
 #[test]
-fn stopping_a_cloud_threads_instance_ends_the_thread_and_the_instance() {
+fn stopping_a_cloud_threads_instance_ends_the_thread_and_the_instance() -> Result<(), TestError> {
     let mut harness = patchwave(1).build();
-    harness.hover_and_click("remote-patchwave-new-thread").unwrap();
+    harness.hover_and_click("remote-patchwave-new-thread")?;
     harness.connected_thread();
 
-    harness.hover_and_click("thread-row-0-stop-instance").unwrap();
+    harness.hover_and_click("thread-row-0-stop-instance")?;
     harness.run_until(|harness| harness.remotes().state_of("patchwave", "instance-0") == Some(InstanceState::Ended));
 
     assert_eq!(harness.threads().threads(), Vec::<Thread>::new());
     assert!(harness.bounds("thread-row-0").is_none());
     assert!(harness.bounds("instance-row-instance-0").is_none(), "the stopped instance is not listed");
     assert!(harness.bounds("remote-patchwave-empty").is_some());
+    Ok(())
 }
 
 #[test]
-fn an_instance_is_suspended_and_resumed_from_its_rows_menu() {
+fn an_instance_is_suspended_and_resumed_from_its_rows_menu() -> Result<(), TestError> {
     let mut harness = patchwave(0).instance("patchwave", "microvm-a3f9", InstanceState::Running, None).build();
 
-    choose(&mut harness, "instance-row-microvm-a3f9", "menu-item-Suspend");
+    choose(&mut harness, "instance-row-microvm-a3f9", "menu-item-Suspend")?;
     harness
         .run_until(|harness| harness.remotes().state_of("patchwave", "microvm-a3f9") == Some(InstanceState::Suspended));
     let fleet = harness.fleet();
     harness.run_until(|_| fleet.instances("patchwave")[0].state == InstanceState::Suspended);
     assert!(harness.shows("instance-row-microvm-a3f9-subtitle", "Suspended"));
 
-    choose(&mut harness, "instance-row-microvm-a3f9", "menu-item-Resume");
+    choose(&mut harness, "instance-row-microvm-a3f9", "menu-item-Resume")?;
     harness.run_until(|_| fleet.instances("patchwave")[0].state == InstanceState::Running);
 
     assert_eq!(harness.remotes().state_of("patchwave", "microvm-a3f9"), Some(InstanceState::Running));
+    Ok(())
 }
 
 #[test]
@@ -225,15 +232,16 @@ fn a_remote_whose_instances_cannot_be_listed_says_why() {
 }
 
 #[test]
-fn a_remotes_file_that_cannot_be_read_says_why_and_keeps_the_remotes() {
+fn a_remotes_file_that_cannot_be_read_says_why_and_keeps_the_remotes() -> Result<(), TestError> {
     let mut harness = patchwave(0).build();
 
-    fs::write(harness.settings_file(), "{ not json").unwrap();
+    fs::write(harness.settings_file(), "{ not json")?;
     harness.deactivate();
     harness.activate();
 
     assert!(harness.bounds("cloud-problem").is_some());
     assert!(harness.bounds("remote-patchwave").is_some(), "the remotes stay as they were");
+    Ok(())
 }
 
 fn patchwave(agents: usize) -> DesktopHarnessBuilder {

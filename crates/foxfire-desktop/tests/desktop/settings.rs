@@ -1,9 +1,9 @@
+use crate::support::TestError;
 use foxfire_core::settings::SettingsFile;
 use foxfire_desktop::AppearanceMode;
 use foxfire_desktop::preferences::{DESKTOP_SECTION, DesktopSettings};
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use rouge::core::Point;
-use rouge::core::testing::TestError;
 use rouge::widgets::tokens::MotionScale;
 use serde_json::json;
 use std::error::Error;
@@ -63,35 +63,37 @@ fn the_interface_size_steps_and_is_typed_from_settings() -> Result<(), TestError
 }
 
 #[test]
-fn clicking_outside_settings_closes_it() {
+fn clicking_outside_settings_closes_it() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default().build();
 
-    harness.click("open-settings").unwrap();
-    harness.click("settings").unwrap();
+    harness.click("open-settings")?;
+    harness.click("settings")?;
     assert!(harness.bounds("settings").is_some(), "a click inside keeps it open");
 
     click_scrim(&mut harness, "settings-backdrop");
     assert!(harness.bounds("settings").is_none());
+    Ok(())
 }
 
 #[test]
-fn choosing_an_appearance_shows_and_saves_it() {
+fn choosing_an_appearance_shows_and_saves_it() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default().build();
     harness.press("secondary-,");
 
-    harness.click("appearance-dark").unwrap();
+    harness.click("appearance-dark")?;
     assert_eq!(theme_id(&mut harness), "github-dark");
     assert_eq!(saved_mode(&harness), AppearanceMode::Dark);
 
-    harness.click("appearance-system").unwrap();
+    harness.click("appearance-system")?;
     assert_eq!(theme_id(&mut harness), "github-light", "the test window looks light");
+    Ok(())
 }
 
 #[test]
-fn the_light_theme_picker_previews_the_highlighted_theme_and_saves_the_chosen_one() {
+fn the_light_theme_picker_previews_the_highlighted_theme_and_saves_the_chosen_one() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default().build();
     harness.press("secondary-,");
-    harness.click("light-theme").unwrap();
+    harness.click("light-theme")?;
     assert!(harness.bounds("github-dark").is_none(), "only light themes are offered");
 
     harness.type_text("solarized");
@@ -103,27 +105,29 @@ fn the_light_theme_picker_previews_the_highlighted_theme_and_saves_the_chosen_on
     assert_eq!(theme_id(&mut harness), "solarized-light");
     assert!(harness.bounds("light-themes").is_none());
     assert!(harness.bounds("settings").is_some(), "choosing a theme keeps Settings open");
+    Ok(())
 }
 
 #[test]
-fn clicking_a_theme_in_the_picker_saves_it_without_closing_settings() {
+fn clicking_a_theme_in_the_picker_saves_it_without_closing_settings() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default().build();
     harness.press("secondary-,");
-    harness.click("light-theme").unwrap();
+    harness.click("light-theme")?;
     harness.type_text("alaba");
 
-    harness.click("alabaster").unwrap();
+    harness.click("alabaster")?;
 
     assert_eq!(saved_pair(&harness).0, "alabaster");
     assert_eq!(theme_id(&mut harness), "alabaster");
     assert!(harness.bounds("settings").is_some());
+    Ok(())
 }
 
 #[test]
-fn escape_cancels_the_theme_picker_and_then_closes_settings() {
+fn escape_cancels_the_theme_picker_and_then_closes_settings() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default().build();
     harness.press("secondary-,");
-    harness.click("light-theme").unwrap();
+    harness.click("light-theme")?;
 
     harness.press("down");
     assert_ne!(theme_id(&mut harness), "github-light");
@@ -135,13 +139,14 @@ fn escape_cancels_the_theme_picker_and_then_closes_settings() {
 
     harness.press("escape");
     assert!(harness.bounds("settings").is_none());
+    Ok(())
 }
 
 #[test]
-fn closing_settings_mid_preview_shows_the_saved_theme() {
+fn closing_settings_mid_preview_shows_the_saved_theme() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default().build();
     harness.press("secondary-,");
-    harness.click("dark-theme").unwrap();
+    harness.click("dark-theme")?;
     harness.type_text("nord");
     assert_eq!(theme_id(&mut harness), "nord");
 
@@ -153,19 +158,21 @@ fn closing_settings_mid_preview_shows_the_saved_theme() {
     assert!(harness.bounds("settings").is_none());
     assert_eq!(theme_id(&mut harness), "github-light");
     assert_eq!(saved_pair(&harness).1, "github-dark");
+    Ok(())
 }
 
 #[test]
-fn saving_the_dark_theme_while_the_app_looks_light_keeps_it_light() {
+fn saving_the_dark_theme_while_the_app_looks_light_keeps_it_light() -> Result<(), TestError> {
     let mut harness = DesktopHarnessBuilder::default().build();
     harness.press("secondary-,");
-    harness.click("dark-theme").unwrap();
+    harness.click("dark-theme")?;
 
     harness.type_text("nord");
     harness.press("enter");
 
     assert_eq!(saved_pair(&harness).1, "nord");
     assert_eq!(theme_id(&mut harness), "github-light");
+    Ok(())
 }
 
 #[test]
@@ -214,15 +221,15 @@ fn settings_saved_with_a_display_name_still_load_and_drop_it() -> Result<(), Box
 }
 
 #[test]
-fn reduced_motion_is_live_and_remembered_after_restart() {
-    let dir = tempfile::tempdir().unwrap();
+fn reduced_motion_is_live_and_remembered_after_restart() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
     let settings = dir.path().join("settings.json");
     let (agent, mut requests) = foxfire_acp::testing::FakeAgent::new("alpha-session").capture();
     let (mut harness, thread) =
         DesktopHarnessBuilder::default().settings_file(&settings).agent("/alpha", agent).start("/alpha");
     let _turn = harness.start_turn(thread, &mut requests, "work");
     harness.press("secondary-,");
-    harness.click("reduce-motion").unwrap();
+    harness.click("reduce-motion")?;
     harness.press("escape");
     harness.ui().advance(0.0);
     harness.ui().advance_frames(40);
@@ -235,8 +242,9 @@ fn reduced_motion_is_live_and_remembered_after_restart() {
     let mut harness = DesktopHarnessBuilder::default().settings_file(&settings).build();
     assert!(harness.preferences().with(|settings| settings.reduced_motion));
     harness.press("secondary-,");
-    harness.click("reduce-motion").unwrap();
+    harness.click("reduce-motion")?;
     assert!(!harness.preferences().with(|settings| settings.reduced_motion));
+    Ok(())
 }
 
 fn theme_id(harness: &mut DesktopHarness) -> String {

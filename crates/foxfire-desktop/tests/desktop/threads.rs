@@ -70,20 +70,21 @@ fn a_stopped_threads_session_can_be_picked_up_again_from_a_new_thread() -> TestR
 }
 
 #[test]
-fn stopping_one_thread_leaves_the_others_running() {
+fn stopping_one_thread_leaves_the_others_running() -> TestResult {
     let (mut harness, alpha) = DesktopHarnessBuilder::default()
         .agent("/alpha", replying("alpha-session", "from alpha"))
         .agent("/beta", replying("beta-session", "from beta"))
         .start("/alpha");
     harness.start_thread("/beta");
 
-    harness.hover("thread-row-1").unwrap();
-    harness.click("thread-row-1-stop").unwrap();
+    harness.hover("thread-row-1")?;
+    harness.click("thread-row-1-stop")?;
     harness.run_until(|harness| harness.connector().live_agents("/beta") == 0);
     harness.submit(alpha, "still there?");
 
     assert_eq!(texts(alpha), ["still there?", "from alpha"]);
     assert_eq!(harness.connector().live_agents("/alpha"), 1);
+    Ok(())
 }
 
 #[test]
@@ -137,7 +138,7 @@ fn resuming_a_session_that_is_already_open_selects_its_thread() {
 }
 
 #[test]
-fn a_thread_whose_agent_died_reconnects_from_its_transcript_and_replays_its_session_without_duplicates() {
+fn a_thread_whose_agent_died_reconnects_from_its_transcript_and_replays_its_session_without_duplicates() -> TestResult {
     let (mut harness, thread) = DesktopHarnessBuilder::default()
         .agent("/alpha", replying("alpha-session", "hello"))
         .agent("/alpha", FakeAgent::default().replay_message("alpha-session", "replayed answer"))
@@ -148,24 +149,26 @@ fn a_thread_whose_agent_died_reconnects_from_its_transcript_and_replays_its_sess
     harness.connector().kill_agents("/alpha");
     harness.run_until(|_| thread.status() == ThreadStatus::Disconnected);
     assert!(harness.bounds("thread-row-0-status-disconnected").is_some());
-    harness.click("transcript-reconnect").unwrap();
+    harness.click("transcript-reconnect")?;
     harness.run_until(|_| thread.status() == ThreadStatus::Idle);
 
     assert_eq!(texts(thread), ["replayed answer"]);
     assert_eq!(harness.selected_thread(), Some(thread));
     assert_eq!(harness.connector().live_agents("/alpha"), 1);
     assert!(harness.bounds("transcript-reconnect").is_none());
+    Ok(())
 }
 
 #[test]
-fn a_thread_whose_agent_could_not_start_reconnects_from_the_sidebar_once_it_can() {
+fn a_thread_whose_agent_could_not_start_reconnects_from_the_sidebar_once_it_can() -> TestResult {
     let mut harness = DesktopHarnessBuilder::default().build();
     let thread = harness.new_thread("/alpha");
     harness.run_until(|_| thread.status() == ThreadStatus::Errored);
 
     harness.connector().script("/alpha", replying("alpha-session", "hello"));
-    harness.click("thread-row-0-reconnect").unwrap();
+    harness.click("thread-row-0-reconnect")?;
     harness.run_until(|_| thread.status() == ThreadStatus::Idle);
 
     assert_eq!(thread.session_id(), Some(SessionId::new("alpha-session")));
+    Ok(())
 }

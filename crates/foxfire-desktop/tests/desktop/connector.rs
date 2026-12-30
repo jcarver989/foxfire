@@ -1,11 +1,10 @@
-use crate::support::{define_agent, serve_websocket, serve_websocket_refusing, serve_websocket_stalling};
-use agent_client_protocol::v2::schema::{Implementation, McpServer, SessionId};
+use crate::support::{TestError, define_agent, serve_websocket, serve_websocket_refusing, serve_websocket_stalling};
+use agent_client_protocol::v2::schema::{Implementation, McpServer, NewSessionRequest, SessionId};
 use foxfire_acp::testing::FakeAgent;
 use foxfire_acp::websocket::{self, Endpoint};
 use foxfire_core::connection::Connection;
 use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_model::WorkspaceAccess;
-use foxfire_desktop::agents::AgentProfile;
 use foxfire_desktop::remotes::{Acp, Channel, InstanceState, RemoteSpec};
 use foxfire_desktop::target::{AgentConnector, ConnectError, ProcessTransport, SessionTarget, Transport};
 use foxfire_desktop::testing::{FAKE_AGENT_LOCK_FILE, FakeConnector, launching_remote};
@@ -15,30 +14,28 @@ use foxfire_ui::backend::Opening;
 use futures::FutureExt;
 use serde_json::json;
 use std::fs::{File, TryLockError};
-use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc::error::TryRecvError;
 use tokio::task::{spawn_blocking, yield_now};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 #[tokio::test]
-async fn a_stdio_agent_runs_in_the_threads_directory_and_dies_with_its_connection() {
-    let cwd = tempfile::tempdir().unwrap();
+async fn a_stdio_agent_runs_in_the_threads_directory_and_dies_with_its_connection() -> Result<(), TestError> {
+    let cwd = tempfile::tempdir()?;
     let agent =
-        define_agent(cwd.path(), "fake", &json!({ "type": "stdio", "command": env!("CARGO_BIN_EXE_fake-acp-agent") }));
+        define_agent(cwd.path(), "fake", &json!({ "type": "stdio", "command": env!("CARGO_BIN_EXE_fake-acp-agent") }))?;
 
-    let (session, runtime) =
-        connector().connect(&target(cwd.path(), agent), Opening::default()).await.unwrap().into_core();
+    let (session, runtime) = connector().connect(&SessionTarget::Agent(agent), Opening::default()).await?.into_core();
 
     assert_eq!(session.session_response.session_id, SessionId::new("local-session"));
     let lock = File::open(cwd.path().join(FAKE_AGENT_LOCK_FILE)).expect("the agent started in the thread's directory");
     assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)), "the agent is running");
 
     drop(runtime);
-    spawn_blocking(move || lock.lock()).await.unwrap().unwrap();
+    spawn_blocking(move || lock.lock()).await??;
+    Ok(())
 }
 
 #[tokio::test]
@@ -49,36 +46,36 @@ async fn only_an_agent_on_this_machine_is_given_the_artifact_tool() -> Result<()
     let (elsewhere, mut asked_elsewhere) = FakeAgent::new("remote-session").mcp_http().capture();
     let transport = FakeConnector::default();
     transport.script(cwd, local);
-    let server = serve_websocket(elsewhere).await;
+    let server = serve_websocket(elsewhere).await?;
     let connector = AgentConnector::new(Arc::new(FakeRemotes::default()), Arc::new(transport));
-    let stdio = define_agent(cwd, "aether", &json!({ "type": "stdio", "command": "aether" }));
-    let websocket = define_agent(cwd, "remote", &json!({ "type": "websocket", "url": server.url }));
+    let stdio = define_agent(cwd, "aether", &json!({ "type": "stdio", "command": "aether" }))?;
+    let websocket = define_agent(cwd, "remote", &json!({ "type": "websocket", "url": server.url }))?;
 
-    let _local = connector.connect(&target(cwd, stdio), Opening::default()).await?;
-    let _elsewhere = self::connector().connect(&target(cwd, websocket), Opening::default()).await?;
+    let _local = connector.connect(&SessionTarget::Agent(stdio), Opening::default()).await?;
+    let _elsewhere = self::connector().connect(&SessionTarget::Agent(websocket), Opening::default()).await?;
 
-    let opened = asked_locally.new_session.try_recv()?;
+    let opened = asked_locally.received::<NewSessionRequest>().try_recv()?;
     assert!(matches!(&opened.mcp_servers[..], [McpServer::Http(server)] if server.name == "foxfire"));
-    assert_eq!(asked_elsewhere.new_session.try_recv()?.mcp_servers, []);
+    assert_eq!(asked_elsewhere.received::<NewSessionRequest>().try_recv()?.mcp_servers, []);
     Ok(())
 }
 
 #[tokio::test]
-async fn a_websocket_agent_is_reached_at_its_url_with_its_headers_expanded() {
-    let workspace = tempfile::tempdir().unwrap();
-    let server = serve_websocket(FakeAgent::new("remote-session")).await;
+async fn a_websocket_agent_is_reached_at_its_url_with_its_headers_expanded() -> Result<(), TestError> {
+    let workspace = tempfile::tempdir()?;
+    let server = serve_websocket(FakeAgent::new("remote-session")).await?;
     let agent = define_agent(
         workspace.path(),
         "remote",
         &json!({ "type": "websocket", "url": server.url, "headers": { "X-Workspace": "${WORKSPACE}" } }),
-    );
+    )?;
 
-    let (session, _) =
-        connector().connect(&target(workspace.path(), agent), Opening::default()).await.unwrap().into_core();
+    let (session, _) = connector().connect(&SessionTarget::Agent(agent), Opening::default()).await?.into_core();
 
     assert_eq!(session.session_response.session_id, SessionId::new("remote-session"));
-    let headers = server.headers.await.unwrap();
-    assert_eq!(headers["x-workspace"], workspace.path().to_str().unwrap());
+    let headers = server.headers.await?;
+    assert_eq!(headers["x-workspace"].as_bytes(), workspace.path().as_os_str().as_encoded_bytes());
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]
@@ -95,13 +92,13 @@ async fn a_stalled_websocket_cannot_outlast_the_remote_startup_window() -> Resul
 
     tokio::time::advance(startup).await;
 
-    assert!(matches!(connect.now_or_never(), Some(Err(ConnectError::WebSocketHandshakeTimeout))));
+    assert!(matches!(connect.now_or_never(), Some(Err(ConnectError::WebSocket(websocket::ConnectError::Timeout)))));
     Ok(())
 }
 
 #[tokio::test]
 async fn a_stalled_websocket_is_retried_on_a_fresh_connection() -> Result<(), TestError> {
-    let server = serve_websocket_stalling(FakeAgent::new("vm-session")).await;
+    let server = serve_websocket_stalling(FakeAgent::new("vm-session")).await?;
     let endpoint = Endpoint::new(server.url);
 
     let transport = ProcessTransport.websocket(&endpoint, Duration::from_secs(30)).await?;
@@ -115,9 +112,10 @@ async fn a_stalled_websocket_is_retried_on_a_fresh_connection() -> Result<(), Te
 }
 
 #[tokio::test]
-async fn a_thread_on_a_remote_launches_an_instance_and_reaches_its_agent_where_the_command_says() {
+async fn a_thread_on_a_remote_launches_an_instance_and_reaches_its_agent_where_the_command_says()
+-> Result<(), TestError> {
     let remotes = FakeRemotes::default();
-    let url = serve_websocket_refusing(FakeAgent::new("vm-session"), 1, StatusCode::BAD_GATEWAY).await.url;
+    let url = serve_websocket_refusing(FakeAgent::new("vm-session"), 1, StatusCode::BAD_GATEWAY).await?.url;
     let endpoint = json!({ "url": url, "headers": { "X-aws-proxy-auth": "token" } }).to_string();
     let script = "test \"$1\" = instance-0 && printf '%s' \"$2\"";
     let acp = ["sh", "-c", script, "sh", "${ID}", &endpoint].map(str::to_owned).to_vec();
@@ -129,22 +127,23 @@ async fn a_thread_on_a_remote_launches_an_instance_and_reaches_its_agent_where_t
     let connector = AgentConnector::new(Arc::new(remotes.clone()), Arc::new(ProcessTransport));
     let mut target = SessionTarget::remote(&remote, None);
 
-    let launched = connector.launch(&target).await.unwrap();
+    let launched = connector.launch(&target).await?;
     target = SessionTarget::Remote { remote, instance: launched.clone() };
-    let (session, _) = connector.connect(&target, Opening::default()).await.unwrap().into_core();
+    let (session, _) = connector.connect(&target, Opening::default()).await?.into_core();
 
     assert_eq!(launched.as_deref(), Some("instance-0"));
     assert_eq!(remotes.state_of("patchwave", "instance-0"), Some(InstanceState::Running));
     assert_eq!(session.session_response.session_id, SessionId::new("vm-session"));
     assert_eq!(session.working_dir, PathBuf::from("/vm/patchwave"), "the agent works in the remote's `acp.cwd`");
     assert_eq!(session.workspace_access, WorkspaceAccess::Remote, "`acp.cwd` is not a path on this machine");
-    assert_eq!(connector.launch(&target).await.unwrap(), None, "a launched instance is reused");
-    assert!(connector.review_override(&target).await.unwrap().is_none(), "the agent diffs its own working tree");
+    assert_eq!(connector.launch(&target).await?, None, "a launched instance is reused");
+    assert!(connector.review_override(&target).await?.is_none(), "the agent diffs its own working tree");
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_static_remotes_agent_runs_over_stdio_in_the_remotes_directory_without_launching() {
-    let dir = tempfile::tempdir().unwrap();
+async fn a_static_remotes_agent_runs_over_stdio_in_the_remotes_directory_without_launching() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
     let remotes = FakeRemotes::default();
     let remote = RemoteSpec {
         dir: Some(dir.path().to_owned()),
@@ -154,8 +153,8 @@ async fn a_static_remotes_agent_runs_over_stdio_in_the_remotes_directory_without
     let connector = AgentConnector::new(Arc::new(remotes.clone()), Arc::new(ProcessTransport));
     let target = SessionTarget::remote(&remote, None);
 
-    let launched = connector.launch(&target).await.unwrap();
-    let (session, _runtime) = connector.connect(&target, Opening::default()).await.unwrap().into_core();
+    let launched = connector.launch(&target).await?;
+    let (session, _runtime) = connector.connect(&target, Opening::default()).await?.into_core();
 
     assert_eq!(launched, None, "a static remote's one instance is always running");
     assert_eq!(target.instance(), Some("devbox"));
@@ -163,15 +162,7 @@ async fn a_static_remotes_agent_runs_over_stdio_in_the_remotes_directory_without
     assert_eq!(session.session_response.session_id, SessionId::new("local-session"));
     assert_eq!(session.workspace_access, WorkspaceAccess::Remote, "`acp.cwd` is not a path on this machine");
     assert!(dir.path().join(FAKE_AGENT_LOCK_FILE).exists(), "the agent started in the remote's directory");
-}
-
-#[test]
-fn a_thread_on_a_remote_has_no_local_directory_to_mention_files_from() {
-    let remote = launching_remote("patchwave", "/patchwave");
-
-    let target = SessionTarget::remote(&remote, Some("instance-0".to_owned()));
-
-    assert_eq!(target.cwd(), None);
+    Ok(())
 }
 
 #[tokio::test]
@@ -199,21 +190,22 @@ async fn invalid_runtime_output_is_not_treated_as_an_acp_target() {
 }
 
 #[tokio::test]
-async fn a_thread_on_a_remote_cannot_connect_before_its_instance_is_launched() {
+async fn a_thread_on_a_remote_cannot_connect_before_its_instance_is_launched() -> Result<(), TestError> {
     let remote = launching_remote("patchwave", "/patchwave");
 
     let error = AgentConnector::new(Arc::new(FakeRemotes::default()), Arc::new(ProcessTransport))
         .connect(&SessionTarget::remote(&remote, None), Opening::default())
         .await
         .err()
-        .unwrap();
+        .ok_or(TestError::Missing("failure"))?;
 
     assert!(matches!(error, ConnectError::NotLaunched), "{error}");
+    Ok(())
 }
 
 #[tokio::test]
-async fn an_agents_diff_is_reviewed_wherever_its_endpoint_command_says() {
-    let workspace = tempfile::tempdir().unwrap();
+async fn an_agents_diff_is_reviewed_wherever_its_endpoint_command_says() -> Result<(), TestError> {
+    let workspace = tempfile::tempdir()?;
     let printed = json!({ "url": "ws://vm:7331/ws", "headers": { "Authorization": "Bearer minted" } }).to_string();
     let agent = define_agent(
         workspace.path(),
@@ -223,29 +215,32 @@ async fn an_agents_diff_is_reviewed_wherever_its_endpoint_command_says() {
             "command": "claude-code-acp",
             "diff": { "endpoint": { "command": "printf", "args": ["%s", printed] } },
         }),
-    );
+    )?;
 
-    let source = connector().review_override(&target(workspace.path(), agent)).await.unwrap();
+    let source = connector().review_override(&SessionTarget::Agent(agent)).await?;
 
     assert_websocket(source, "ws://vm:7331/ws", &[("authorization", "Bearer minted")]);
+    Ok(())
 }
 
 #[tokio::test]
-async fn an_agent_without_a_diff_endpoint_has_no_review_source_of_its_own() {
-    let workspace = tempfile::tempdir().unwrap();
-    let agent = define_agent(workspace.path(), "claude", &json!({ "type": "stdio", "command": "claude-code-acp" }));
+async fn an_agent_without_a_diff_endpoint_has_no_review_source_of_its_own() -> Result<(), TestError> {
+    let workspace = tempfile::tempdir()?;
+    let agent = define_agent(workspace.path(), "claude", &json!({ "type": "stdio", "command": "claude-code-acp" }))?;
 
-    assert!(connector().review_override(&target(workspace.path(), agent)).await.unwrap().is_none());
+    assert!(connector().review_override(&SessionTarget::Agent(agent)).await?.is_none());
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_remotes_diff_is_reviewed_over_the_stdio_of_its_diff_command_on_the_threads_instance() {
+async fn a_remotes_diff_is_reviewed_over_the_stdio_of_its_diff_command_on_the_threads_instance() -> Result<(), TestError>
+{
     let remote = RemoteSpec {
         diff: Some(Channel::Stdio(words(&["remote", "exec", "${ID}", "clankerdiff", "serve", "--stdio"]))),
         ..launching_remote("docker", "/docker")
     };
 
-    let source = connector().review_override(&SessionTarget::remote(&remote, Some("c1".to_owned()))).await.unwrap();
+    let source = connector().review_override(&SessionTarget::remote(&remote, Some("c1".to_owned()))).await?;
 
     let Some(ReviewOverride::Stdio(Invocation { program, args, dir, .. })) = source else {
         panic!("a stdio review: {source:?}")
@@ -253,26 +248,28 @@ async fn a_remotes_diff_is_reviewed_over_the_stdio_of_its_diff_command_on_the_th
     assert_eq!(program, "remote");
     assert_eq!(args, ["exec", "c1", "clankerdiff", "serve", "--stdio"]);
     assert_eq!(dir, PathBuf::from("/docker"), "the command runs in the remote's directory");
+    Ok(())
 }
 
 #[tokio::test]
-async fn a_remotes_diff_is_reviewed_wherever_its_websocket_command_says() {
-    let dir = tempfile::tempdir().unwrap();
+async fn a_remotes_diff_is_reviewed_wherever_its_websocket_command_says() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
     let printed = json!({ "url": "ws://vm:7331/ws" }).to_string();
     let remote = RemoteSpec {
         diff: Some(Channel::Websocket(words(&["printf", "%s", &printed]))),
         ..launching_remote("patchwave", dir.path())
     };
 
-    let source = connector().review_override(&SessionTarget::remote(&remote, Some("vm-1".to_owned()))).await.unwrap();
+    let source = connector().review_override(&SessionTarget::remote(&remote, Some("vm-1".to_owned()))).await?;
 
     assert_websocket(source, "ws://vm:7331/ws", &[]);
+    Ok(())
 }
 
 #[tokio::test]
-async fn an_agent_that_cannot_be_reached_says_why() {
+async fn an_agent_that_cannot_be_reached_says_why() -> Result<(), TestError> {
     let refusing = |status| serve_websocket_refusing(FakeAgent::default(), usize::MAX, status);
-    let (down, occupied) = (refusing(StatusCode::BAD_GATEWAY).await.url, refusing(StatusCode::CONFLICT).await.url);
+    let (down, occupied) = (refusing(StatusCode::BAD_GATEWAY).await?.url, refusing(StatusCode::CONFLICT).await?.url);
     let failing_endpoint =
         json!({ "command": "sh", "args": ["-c", "echo starting >&2; echo 'no credentials' >&2; exit 3"] });
     let cases: [(serde_json::Value, IsExpected); 6] = [
@@ -298,33 +295,21 @@ async fn an_agent_that_cannot_be_reached_says_why() {
     ];
 
     for (config, expected) in cases {
-        let workspace = tempfile::tempdir().unwrap();
-        let target = target(workspace.path(), define_agent(workspace.path(), "agent", &config));
-        let error = connector().connect(&target, Opening::default()).await.err().unwrap();
+        let workspace = tempfile::tempdir()?;
+        let target = SessionTarget::Agent(define_agent(workspace.path(), "agent", &config)?);
+        let error =
+            connector().connect(&target, Opening::default()).await.err().ok_or(TestError::Missing("failure"))?;
         assert!(expected(&error), "{config}: {error}");
     }
+    Ok(())
 }
 
 type IsExpected = fn(&ConnectError) -> bool;
 
-#[derive(Debug, thiserror::Error)]
-enum TestError {
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    #[error(transparent)]
-    Connect(#[from] ConnectError),
-    #[error(transparent)]
-    MissingRequest(#[from] TryRecvError),
-}
-
-fn target(cwd: &Path, agent: AgentProfile) -> SessionTarget {
-    SessionTarget::agent(cwd.into(), agent)
-}
-
 fn assert_websocket(source: Option<ReviewOverride>, expected: &str, expected_headers: &[(&str, &str)]) {
     let Some(ReviewOverride::WebSocket { url, headers }) = source else { panic!("a WebSocket review: {source:?}") };
-    let headers: Vec<_> =
-        headers.iter().map(|header| (header.name().as_str(), header.value().to_str().unwrap())).collect();
+    let expected_headers: Vec<_> = expected_headers.iter().map(|(name, value)| (*name, value.as_bytes())).collect();
+    let headers: Vec<_> = headers.iter().map(|header| (header.name().as_str(), header.value().as_bytes())).collect();
     assert_eq!(url, expected);
     assert_eq!(headers, expected_headers);
 }

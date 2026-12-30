@@ -1,5 +1,5 @@
 use crate::support::Edges;
-use crate::support::{replying, texts};
+use crate::support::{TestError, replying, texts};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::testing::{
     FakeAgent, FakeAgentRequests, QueuedTurns, mode_select, model_select, plan, select, thought_level_select,
@@ -10,7 +10,6 @@ use foxfire_desktop::threads::{Thread, ThreadStatus};
 use foxfire_desktop::ui::tokens::{ROW_HEIGHT, Space};
 use rouge::core::Rect;
 use rouge::core::access::Role;
-use rouge::core::testing::TestError;
 
 #[test]
 fn up_and_down_walk_the_prompts_sent_before() {
@@ -109,7 +108,7 @@ fn an_at_mention_sends_the_file_with_the_prompt() {
     assert!(harness.shows("composer-text", "explain @src/lib.rs "));
     harness.press("enter");
 
-    let prompt = harness.next(&mut requests.prompt);
+    let prompt = harness.next(requests.received::<acp::PromptRequest>());
     let sent = format!("{:?}", prompt.prompt);
     assert!(sent.contains("explain @src/lib.rs"), "the prompt names the file: {sent}");
     assert!(sent.contains("pub fn answer() -> u32 { 42 }"), "the prompt carries the file: {sent}");
@@ -122,9 +121,8 @@ fn a_prompt_suggestion_offered_under_an_empty_composer_sends_itself() -> Result<
     let suggestion = acp::PromptSuggestion::new(vec!["Run the tests".into()]);
     let update = acp::SessionUpdate::PromptSuggestionsUpdate(acp::PromptSuggestionsUpdate::new(vec![suggestion]));
     harness
-        .wait_for(|| requests.try_connection())
-        .send_notification(acp::UpdateSessionNotification::new("alpha-session", update))
-        .unwrap();
+        .wait_for(|_| requests.try_connection())
+        .send_notification(acp::UpdateSessionNotification::new("alpha-session", update))?;
     harness.run_until_painted("prompt-suggestion-0");
     assert!(harness.shows("prompt-suggestion-0", "Run the tests"));
 
@@ -134,20 +132,20 @@ fn a_prompt_suggestion_offered_under_an_empty_composer_sends_itself() -> Result<
     harness.run_until_painted("prompt-suggestion-0");
     harness.click("prompt-suggestion-0")?;
 
-    let prompt = harness.next(&mut requests.prompt);
+    let prompt = harness.next(requests.received::<acp::PromptRequest>());
     assert_eq!(prompt.prompt, [acp::ContentBlock::from("Run the tests")]);
     Ok(())
 }
 
 #[test]
-fn the_option_shows_the_model_the_agent_switched_to() {
+fn the_option_shows_the_model_the_agent_switched_to() -> Result<(), TestError> {
     let (agent, mut requests) = agent_with_models(&["fast", "slow"], "fast");
     let (mut harness, thread) = DesktopHarness::alpha(agent);
     assert!(harness.shows("config-model-value", "fast"));
 
-    harness.click("config-model").unwrap();
-    harness.click("config-model-picker-model-slow").unwrap();
-    harness.next(&mut requests.config);
+    harness.click("config-model")?;
+    harness.click("config-model-picker-model-slow")?;
+    harness.next(requests.received::<acp::SetSessionConfigOptionRequest>());
     harness.run_until(|_| {
         thread
             .with_connected_core(|core| {
@@ -159,6 +157,7 @@ fn the_option_shows_the_model_the_agent_switched_to() {
     });
 
     assert!(harness.shows("config-model-value", "slow"));
+    Ok(())
 }
 
 #[test]
@@ -189,8 +188,7 @@ fn the_sessions_options_sit_in_the_status_row_under_the_composer_in_the_chat_alo
 
     let turn = harness.start_turn(thread, &mut requests, "hi");
     turn.update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(50_000_u64).size(200_000_u64)));
-    turn.end(acp::StopReason::EndTurn);
-    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+    harness.finish_turn(thread, &turn);
 
     assert!(harness.bounds("new-thread-heading").is_none(), "the composer has docked");
     assert_options_lead_the_status_row(&mut harness);
@@ -204,7 +202,7 @@ fn the_sessions_options_sit_in_the_status_row_under_the_composer_in_the_chat_alo
 
 #[test]
 fn a_new_threads_footer_moves_whole_controls_to_the_next_line() {
-    let (mut harness, _) = DesktopHarnessBuilder::default().agent("/alpha", long_options()).start("/alpha");
+    let (mut harness, _) = DesktopHarness::alpha(long_options());
     let controls = ["config-mode", "config-model", "config-reasoning_effort", "past-sessions-toggle"];
     for width in FOOTER_WIDTHS {
         harness.resize(width, 700.0);
@@ -242,8 +240,7 @@ fn a_running_threads_footer_keeps_its_status_clear_of_its_options() {
 #[test]
 fn the_last_turns_time_is_whole_and_level_with_the_meter() {
     let (mut harness, thread, turn) = running_with_long_options();
-    turn.end(acp::StopReason::EndTurn);
-    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+    harness.finish_turn(thread, &turn);
     let whole = harness.bounds("last-turn").expect("painted").size;
     for width in FOOTER_WIDTHS {
         harness.resize(width, 700.0);
@@ -273,7 +270,7 @@ fn an_open_footer_panel_survives_the_footer_reflowing() -> Result<(), TestError>
 fn an_option_wider_than_the_footer_is_cut_short() {
     let long = "A model whose name goes on for far longer than any composer could ever be wide ".repeat(4);
     let agent = offering(vec![model_select("long", &[("long", &long)])]);
-    let (mut harness, _) = DesktopHarnessBuilder::default().agent("/alpha", agent).start("/alpha");
+    let (mut harness, _) = DesktopHarness::alpha(agent);
     for width in FOOTER_WIDTHS {
         harness.resize(width, 700.0);
         assert_footer_holds(&mut harness, &["config-model", "past-sessions-toggle"]);
@@ -282,31 +279,33 @@ fn an_option_wider_than_the_footer_is_cut_short() {
 }
 
 #[test]
-fn the_model_picker_opens_on_the_current_model() {
+fn the_model_picker_opens_on_the_current_model() -> Result<(), TestError> {
     let (agent, mut requests) = agent_with_models(&["one", "two", "three"], "two");
     let (mut harness, _) = DesktopHarness::alpha(agent);
 
-    harness.click("config-model").unwrap();
+    harness.click("config-model")?;
     assert!(harness.bounds("picker-query").is_none(), "a short list needs no search");
     harness.press("down enter");
 
-    let request = harness.next(&mut requests.config);
+    let request = harness.next(requests.received::<acp::SetSessionConfigOptionRequest>());
     assert_eq!(format!("{:?}", request.value), format!("{:?}", acp::SessionConfigOptionValue::from("model-three")));
+    Ok(())
 }
 
 #[test]
-fn a_long_list_of_models_is_searchable_and_scrolls_inside_the_window() {
+fn a_long_list_of_models_is_searchable_and_scrolls_inside_the_window() -> Result<(), TestError> {
     let names: Vec<String> = (0..80).map(|n| format!("m{n}")).collect();
     let (agent, _requests) = agent_with_models(&names.iter().map(String::as_str).collect::<Vec<_>>(), "m0");
     let (mut harness, _) =
         DesktopHarnessBuilder::default().agent("/alpha", agent).window_size(1000.0, 600.0).start("/alpha");
 
-    harness.click("config-model").unwrap();
+    harness.click("config-model")?;
 
     assert!(harness.bounds("picker-query").is_some());
     let picker = harness.bounds("config-model-picker").expect("the picker opens");
     assert!(picker.top() >= 0.0, "the picker starts inside the window");
     assert!(picker.bottom() <= 600.0, "the list scrolls instead of growing past the window");
+    Ok(())
 }
 
 #[test]
@@ -317,10 +316,9 @@ fn the_context_meter_shows_once_the_agent_reports_usage() -> Result<(), TestErro
 
     let turn = harness.start_turn(thread, &mut requests, "hi");
     turn.update(usage(50_000));
-    turn.end(acp::StopReason::EndTurn);
-    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+    harness.finish_turn(thread, &turn);
 
-    let (meter, composer) = (harness.bounds("context-meter").unwrap(), harness.bounds("composer").unwrap());
+    let (meter, composer) = (harness.ui().rect_of("context-meter")?, harness.ui().rect_of("composer")?);
     assert!(meter.top() >= composer.bottom(), "the meter is on the bar below the composer");
     let cells = harness.ui().access_node(Role::ProgressIndicator, "Context used")?;
     assert_eq!(cells.numeric_value, Some(0.25));
@@ -335,9 +333,7 @@ fn the_context_meter_shows_once_the_agent_reports_usage() -> Result<(), TestErro
 
 #[test]
 fn the_context_meter_shows_the_sessions_cost_beside_its_cells_and_follows_both_while_open() -> Result<(), TestError> {
-    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, thread) = DesktopHarness::alpha(agent);
-    let turn = harness.start_turn(thread, &mut requests, "hi");
+    let (mut harness, _, turn, _) = DesktopHarness::running("hi");
 
     turn.update(acp::SessionUpdate::UsageUpdate(
         acp::UsageUpdate::new().used(94_000_u64).size(200_000_u64).cost(acp::Cost::new(2.47, "USD")),
@@ -357,9 +353,7 @@ fn the_context_meter_shows_the_sessions_cost_beside_its_cells_and_follows_both_w
 
 #[test]
 fn a_window_of_unknown_size_shows_only_the_tokens_used() -> Result<(), TestError> {
-    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, thread) = DesktopHarness::alpha(agent);
-    let turn = harness.start_turn(thread, &mut requests, "hi");
+    let (mut harness, _, turn, _) = DesktopHarness::running("hi");
 
     turn.update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(12_000_u64).size(0_u64)));
     harness.run_until_painted("context-meter");
@@ -371,7 +365,7 @@ fn a_window_of_unknown_size_shows_only_the_tokens_used() -> Result<(), TestError
 }
 
 #[test]
-fn a_prompt_the_agent_has_not_taken_up_shows_as_queued() {
+fn a_prompt_the_agent_has_not_taken_up_shows_as_queued() -> Result<(), TestError> {
     let (agent, mut requests) = FakeAgent::new("alpha-session").hold::<acp::PromptRequest>().capture();
     let (mut harness, thread) = DesktopHarness::alpha(agent);
 
@@ -380,9 +374,10 @@ fn a_prompt_the_agent_has_not_taken_up_shows_as_queued() {
     let (_, responder) = harness.next(requests.held::<acp::PromptRequest>());
     assert!(harness.bounds("queued-prompts").is_some());
 
-    responder.respond(acp::PromptResponse::new("user-message")).unwrap();
+    responder.respond(acp::PromptResponse::new("user-message"))?;
     harness.run_until(|_| thread.with_core(|core| core.queued_prompts().is_empty()).unwrap_or(false));
     assert!(harness.bounds("queued-prompts").is_none());
+    Ok(())
 }
 
 #[test]
@@ -458,7 +453,7 @@ fn long_options() -> FakeAgent {
 
 fn running_with_long_options() -> (DesktopHarness, Thread, QueuedTurns) {
     let (agent, mut requests) = long_options().capture();
-    let (mut harness, thread) = DesktopHarnessBuilder::default().agent("/alpha", agent).start("/alpha");
+    let (mut harness, thread) = DesktopHarness::alpha(agent);
     let turn = harness.start_turn(thread, &mut requests, "hi");
     let step = "Thread trailing-comma tolerance through every list-like production in the grammar";
     turn.update(plan(
@@ -512,19 +507,20 @@ fn assert_options_lead_the_status_row(harness: &mut DesktopHarness) {
 }
 
 #[test]
-fn a_keystroke_repaints_only_the_composer_and_redraws_a_sliver_of_the_window() {
+fn a_keystroke_repaints_only_the_composer_and_redraws_a_sliver_of_the_window() -> Result<(), TestError> {
     let (mut harness, thread) = DesktopHarness::alpha(replying("alpha-session", "ok"));
     harness.send(thread, "first");
     harness.type_text("draft");
     let ui = harness.ui();
-    ui.draw().unwrap();
+    ui.draw()?;
     let before = ui.stats();
 
     ui.type_text("x");
     let work = ui.stats() - before;
-    let frame = ui.draw().unwrap();
+    let frame = ui.draw()?;
 
     assert_eq!(work.relayouts, 0);
     assert_eq!(work.layer_paints, 1, "only the composer's layer is repainted");
     assert!(frame.damaged < 50_000, "redrew {} pixels, not a sliver of the 1280×840 window", frame.damaged);
+    Ok(())
 }

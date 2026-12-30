@@ -62,6 +62,23 @@ fn a_finished_turn_only_refreshes_previously_requested_profiles() {
 }
 
 #[test]
+fn an_agent_still_listing_its_sessions_is_not_asked_again() {
+    let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
+    let (history, alpha, beta) = (harness.history(), agent(&harness, "/alpha"), agent(&harness, "/beta"));
+    harness.sessions().hold();
+    history.list(std::slice::from_ref(&alpha));
+
+    // Agents are asked in order, so a second request to alpha would be recorded before beta's.
+    history.list(&[alpha.clone(), beta.clone()]);
+    harness.run_until(|harness| harness.sessions().asked().iter().any(|(_, root)| root == Path::new("/beta")));
+    harness.sessions().release();
+    harness.run_until(|_| [&alpha, &beta].iter().all(|agent| history.listing(agent) == Some(Listing::Listed)));
+
+    let asked: Vec<_> = harness.sessions().asked().into_iter().map(|(_, root)| root).collect();
+    assert_eq!(asked, [PathBuf::from("/alpha"), PathBuf::from("/beta")]);
+}
+
+#[test]
 fn git_roots_are_the_nearest_checkout_or_the_original_directory() -> TestResult {
     let dir = tempfile::tempdir()?;
     let repo = dir.path().join("repo");

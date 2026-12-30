@@ -1,3 +1,4 @@
+use crate::support::TestError;
 use agent_client_protocol::v2::schema::SessionId;
 use foxfire_desktop::registry::{Registry, STATE_FILE, State, saved_in};
 use foxfire_desktop::sessions::SessionKey;
@@ -10,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 #[test]
-fn undoing_every_change_to_a_thread_forgets_it() {
-    let dir = tempfile::tempdir().unwrap();
+fn undoing_every_change_to_a_thread_forgets_it() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
     let session = SessionKey::new("agent", &SessionId::new("session"));
 
     let title = with_registry(dir.path(), |registry| {
@@ -28,13 +29,14 @@ fn undoing_every_change_to_a_thread_forgets_it() {
     });
 
     assert_eq!(title, "derived");
-    assert!(!fs::read_to_string(dir.path().join(STATE_FILE)).unwrap().contains("session"));
+    assert!(!fs::read_to_string(dir.path().join(STATE_FILE))?.contains("session"));
+    Ok(())
 }
 
 #[test]
-fn a_corrupt_state_file_loads_as_nothing_remembered_and_is_replaced_by_the_next_save() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join(STATE_FILE), "{ not json").unwrap();
+fn a_corrupt_state_file_loads_as_nothing_remembered_and_is_replaced_by_the_next_save() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join(STATE_FILE), "{ not json")?;
 
     let loaded = with_registry(dir.path(), |registry| {
         let loaded = registry.get();
@@ -44,15 +46,17 @@ fn a_corrupt_state_file_loads_as_nothing_remembered_and_is_replaced_by_the_next_
 
     assert_eq!(loaded, State::default());
     assert_eq!(with_registry(dir.path(), |registry| registry.get().projects), [PathBuf::from("/alpha")]);
+    Ok(())
 }
 
 #[test]
-fn a_missing_state_file_loads_as_nothing_remembered() {
-    let dir = tempfile::tempdir().unwrap();
+fn a_missing_state_file_loads_as_nothing_remembered() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
 
     let loaded = with_registry(&dir.path().join("not-created-yet"), |registry| registry.get());
 
     assert_eq!(loaded, State::default());
+    Ok(())
 }
 
 /// Runs `test` against a registry saved in `dir`, then closes the window so everything is written.

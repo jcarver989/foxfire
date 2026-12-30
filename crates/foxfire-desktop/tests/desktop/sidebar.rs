@@ -34,29 +34,20 @@ fn opening_a_thread_in_a_project_adds_the_project_to_the_sidebar() {
 }
 
 #[test]
-fn removing_a_project_hides_it() {
+fn a_removed_project_is_hidden_and_can_be_put_back_from_its_toast() -> TestResult {
     let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
-
-    harness.hover_and_click("project-alpha-actions").unwrap();
-    harness.click("menu-remove-project").unwrap();
-
+    harness.hover_and_click("project-alpha-actions")?;
+    harness.click("menu-remove-project")?;
     assert!(harness.bounds("project-alpha").is_none());
     assert!(harness.bounds("project-beta").is_some());
     assert_eq!(harness.projects(), [PathBuf::from("/beta")]);
-}
 
-#[test]
-fn a_removed_project_can_be_put_back_from_its_toast() {
-    let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
-    harness.hover_and_click("project-alpha-actions").unwrap();
-    harness.click("menu-remove-project").unwrap();
-    assert!(harness.bounds("project-alpha").is_none());
-
-    harness.click("toast-0-action").unwrap();
+    harness.click("toast-0-action")?;
 
     assert!(harness.bounds("project-alpha").is_some());
     assert_eq!(harness.projects(), [PathBuf::from("/alpha"), PathBuf::from("/beta")]);
     assert!(harness.bounds("toast-0").is_none(), "undoing dismisses the toast");
+    Ok(())
 }
 
 #[test]
@@ -72,77 +63,82 @@ fn undoing_a_removal_keeps_subsequent_reorders() -> TestResult {
 }
 
 #[test]
-fn a_rows_archive_button_stops_its_thread_and_removes_it_from_the_sidebar() {
+fn a_rows_archive_button_stops_its_thread_and_removes_it_from_the_sidebar() -> TestResult {
     let (mut harness, _) = DesktopHarness::alpha(replying("alpha-session", "hello"));
 
-    harness.hover("thread-row-0").unwrap();
-    harness.click("thread-row-0-archive").unwrap();
+    harness.hover("thread-row-0")?;
+    harness.click("thread-row-0-archive")?;
 
     harness.run_until(|harness| harness.connector().live_agents("/alpha") == 0);
     assert!(harness.bounds("thread-row-0").is_none());
+    Ok(())
 }
 
 #[test]
-fn adding_a_picked_folder_lists_it() {
+fn adding_a_picked_folder_lists_it() -> TestResult {
     let mut harness = DesktopHarnessBuilder::default()
         .session("beta-session", "/beta", "2026-01-02T00:00:00Z", "prompt")
         .project("/alpha")
         .build();
 
-    harness.click("add-project").unwrap();
+    harness.click("add-project")?;
     let prompt = harness.platform().answer_path_prompt(Some(vec![PathBuf::from("/beta")]));
 
     assert!(prompt.is_some_and(|prompt| prompt.directories && !prompt.multiple));
     harness.run_until_painted("project-beta");
     assert!(harness.sessions().asked().is_empty(), "an added project's agents are not asked for sessions");
+    Ok(())
 }
 
 #[test]
-fn a_project_folds_its_rows_away_and_back() {
+fn a_project_folds_its_rows_away_and_back() -> TestResult {
     let (mut harness, _) = DesktopHarness::alpha(replying("alpha-session", "hello"));
     assert!(harness.bounds("thread-row-0").is_some(), "a project starts expanded");
 
-    harness.click("project-alpha").unwrap();
+    harness.click("project-alpha")?;
     assert!(harness.bounds("thread-row-0").is_none());
 
-    harness.click("project-alpha").unwrap();
+    harness.click("project-alpha")?;
     assert!(harness.bounds("thread-row-0").is_some());
+    Ok(())
 }
 
 #[test]
-fn a_projects_plus_starts_a_selected_thread_under_it() {
+fn a_projects_plus_starts_a_selected_thread_under_it() -> TestResult {
     let mut harness =
         DesktopHarnessBuilder::default().agent("/alpha", replying("alpha-session", "hello")).project("/beta").build();
 
-    harness.hover_and_click("project-alpha-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread")?;
 
     let thread = harness.connected_thread();
     assert_eq!(thread.target().cwd().map(Path::to_path_buf), Some("/alpha".into()));
     let [project, live, next] =
         ["project-alpha", "thread-row-0", "project-beta"].map(|id| harness.bounds(id).expect("painted"));
     assert!(project.top() < live.top() && live.top() < next.top());
+    Ok(())
 }
 
 #[test]
-fn clicking_a_live_row_selects_its_thread() {
+fn clicking_a_live_row_selects_its_thread() -> TestResult {
     let mut harness = alpha_and_beta();
-    harness.hover_and_click("project-alpha-new-thread").unwrap();
-    harness.hover_and_click("project-beta-new-thread").unwrap();
+    harness.hover_and_click("project-alpha-new-thread")?;
+    harness.hover_and_click("project-beta-new-thread")?;
     assert_eq!(selected_cwd(&harness), Path::new("/beta"));
 
-    harness.click("thread-row-0").unwrap();
+    harness.click("thread-row-0")?;
 
     assert_eq!(selected_cwd(&harness), Path::new("/alpha"));
+    Ok(())
 }
 
 #[test]
-fn the_new_thread_shortcut_starts_a_thread_in_the_selected_threads_project() {
+fn the_new_thread_shortcut_starts_a_thread_in_the_selected_threads_project() -> TestResult {
     let mut harness = DesktopHarnessBuilder::default()
         .agent("/alpha", replying("alpha-session", "hello"))
         .agent("/beta", replying("beta-session", "hello"))
         .agent("/beta", replying("second-beta-session", "hello"))
         .build();
-    harness.hover_and_click("project-beta-new-thread").unwrap();
+    harness.hover_and_click("project-beta-new-thread")?;
 
     harness.press("secondary-n");
 
@@ -150,6 +146,7 @@ fn the_new_thread_shortcut_starts_a_thread_in_the_selected_threads_project() {
     let cwds: Vec<Option<PathBuf>> =
         threads.threads().iter().map(|t| t.target().cwd().map(Path::to_path_buf)).collect();
     assert_eq!(cwds, [Some("/beta".into()), Some("/beta".into())]);
+    Ok(())
 }
 
 #[test]

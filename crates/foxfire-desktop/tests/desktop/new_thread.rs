@@ -1,4 +1,4 @@
-use crate::support::{Edges, replying};
+use crate::support::{Edges, TestError, replying};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
@@ -29,7 +29,8 @@ fn the_first_prompt_docks_the_composer_and_clears_the_heading_and_fire() {
 }
 
 #[test]
-fn a_connecting_thread_already_asks_what_to_build_and_keeps_its_composer_in_place_once_connected() {
+fn a_connecting_thread_already_asks_what_to_build_and_keeps_its_composer_in_place_once_connected()
+-> Result<(), TestError> {
     let (agent, mut requests) = FakeAgent::new("alpha-session").hold::<acp::NewSessionRequest>().capture();
     let mut harness = DesktopHarnessBuilder::default().agent("/alpha", agent).build();
     let thread = harness.new_thread("/alpha");
@@ -40,11 +41,12 @@ fn a_connecting_thread_already_asks_what_to_build_and_keeps_its_composer_in_plac
     assert!(harness.shows("new-thread-connecting", "Connecting…"));
     let connecting = harness.bounds("composer").expect("the composer is painted");
 
-    responder.respond(acp::NewSessionResponse::new("alpha-session")).unwrap();
+    responder.respond(acp::NewSessionResponse::new("alpha-session"))?;
     harness.run_until(|_| thread.status() == ThreadStatus::Idle);
 
     assert!(harness.bounds("new-thread-connecting").is_none(), "the connecting message clears");
     assert_eq!(harness.bounds("composer"), Some(connecting), "the composer stays where it was");
+    Ok(())
 }
 
 #[test]

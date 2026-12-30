@@ -1,21 +1,23 @@
 use foxfire_desktop::ui::{ActivityMotion, kindling};
+use rouge::core::testing::TestError;
 use rouge::core::testing::TestUi;
 use rouge::core::{Motion, Rect, Styled, div, motion};
 use rouge::reactive::{Entered, Runtime};
 use rouge_widgets::testing::component_test;
 
 #[test]
-fn reduced_motion_shows_the_burning_composer_without_a_clock() {
+fn reduced_motion_shows_the_burning_composer_without_a_clock() -> Result<(), TestError> {
     let mut scene = SceneBuilder::default().reduced(true).build();
     scene.ui.advance(0.0);
-    let before = scene.ui.render().unwrap().pixels;
+    let before = scene.ui.render()?.pixels;
 
     scene.ui.advance(0.0);
     scene.ui.advance_frames(60);
 
     assert!(!scene.ui.is_animating());
-    assert_eq!(scene.ui.render().unwrap().pixels, before);
+    assert_eq!(scene.ui.render()?.pixels, before);
     assert_eq!(scene.reveal.get(), 1.0, "the composer is shown at once");
+    Ok(())
 }
 
 #[test]
