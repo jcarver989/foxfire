@@ -1,6 +1,8 @@
 //! Independent, revision-pinned views of a workspace review.
 
+use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 use crate::files::RepoPath;
 use foxfire_runtime::block;
@@ -53,6 +55,49 @@ pub struct DocumentRevision(u64);
 pub struct DiffState {
     pub base: BaseSelection,
     pub view: DiffView,
+    /// Latest immutable renderer model, only populated for live reviews.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<serde_json::Value>")]
+    pub live: Option<LiveState>,
+}
+
+/// A publication preserves Clankerdiff's shared document and file identities.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LiveState(pub Arc<ClientState>);
+
+impl PartialEq for LiveState {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for LiveState {}
+
+/// Only the embedded host may perform Git writes.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LiveRequest {
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+    #[serde(skip)]
+    embedded: bool,
+    #[schemars(with = "serde_json::Value")]
+    event: Option<DiffReviewEvent>,
+}
+
+#[cfg(feature = "client")]
+impl LiveRequest {
+    pub(crate) fn new(event: Option<DiffReviewEvent>) -> Self {
+        Self {
+            #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+            embedded: true,
+            event,
+        }
+    }
+}
+
+/// Result of a live review command, retaining the renderer's lookup token.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum LiveReply {
+    Action(#[schemars(with = "serde_json::Value")] Result<(), ClientError>),
+    Lookup(#[schemars(with = "serde_json::Value")] LookupReply),
 }
 
 /// Only the ready state permits document reads.
@@ -101,9 +146,11 @@ pub enum DiffError {
     Busy,
 }
 
-/// Inspect changes without mutating the repository.
+/// Inspect patches or drive an embedded Git review.
 #[block(name = "foxfire.diff", version = 1, config = DiffConfig, state = DiffState)]
 pub trait Diff {
+    /// Start or interact with this instance's embedded review.
+    fn review(request: LiveRequest) -> Result<LiveReply, DiffError>;
     /// Accept a selection; watch the view for completion.
     fn open(path: RepoPath, line: u32, side: Side) -> Result<(), DiffError>;
     /// Switch comparisons and reload any selection.

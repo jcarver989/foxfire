@@ -1,9 +1,13 @@
 use super::{
     BaseSelection, ChangedFilesPage, Diff, DiffConfig, DiffError, DiffState, DiffTarget, DiffView, DocumentPage,
-    DocumentRevision, RepoPath, Side,
+    DocumentRevision, LiveReply, LiveRequest, LiveState, RepoPath, Side,
+};
+use clankerdiff_client::{
+    ClientError, ClientOptions, ClientState, ClientSubscription, ConnectionState, DiffClient, DiffReviewEvent,
 };
 use clankerdiff_core::{BaseSelection as GitBase, DiffDocument, DiffScope, FileDiff, PatchLineKind, ReviewTarget};
 use clankerdiff_git::{GitError, GitRepository, ReviewStack};
+use clankerdiff_server::{DiffServer, ServerOptions};
 use foxfire_runtime::{Context, Definition, Factory, Instance, RuntimeError, block_impl};
 use std::fmt::Write;
 use std::num::NonZeroU32;
@@ -68,8 +72,7 @@ impl Repository {
         repo.snapshot(target).await.map_err(|_| DiffError::LoadFailed)
     }
 
-    async fn patch(&self, base: &BaseSelection, path: &RepoPath) -> Result<String, DiffError> {
-        let snapshot = self.snapshot(base).await?;
+    fn patch(&self, snapshot: &DiffDocument, path: &RepoPath) -> Result<String, DiffError> {
         let file = snapshot
             .files
             .iter()
@@ -146,16 +149,36 @@ pub struct DiffActor {
     initial: BaseSelection,
     load: Option<(DocumentRevision, oneshot::Sender<()>)>,
     document: Option<(DocumentRevision, String)>,
+    live: Option<(DiffClient, DiffServer)>,
 }
 
 impl Instance for DiffActor {
     type Contract = Diff;
     fn initial_state(&self) -> DiffState {
-        DiffState { base: self.initial.clone(), view: DiffView::Empty }
+        DiffState { base: self.initial.clone(), view: DiffView::Empty, live: None }
     }
 }
 
 impl DiffActor {
+    fn follow(mut updates: ClientSubscription, cx: &mut Context<Self>) -> Result<(), DiffError> {
+        cx.spawn(async move { (updates.changed().await, updates) }, |actor, (result, updates), cx| {
+            let state = result
+                .and_then(|state| {
+                    Self::follow(updates, cx).map_err(|_| ClientError::Disconnected)?;
+                    Ok(state)
+                })
+                .unwrap_or_else(|error| {
+                    Arc::new(ClientState { connection: ConnectionState::Failed(error), ..ClientState::default() })
+                });
+            let changed = cx.state().live.as_ref().is_none_or(|old| !old.0.same_snapshot(&state));
+            cx.state_mut().live = Some(LiveState(state));
+            if changed {
+                let _ = actor.request(cx.state().view.target(), cx);
+            }
+        })
+        .map_err(|_| DiffError::Busy)
+    }
+
     fn request(&mut self, target: Option<DiffTarget>, cx: &mut Context<Self>) -> Result<(), DiffError> {
         let repository = self.repository.clone().ok_or(DiffError::Unavailable)?;
         let Some(target) = target else {
@@ -163,6 +186,19 @@ impl DiffActor {
         };
         // Reserve a unique generation even for a reopen. Only publish it on success.
         let revision = DocumentRevision(NEXT_DOCUMENT.fetch_add(1, Ordering::Relaxed));
+        // FileSelected must use the renderer's exact target, including a commit or branch.
+        if let Some(live) = &cx.state().live {
+            let result = live
+                .0
+                .snapshot
+                .as_deref()
+                .ok_or(DiffError::Unavailable)
+                .and_then(|snapshot| repository.patch(snapshot, &target.path));
+            self.load = None;
+            self.document = None;
+            self.install(revision, target, result, &mut cx.state_mut().view);
+            return Ok(());
+        }
         let (cancel, cancelled) = oneshot::channel();
         let path = target.path.clone();
         let comparison = cx.state().base.clone();
@@ -170,7 +206,7 @@ impl DiffActor {
             tokio::select! {
                 biased;
                 _ = cancelled => None,
-                result = repository.patch(&comparison, &path) => Some((revision, result)),
+                snapshot = repository.snapshot(&comparison) => Some((revision, snapshot.and_then(|doc| repository.patch(&doc, &path)))),
             }
         };
         cx.spawn(work, |actor, completion, cx| {
@@ -192,7 +228,16 @@ impl DiffActor {
             return;
         }
         let DiffView::Loading { target } = view else { return };
-        let target = target.clone();
+        self.install(document, target.clone(), result, view);
+    }
+
+    fn install(
+        &mut self,
+        document: DocumentRevision,
+        target: DiffTarget,
+        result: Result<String, DiffError>,
+        view: &mut DiffView,
+    ) {
         *view = match result {
             Ok(text) => {
                 self.document = Some((document, text));
@@ -214,6 +259,44 @@ impl DiffView {
 
 #[block_impl(super::Diff)]
 impl DiffActor {
+    async fn review(&mut self, request: LiveRequest, cx: &mut Context<Self>) -> Result<LiveReply, DiffError> {
+        if !request.embedded
+            && !matches!(
+                request.event,
+                None | Some(
+                    DiffReviewEvent::Lookup(_)
+                        | DiffReviewEvent::SetBase(_)
+                        | DiffReviewEvent::SetTarget(_)
+                        | DiffReviewEvent::Refresh
+                )
+            )
+        {
+            return Err(DiffError::Unavailable);
+        }
+        if let Some(event) = request.event {
+            let (client, _) = self.live.as_ref().ok_or(DiffError::Unavailable)?;
+            return Ok(match event {
+                DiffReviewEvent::Lookup(lookup) => LiveReply::Lookup(client.lookup(lookup).await),
+                event => LiveReply::Action(client.handle(event).await),
+            });
+        }
+        if self.live.is_none() {
+            // The live engine serves a whole repository, never widen a subtree grant.
+            let repo =
+                self.repository.as_ref().filter(|r| r.prefix.as_os_str().is_empty()).ok_or(DiffError::Unavailable)?;
+            let server =
+                DiffServer::open(repo.git.root(), ServerOptions::default()).await.map_err(|_| DiffError::LoadFailed)?;
+            let transport = server.connect().map_err(|_| DiffError::LoadFailed)?;
+            let client = DiffClient::from_transport(transport, ClientOptions::default())
+                .await
+                .map_err(|_| DiffError::LoadFailed)?;
+            Self::follow(client.subscribe(), cx)?;
+            cx.state_mut().live = Some(LiveState(client.state()));
+            self.live = Some((client, server));
+        }
+        Ok(LiveReply::Action(Ok(())))
+    }
+
     fn open(&mut self, path: RepoPath, line: u32, side: Side, cx: &mut Context<Self>) -> Result<(), DiffError> {
         let line = NonZeroU32::new(line).ok_or(DiffError::InvalidLine)?;
         self.request(Some(DiffTarget { path, line, side }), cx)

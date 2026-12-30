@@ -10,6 +10,8 @@ use thiserror::Error;
 mod native;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use native::builder;
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+pub(crate) use native::catalog;
 
 /// Workspace scope is supplied by the host, never by the caller.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

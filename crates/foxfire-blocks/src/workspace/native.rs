@@ -2,7 +2,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use foxfire_core::native::local_status;
-use foxfire_core::session_model::WorkspaceStatus;
+use foxfire_core::session_model::{WorkspaceStatus, initial_workspace_status};
 use foxfire_runtime::{Context, Factory, Instance, Runtime, RuntimeBuilder, RuntimeError, block_impl};
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
@@ -16,25 +16,32 @@ pub async fn builder(root: &Path) -> io::Result<RuntimeBuilder> {
     let path = root.clone();
     let fs = spawn_blocking(move || file_tree::WorkspaceFs::open(&path)).await.map_err(io::Error::other)??;
     let repository = diff::Repository::discover(&root).await;
-    let review_available = repository.is_some();
+    Ok(catalog(root, Some(repository.is_some()))
+        .register(file_tree::definition(fs))
+        .register(diff::definition(repository)))
+}
+
+/// An ACP session can name an unmounted directory. Never grant a substitute root.
+pub(crate) fn catalog(root: PathBuf, review_available: Option<bool>) -> RuntimeBuilder {
     let id = Uuid::new_v4();
     let workspace = Workspace::bind(Factory::new(move |_| WorkspaceActor::open(root.clone(), id, review_available)));
-    Ok(Runtime::builder()
-        .register(workspace)
-        .register(file_tree::definition(fs))
-        .register(diff::definition(repository))
-        .register(review::definition()))
+    Runtime::builder().register(workspace).register(review::definition())
 }
 
 struct WorkspaceActor {
-    root: PathBuf,
+    root: Option<PathBuf>,
     initial: WorkspaceState,
 }
 
 impl WorkspaceActor {
-    async fn open(root: PathBuf, id: Uuid, review_available: bool) -> Result<Self, RuntimeError> {
-        let WorkspaceStatus { display_dir, git_ref } =
-            status(&root).await.map_err(|e| RuntimeError::Factory(e.to_string()))?;
+    async fn open(root: PathBuf, id: Uuid, review_available: Option<bool>) -> Result<Self, RuntimeError> {
+        let WorkspaceStatus { display_dir, git_ref } = if review_available.is_some() {
+            status(&root).await.map_err(|e| RuntimeError::Factory(e.to_string()))?
+        } else {
+            initial_workspace_status(&root)
+        };
+        let root = review_available.map(|_| root);
+        let review_available = review_available.unwrap_or_default();
         let initial = WorkspaceState { workspace_id: id.to_string(), display_dir, git_ref, review_available };
         Ok(Self { root, initial })
     }
@@ -55,7 +62,8 @@ impl Instance for WorkspaceActor {
 #[block_impl(super::Workspace)]
 impl WorkspaceActor {
     async fn refresh(&mut self, cx: &mut Context<Self>) -> Result<(), WorkspaceError> {
-        let status = status(&self.root).await?;
+        let Some(root) = &self.root else { return Ok(()) };
+        let status = status(root).await?;
         let state = cx.state_mut();
         state.display_dir = status.display_dir;
         state.git_ref = status.git_ref;
