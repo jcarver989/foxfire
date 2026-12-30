@@ -107,6 +107,15 @@ impl ConversationPatch {
         }
         self
     }
+
+    /// Shorten items whose encoding exceeds these byte limits, so that each fits in a transport frame.
+    pub fn shorten(mut self, message_limit: usize, tool_limit: usize) -> Self {
+        for item in &mut self.items {
+            let is_tool = matches!(item.content, ConversationContent::Tool(_));
+            item.shorten(if is_tool { tool_limit } else { message_limit });
+        }
+        self
+    }
 }
 
 /// Tracks upstream positions separately from a view's notices and activity changes.

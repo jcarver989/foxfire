@@ -3,7 +3,9 @@ use crate::content::{block_text, display_block, display_content_blocks, map_cont
 use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::borrow::Cow;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::tool_calls::ToolCall;
@@ -99,11 +101,51 @@ impl ConversationItem {
                             }
                         }
                         acp::ContentBlock::Resource(_) => *block = display_block(block),
+                        acp::ContentBlock::ResourceLink(link) if link.uri.starts_with("file:") => {
+                            *block = format!("[Resource: {}]", link.name).into();
+                        }
                         _ => *block = block_text(block).into_owned().into(),
                     }
                 }
             }
             ConversationContent::Notice(_) | ConversationContent::Artifact(_) => {}
+        }
+    }
+
+    /// The bytes this item takes as JSON.
+    pub fn encoded_len(&self) -> usize {
+        let mut length = ByteCount(0);
+        serde_json::to_writer(&mut length, self).map_or(usize::MAX, |()| length.0)
+    }
+
+    pub(super) fn shorten(&mut self, limit: usize) {
+        for longest in [64 * 1024, 4 * 1024, 1024] {
+            if self.encoded_len() <= limit {
+                return;
+            }
+            self.shorten_strings(longest);
+        }
+        if self.encoded_len() > limit {
+            match &mut self.content {
+                ConversationContent::Tool(tool) => {
+                    tool.redact();
+                    tool.sub_agents.clear();
+                }
+                ConversationContent::User(blocks)
+                | ConversationContent::Assistant(blocks)
+                | ConversationContent::Thought(blocks) => *blocks = vec![SHORTENED.into()],
+                ConversationContent::Notice(_) | ConversationContent::Artifact(_) => {}
+            }
+        }
+    }
+
+    fn shorten_strings(&mut self, longest: usize) {
+        let shortened = serde_json::to_value(&self.content).and_then(|mut content| {
+            shorten_value(&mut content, longest);
+            serde_json::from_value(content)
+        });
+        if let Ok(content) = shortened {
+            self.content = content;
         }
     }
 
@@ -223,6 +265,33 @@ impl Revision {
     pub(super) fn advance(&mut self) -> Self {
         self.0 = self.0.saturating_add(1);
         *self
+    }
+}
+
+const SHORTENED: &str = "… [shortened]";
+
+struct ByteCount(usize);
+
+impl Write for ByteCount {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn shorten_value(value: &mut Value, longest: usize) {
+    match value {
+        Value::String(text) if text.len() > longest => {
+            text.truncate(text.floor_char_boundary(longest));
+            text.push_str(SHORTENED);
+        }
+        Value::Array(values) => values.iter_mut().for_each(|value| shorten_value(value, longest)),
+        Value::Object(fields) => fields.values_mut().for_each(|value| shorten_value(value, longest)),
+        _ => {}
     }
 }
 

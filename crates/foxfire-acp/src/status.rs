@@ -24,3 +24,12 @@ pub enum ToolStatus {
     Cancelled,
     Failed,
 }
+
+/// How a turn ended.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnOutcome {
+    Completed,
+    Cancelled,
+    Failed,
+}

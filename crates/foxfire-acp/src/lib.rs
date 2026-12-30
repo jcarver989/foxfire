@@ -19,9 +19,10 @@ pub mod mcp_status;
 mod meta;
 #[cfg(all(feature = "client", not(target_arch = "wasm32")))]
 pub mod process;
+pub mod prompt;
 pub mod reasoning;
 mod status;
-pub use status::{Activity, ToolStatus};
+pub use status::{Activity, ToolStatus, TurnOutcome};
 
 #[cfg(feature = "websocket")]
 pub mod websocket;

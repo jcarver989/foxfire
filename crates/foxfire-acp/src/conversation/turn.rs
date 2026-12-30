@@ -1,4 +1,5 @@
 use super::ToolStatus;
+use crate::TurnOutcome;
 use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,16 @@ pub enum TurnPhase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnFinished {
     pub stop_reason: Option<acp::StopReason>,
+}
+
+impl TurnFinished {
+    pub fn outcome(&self) -> TurnOutcome {
+        match &self.stop_reason {
+            Some(acp::StopReason::Cancelled) => TurnOutcome::Cancelled,
+            Some(acp::StopReason::Error(_) | acp::StopReason::Refusal) => TurnOutcome::Failed,
+            _ => TurnOutcome::Completed,
+        }
+    }
 }
 
 impl TurnPhase {

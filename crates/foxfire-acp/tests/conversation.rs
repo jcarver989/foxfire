@@ -82,6 +82,29 @@ fn shared_history_and_edits_hide_tool_payloads_and_attachments_recursively() -> 
 }
 
 #[test]
+fn oversized_items_are_shortened_to_their_limit_and_others_are_untouched() {
+    let output = |length: usize| acp::ToolCallUpdate::new("read").title("Read").raw_output(json!("λ".repeat(length)));
+    let mut source = with_sub_agent(spawn());
+    source.apply_event(&sub_agent_tool_update("child", output(100_000)));
+    source.apply_event(&tool_update(output(100_000)));
+    source.apply_event(&tool_update(acp::ToolCallUpdate::new("small").title("Small").raw_output(json!("kept"))));
+    let lines = vec!["x"; 50_000];
+    source.apply_event(&tool_update(acp::ToolCallUpdate::new("lines").title("Lines").raw_output(json!(lines))));
+    source.apply_event(&agent_message("reply", &"long ".repeat(30_000)));
+
+    let patch = source.patch_since(None).shorten(100_000, 100_000);
+    assert!(patch.items.iter().all(|item| item.encoded_len() <= 100_000));
+    assert_eq!(patch.items[2], source.items()[2]);
+    let replica = Conversation::try_from(patch).expect("a snapshot");
+    let shown = |tool: &ToolCall| tool.raw_output().and_then(|output| output.as_str().map(str::to_owned));
+    for tool in [first_tool_call(sub_agent(&replica)), tool(&replica, 1)] {
+        assert!(shown(tool).is_some_and(|text| text.starts_with('λ') && text.ends_with("… [shortened]")));
+    }
+    assert_eq!((tool(&replica, 3).title(), tool(&replica, 3).raw_output()), ("Lines", None));
+    assert!(text(&replica, 4).ends_with("… [shortened]"));
+}
+
+#[test]
 fn a_replica_forwards_only_the_latest_edit_in_a_long_transcript() -> serde_json::Result<()> {
     let mut source = conversation();
     for index in 0..4096 {
