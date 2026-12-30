@@ -34,6 +34,7 @@ impl App {
                     overlay.on_setting_changed(setting, self.core.session());
                 }
             }
+            Effect::WorkspaceFilesChanged => self.composer.on_files_listed(self.core.files()),
             Effect::GitReviewChanged => {
                 if let (Route::GitReview(screen), Some(state)) = (&mut self.route, self.core.git_review()) {
                     screen.install(state);

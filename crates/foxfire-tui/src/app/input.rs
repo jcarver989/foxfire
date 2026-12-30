@@ -194,7 +194,7 @@ impl App {
                     self.composer.open_command_picker(builtins.chain(advertised).collect());
                 } else {
                     self.composer.open_file_picker();
-                    self.update_core(SessionCore::ensure_git_review);
+                    self.update_core(SessionCore::ensure_files);
                     self.composer.on_files_listed(self.core.files());
                 }
                 return;

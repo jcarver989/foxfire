@@ -1,7 +1,58 @@
 use super::*;
 use foxfire_blocks::file_tree::{EntryKind, file_tree_api};
 use foxfire_blocks::files::FileSelected;
+use foxfire_core::command::{Command, GitReviewCommand};
+use foxfire_core::composer::file_listing::FileListing;
+use foxfire_core::session_core::Effect;
 use futures::StreamExt;
+
+#[tokio::test]
+async fn session_lists_nested_workspace_files_without_review() -> TestResult {
+    let repo = TestWorkspace::new().file("z.txt", "").files((0..130).map(|n| (format!("src/{n:03}"), "")));
+    #[cfg(unix)]
+    let repo = repo.symlink("src", "alias");
+    let fixture = Fixture::open(repo).await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    view.core.on_input(view.session.try_next().ok_or(TestError::Ended)?);
+    assert_eq!(view.core.files(), FileListing::Pending);
+    view.core.take_effects();
+    view.core.ensure_files();
+    assert!(view.core.take_effects().is_empty());
+    while view.core.files() == FileListing::Pending {
+        view.core.on_input(view.session.next().await);
+    }
+    assert!(view.core.take_effects().iter().any(|effect| matches!(effect, Effect::WorkspaceFilesChanged)));
+    let files = view.core.files().into_result().map_err(io::Error::other)?;
+    assert_eq!(files.root, view.core.session().working_dir());
+    assert_eq!(files.paths.len(), 131);
+    assert_eq!(files.paths[0].as_str(), "src/000");
+    assert_eq!(files.paths[129].as_str(), "src/129");
+    assert_eq!(files.paths[130].as_str(), "z.txt");
+    assert_eq!(files.attachment(&files.paths[0]).path, files.root.join("src/000"));
+    assert!(view.core.git_review().is_none());
+    assert_eq!(fixture.client.list().await?.len(), 1);
+    view.session.shutdown().await;
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn git_workspace_picker_still_requests_the_review_listing() -> TestResult {
+    let repo = TestWorkspace::new().git_init().file("a", "data");
+    repo.commit("initial");
+    let fixture = Fixture::open(repo).await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    while let Some(input) = view.session.try_next() {
+        view.core.on_input(input);
+    }
+    view.core.take_effects();
+    view.core.ensure_files();
+    assert!(matches!(
+        view.core.take_effects().as_slice(),
+        [Effect::Dispatch(Command::GitReview(GitReviewCommand::Open(_)))]
+    ));
+    view.session.shutdown().await;
+    fixture.shutdown().await
+}
 
 #[tokio::test]
 async fn selection_is_per_instance_and_repeated_events_preserve_state_revision() -> TestResult {
