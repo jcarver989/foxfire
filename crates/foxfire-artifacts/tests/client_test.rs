@@ -4,7 +4,7 @@ use foxfire_acp::artifact::{Artifact, ArtifactContent, ArtifactId, ArtifactPaylo
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client};
 use foxfire_acp::testing::{FakeAgent, SessionTools, initialize_request, run_local};
 use foxfire_artifacts::ArtifactHost;
-use foxfire_artifacts::client::{ArtifactLoader, LoadError};
+use foxfire_artifacts::client::{LoadError, fetch};
 use foxfire_artifacts::store::InMemory;
 use serde_json::json;
 use std::fs;
@@ -14,47 +14,13 @@ use tempfile::TempDir;
 use thiserror::Error as ThisError;
 
 #[test]
-fn an_artifact_is_fetched_once_and_then_loaded_from_the_clients_store() -> Result<(), TestError> {
+fn an_artifact_is_fetched_from_the_session_that_shows_it() -> Result<(), TestError> {
     run_local(async {
         let mut shown = Shown::open().await?;
-        let mut loader = ArtifactLoader::new(shown.client.handle.clone());
-        let first = shown.submit("pricing.html", "<h1>v1</h1>").await?;
-        assert_eq!(load(&mut loader, first.id).await?, html("<h1>v1</h1>"));
-
-        shown.submit("pricing.html", "<h1>v2</h1>").await?;
-        assert_eq!(
-            load(&mut loader, first.id).await?,
-            html("<h1>v1</h1>"),
-            "the host no longer keeps the first version, so the client kept it"
-        );
-        Ok(())
-    })
-}
-
-#[test]
-fn loads_asked_for_together_are_each_answered_in_turn() -> Result<(), TestError> {
-    run_local(async {
-        let mut shown = Shown::open().await?;
-        let mut loader = ArtifactLoader::new(shown.client.handle.clone());
         let pricing = shown.submit("pricing.html", "<h1>Pricing</h1>").await?;
-        let roadmap = shown.submit("roadmap.html", "<h1>Roadmap</h1>").await?;
+        assert_eq!(shown.fetch(pricing.id).await?, html("<h1>Pricing</h1>"));
 
-        assert!(loader.load(SessionId::new(SESSION), pricing.id).is_none());
-        assert!(loader.load(SessionId::new(SESSION), roadmap.id).is_none());
-        let (first, second) = (loader.finished().await, loader.finished().await);
-        assert_eq!((first.id, first.result?), (pricing.id, html("<h1>Pricing</h1>")));
-        assert_eq!((second.id, second.result?), (roadmap.id, html("<h1>Roadmap</h1>")));
-        assert!(!loader.is_loading());
-        Ok(())
-    })
-}
-
-#[test]
-fn content_the_session_does_not_show_is_not_loaded() -> Result<(), TestError> {
-    run_local(async {
-        let shown = Shown::open().await?;
-        let mut loader = ArtifactLoader::new(shown.client.handle.clone());
-        let result = load(&mut loader, html("<h1>Never shown</h1>").id()).await;
+        let result = shown.fetch(html("<h1>Never shown</h1>").id()).await;
         assert!(matches!(result, Err(LoadError::Fetch(_))), "{result:?}");
         Ok(())
     })
@@ -104,15 +70,10 @@ impl Shown {
         }
         Err(TestError::Closed)
     }
-}
 
-async fn load(loader: &mut ArtifactLoader, id: ArtifactId) -> Result<ArtifactContent, LoadError> {
-    if let Some(answered) = loader.load(SessionId::new(SESSION), id) {
-        return answered.result;
+    async fn fetch(&self, id: ArtifactId) -> Result<ArtifactContent, LoadError> {
+        fetch(&self.client.handle, SessionId::new(SESSION), id).await
     }
-    let finished = loader.finished().await;
-    assert_eq!(finished.id, id);
-    finished.result
 }
 
 fn html(page: &str) -> ArtifactContent {
