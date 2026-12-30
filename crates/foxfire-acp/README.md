@@ -17,7 +17,6 @@ Utilities for the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP
 ## Key Types
 
 - **`aether`** -- The `_aether/*` requests and notifications, `AetherCapabilities`, and the `_meta` Aether reads and writes
-- **`enqueue_prompt`** -- The `_foxfire/enqueue_prompt` request and the capability that offers it
 - **`artifact`** -- The `_foxfire/artifact` announcement and `_foxfire/artifact_fetch` request for what an agent shows inline, and the content they name; `foxfire-artifacts` serves, fetches and keeps it
 - **`artifact::comment`** -- Comments pinned to an artifact's page as prompts carry them, the threads `_foxfire/artifact` carries on each artifact, and `_foxfire/artifact_comment_resolve`
 - **`display_meta`**, **`mcp_status`**, **`artifact_review`**, **`ReasoningEffort`** -- Wire types carried in tool, MCP status, elicitation, and config option metadata
@@ -40,9 +39,6 @@ Utilities for the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP
 ## WebSocket transport
 
 Enable the `websocket` feature to use `websocket::WebSocketTransport<S>` with an already-established WebSocket connection.
-
-`examples/fake_agent_server.rs` serves the `testing` crate's fake agent over this transport, choosing a scenario by request path. Run it on `aether server`'s port with `cargo run -p foxfire-acp --features testing,websocket --example fake_agent_server`.
-
 
 ## License
 

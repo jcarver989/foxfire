@@ -1,13 +1,11 @@
 #[cfg(feature = "client")]
 mod error;
 mod event;
-#[cfg(feature = "client")]
-pub(crate) mod platform;
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
 mod session;
 
 #[cfg(feature = "client")]
 pub use error::AcpClientError;
 pub use event::AcpEvent;
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
 pub use session::{AcpClient, AcpClientHandle, connect_acp_client, initialize_request, replay_complete};

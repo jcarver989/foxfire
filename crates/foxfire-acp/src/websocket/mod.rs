@@ -1,23 +1,11 @@
-#[cfg(target_arch = "wasm32")]
-mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 
-#[cfg(target_arch = "wasm32")]
-use browser::is_retryable;
-#[cfg(target_arch = "wasm32")]
-pub use browser::{HandshakeError, WebSocketTransport, connect};
 #[cfg(not(target_arch = "wasm32"))]
-use native::is_retryable;
-#[cfg(not(target_arch = "wasm32"))]
-pub use native::{HandshakeError, WebSocketError, WebSocketTransport, connect};
+pub use native::{ConnectError, HandshakeError, WebSocketError, WebSocketTransport, connect};
 
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
-use std::time::Duration;
-use thiserror::Error;
-
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Where an agent's WebSocket is, and the credentials it asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -32,34 +20,9 @@ pub struct Endpoint {
     pub subprotocols: Vec<String>,
 }
 
-#[derive(Debug, Error)]
-pub enum ConnectError {
-    #[error("invalid WebSocket URL `{url}`")]
-    InvalidUrl { url: String },
-    #[error("invalid WebSocket header `{name}`")]
-    InvalidHeader { name: String },
-    #[error("WebSocket handshake timed out")]
-    Timeout,
-    #[error("another client is already attached to the agent")]
-    Occupied,
-    #[error("failed to connect to the agent's WebSocket: {0}")]
-    Handshake(#[source] Box<HandshakeError>),
-}
-
 impl Endpoint {
     pub fn new(url: impl Into<String>) -> Self {
         Self { url: url.into(), headers: Vec::new(), subprotocols: Vec::new() }
-    }
-}
-
-impl ConnectError {
-    /// Whether a later attempt may succeed.
-    pub fn is_retryable(&self) -> bool {
-        match self {
-            Self::InvalidUrl { .. } | Self::InvalidHeader { .. } => false,
-            Self::Occupied | Self::Timeout => true,
-            Self::Handshake(error) => is_retryable(error),
-        }
     }
 }
 

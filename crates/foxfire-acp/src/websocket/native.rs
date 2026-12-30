@@ -1,4 +1,4 @@
-use super::{ConnectError, Endpoint, HANDSHAKE_TIMEOUT};
+use super::Endpoint;
 use agent_client_protocol::{ConnectTo, Error, Lines, Role};
 use futures::{SinkExt, StreamExt, stream};
 use std::{io, time::Duration};
@@ -26,6 +26,31 @@ pub enum WebSocketError {
     ConsumerClosed,
     #[error("WebSocket write deadline exceeded")]
     WriteDeadline,
+}
+
+#[derive(Debug, Error)]
+pub enum ConnectError {
+    #[error("invalid WebSocket URL `{url}`")]
+    InvalidUrl { url: String },
+    #[error("invalid WebSocket header `{name}`")]
+    InvalidHeader { name: String },
+    #[error("WebSocket handshake timed out")]
+    Timeout,
+    #[error("another client is already attached to the agent")]
+    Occupied,
+    #[error("failed to connect to the agent's WebSocket: {0}")]
+    Handshake(#[source] Box<HandshakeError>),
+}
+
+impl ConnectError {
+    /// Whether a later attempt may succeed.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::InvalidUrl { .. } | Self::InvalidHeader { .. } => false,
+            Self::Occupied | Self::Timeout => true,
+            Self::Handshake(error) => is_retryable(error),
+        }
+    }
 }
 
 pub type HandshakeError = tungstenite::Error;
@@ -79,6 +104,7 @@ where
     }
 }
 
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 const WRITE_DEADLINE: Duration = Duration::from_secs(10);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 
@@ -182,7 +208,7 @@ impl Endpoint {
     }
 }
 
-pub(super) fn is_retryable(error: &HandshakeError) -> bool {
+fn is_retryable(error: &HandshakeError) -> bool {
     matches!(
         error,
         tungstenite::Error::Io(_)
