@@ -1,12 +1,11 @@
 use agent_client_protocol::v2::schema::{ContentBlock, EmbeddedResource, EmbeddedResourceResource, SessionId};
 use foxfire_acp::artifact::comment::{
-    Anchor, ArtifactComment, Author, CommentStatus, CommentThread, Target, ThreadEntry, Threads, comment_number,
+    Anchor, ArtifactComment, Author, CommentStatus, CommentThread, Target, ThreadEntry, comment_number,
 };
 use foxfire_acp::artifact::{ArtifactPayload, ArtifactSet, ArtifactSlot};
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::Conversation;
 use foxfire_acp::testing::{artifact_submitted, pricing_artifact, pricing_comment};
-use std::slice;
 
 #[test]
 fn comment_blocks_round_trip_describe_and_survive_stripped_metadata() {
@@ -57,25 +56,6 @@ fn a_conversation_keeps_each_artifacts_threads_and_the_next_number() {
     let settled = conversation.revision();
     conversation.apply_event(&event);
     assert_eq!(conversation.revision(), settled);
-}
-
-#[test]
-fn follow_ups_reopen_only_the_thread_on_the_same_artifact() {
-    let mut threads = Threads::default();
-    let comment = pricing_comment(1, "Original");
-    let reply = ArtifactComment { follow_up: true, note: "Again".into(), ..comment.clone() };
-    let other = ArtifactComment { slot: ArtifactSlot::new("compact"), ..reply.clone() };
-    assert_eq!(threads.record(&mut [comment.to_block()], |_| true), slice::from_ref(&comment.slot));
-    threads.answer([(1, CommentStatus::Question, "Which?".into())], |_| 2);
-    assert_eq!(threads.record(&mut [reply.to_block()], |_| true), slice::from_ref(&comment.slot));
-    assert_eq!(threads.record(&mut [other.to_block()], |_| true), [other.slot]);
-
-    let mut set = ArtifactSet::from(pricing_artifact(1));
-    threads.attach(&mut set);
-    let thread = &set.first.comments[0];
-    let said: Vec<_> = thread.entries.iter().map(|e| (e.author, e.version, e.note.as_str())).collect();
-    assert_eq!((set.first.comments.len(), thread.number, thread.status), (1, 1, CommentStatus::Sent));
-    assert_eq!(said, [(Author::User, 1, "Original"), (Author::Agent, 2, "Which?"), (Author::User, 1, "Again")]);
 }
 
 fn commented(comments: Vec<CommentThread>) -> AcpEvent {

@@ -5,10 +5,9 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_acp::artifact::comment::{ArtifactComment, Author, CommentStatus, CommentThread, ResolveCommentParams};
 use foxfire_acp::artifact::{
-    Artifact, ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse, ArtifactId, ArtifactKind, ArtifactPayload,
-    ArtifactSet, ArtifactSlot, ImageFormat,
+    Artifact, ArtifactContent, ArtifactId, ArtifactKind, ArtifactPayload, ArtifactSet, ArtifactSlot, ImageFormat,
 };
-use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client};
+use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, LoadError, connect_acp_client};
 use foxfire_acp::testing::{
     FakeAgent, FakeAgentRequests, SessionTools, initialize_request, pricing_comment, run_local, v1_agent,
 };
@@ -17,6 +16,7 @@ use foxfire_artifacts::store::InMemory;
 use serde_json::{Value, json};
 use std::fs;
 use std::io;
+use std::iter::once;
 use tempfile::TempDir;
 use thiserror::Error as ThisError;
 
@@ -242,7 +242,8 @@ fn a_session_can_only_fetch_what_it_shows() -> Result<(), TestError> {
         hosted.submit(&page, None).await?;
         let (_, second) = hosted.announced().await?;
 
-        assert!(hosted.fetch("other", second.id).await.is_err(), "another session never showed it");
+        let elsewhere = hosted.fetch("other", second.id).await;
+        assert!(matches!(elsewhere, Err(LoadError::Fetch(_))), "another session never showed it");
         assert_eq!(second.versions, vec![first.id, second.id]);
         assert_eq!(hosted.fetch(SESSION, first.id).await?, html("<h1>v1</h1>"), "earlier versions stay");
         Ok(())
@@ -294,6 +295,30 @@ fn comment_threads_track_replies_unanswered_and_resolution() -> Result<(), TestE
 }
 
 #[test]
+fn follow_ups_reopen_only_the_thread_on_the_same_artifact() -> Result<(), TestError> {
+    run_local(async {
+        let mut hosted = Hosted::open(FakeAgent::new(SESSION).mcp_acp()).await?;
+        let page = hosted.write("pricing.html", "<h1>v1</h1>")?;
+        let files = json!([{ "url": page }, { "url": hosted.write("compact.html", "<h1>v1</h1>")? }]);
+        hosted.tools.call("submit_artifact", json!({ "artifacts": files })).await?;
+        let (_, shown) = hosted.announced_set().await?;
+        hosted.prompt(&[&comment(&shown.first, 1, "Original")]).await?;
+        hosted.commented().await?;
+        hosted.reply(&page, json!([{ "comment": 1, "status": "question", "note": "Which?" }])).await?;
+        hosted.commented().await?;
+
+        let follow_up = |artifact| ArtifactComment { follow_up: true, ..comment(artifact, 1, "Again") };
+        hosted.prompt(&[&follow_up(&shown.first), &follow_up(&shown.related[0])]).await?;
+
+        let threads = hosted.commented().await?;
+        assert_eq!(statuses(&threads), [(1, CommentStatus::Sent), (2, CommentStatus::Sent)]);
+        let said: Vec<_> = threads[0].entries.iter().map(|e| (e.author, e.note.as_str())).collect();
+        assert_eq!(said, [(Author::User, "Original"), (Author::Agent, "Which?"), (Author::User, "Again")]);
+        Ok(())
+    })
+}
+
+#[test]
 fn comment_numbering_skips_taken_numbers_and_ignores_unknown_slots() -> Result<(), TestError> {
     run_local(async {
         let mut hosted = Hosted::open(FakeAgent::new(SESSION).mcp_acp()).await?;
@@ -331,6 +356,8 @@ enum TestError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Client(#[from] AcpClientError),
+    #[error(transparent)]
+    Load(#[from] LoadError),
     #[error("the tool refused: {0}")]
     Tool(#[from] Error),
     #[error("connection closed")]
@@ -365,10 +392,8 @@ impl Hosted {
         Ok(self.tools.call("submit_artifact", json!({ "artifacts": [{ "url": url, "title": title }] })).await?)
     }
 
-    async fn fetch(&self, session: &str, id: ArtifactId) -> Result<ArtifactContent, TestError> {
-        let request = ArtifactFetchParams { session_id: SessionId::new(session), id };
-        let ArtifactFetchResponse { content } = self.client.handle.request(request).await?;
-        Ok(content)
+    async fn fetch(&self, session: &str, id: ArtifactId) -> Result<ArtifactContent, LoadError> {
+        self.client.handle.fetch_artifact(SessionId::new(session), id).await
     }
 
     async fn resume(&mut self, session: &str) -> Result<(), TestError> {
@@ -408,7 +433,7 @@ impl Hosted {
 
     /// Sends a prompt that carries each comment after its text.
     async fn prompt(&self, comments: &[&ArtifactComment]) -> Result<(), TestError> {
-        let blocks = std::iter::once(ContentBlock::from("See")).chain(comments.iter().map(|c| c.to_block()));
+        let blocks = once(ContentBlock::from("See")).chain(comments.iter().map(|c| c.to_block()));
         self.client.handle.request(PromptRequest::new(SESSION, blocks.collect())).await?;
         self.agent.turns.end(StopReason::EndTurn);
         Ok(())

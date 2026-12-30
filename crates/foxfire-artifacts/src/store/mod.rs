@@ -1,5 +1,4 @@
 mod in_memory;
-#[cfg(not(target_arch = "wasm32"))]
 mod tmp_dir;
 
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId, ContentError};
@@ -9,7 +8,6 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 pub use in_memory::InMemory;
-#[cfg(not(target_arch = "wasm32"))]
 pub use tmp_dir::TmpDir;
 
 pub trait ArtifactStore: Send + Sync + 'static {

@@ -1,18 +1,18 @@
-use super::error::AcpClientError;
+use super::error::{AcpClientError, LoadError};
 use super::event::AcpEvent;
 use crate::aether::{ContextClearedParams, McpNotification};
-use crate::artifact::ArtifactPayload;
+use crate::artifact::{ArtifactContent, ArtifactFetchParams, ArtifactFetchResponse, ArtifactId, ArtifactPayload};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
-    AuthMethod, AuthStatusUpdateNotification, ClientCapabilities, ClientSessionCapabilities, CommandsCapabilities,
+    AuthStatusUpdateNotification, ClientCapabilities, ClientSessionCapabilities, CommandsCapabilities,
     CommandsSkillCapabilities, CreateElicitationRequest, ElicitationCapabilities, ElicitationFormCapabilities,
-    ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse, PromptCapabilities,
-    PromptSuggestionsCapabilities, ReplayComplete, RequestPermissionRequest, SessionCapabilities, SessionId,
-    SessionUpdate, UpdateSessionNotification,
+    ElicitationUrlCapabilities, Implementation, InitializeRequest, InitializeResponse, PromptSuggestionsCapabilities,
+    ReplayComplete, RequestPermissionRequest, SessionId, SessionUpdate, UpdateSessionNotification,
 };
 use agent_client_protocol::{self as acp, Client, ConnectTo, ConnectionTo, Dispatch, HandleDispatchFrom, Handled, v2};
 use futures::future::select;
+use std::fmt::Debug;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
@@ -62,26 +62,6 @@ pub fn replay_complete(session_id: impl Into<SessionId>) -> UpdateSessionNotific
     UpdateSessionNotification::new(session_id, SessionUpdate::ReplayComplete(ReplayComplete::new()))
 }
 
-impl AcpClient {
-    /// The agent's display title, falling back to its implementation name.
-    pub fn agent_name(&self) -> String {
-        let info = &self.initialize_response.info;
-        info.title.as_deref().unwrap_or(&info.name).to_string()
-    }
-
-    pub fn prompt_capabilities(&self) -> Option<&PromptCapabilities> {
-        self.session_capabilities().and_then(|session| session.prompt.as_ref())
-    }
-
-    pub fn session_capabilities(&self) -> Option<&SessionCapabilities> {
-        self.initialize_response.capabilities.session.as_ref()
-    }
-
-    pub fn auth_methods(&self) -> &[AuthMethod] {
-        &self.initialize_response.auth_methods
-    }
-}
-
 impl AcpClientHandle {
     /// Stop this connection and wait for it to close without sending session/cancel or session/close.
     pub async fn disconnect(&self) {
@@ -90,12 +70,21 @@ impl AcpClientHandle {
     }
 
     /// Send immediately; polling the returned future only waits for the response.
-    pub fn request<R: acp::JsonRpcRequest>(
+    pub fn request<T: acp::JsonRpcRequest>(
         &self,
-        request: R,
-    ) -> impl Future<Output = Result<R::Response, AcpClientError>> + Send + use<R> {
+        request: T,
+    ) -> impl Future<Output = Result<T::Response, AcpClientError>> + Send + use<T> {
         let sent = self.cx.send_request(request);
         async move { sent.block_task().await.map_err(AcpClientError::Protocol) }
+    }
+
+    /// Fetch one version of an artifact and verify it against its content digest.
+    pub async fn fetch_artifact(&self, session_id: SessionId, id: ArtifactId) -> Result<ArtifactContent, LoadError> {
+        let ArtifactFetchResponse { content } = self.request(ArtifactFetchParams { session_id, id }).await?;
+        if content.id() != id {
+            return Err(LoadError::Mismatch(id));
+        }
+        Ok(content)
     }
 
     pub fn notify(&self, request: impl acp::JsonRpcNotification) -> Result<(), AcpClientError> {
@@ -189,7 +178,7 @@ impl HandleDispatchFrom<acp::Agent> for ClientHandlers {
             .done()
     }
 
-    fn describe_chain(&self) -> impl std::fmt::Debug {
+    fn describe_chain(&self) -> impl Debug {
         "ClientHandlers"
     }
 }

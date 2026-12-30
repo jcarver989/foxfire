@@ -1,7 +1,7 @@
 use crate::artifact::{Artifact, ArtifactConfig, ArtifactExt};
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId, ArtifactKind};
+use foxfire_acp::client::LoadError;
 use foxfire_acp::conversation::ConversationId;
-use foxfire_artifacts::client::LoadError;
 use foxfire_runtime::{Client, Lifetime};
 
 pub(crate) async fn read(

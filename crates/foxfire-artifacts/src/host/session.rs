@@ -1,15 +1,15 @@
 use super::error::ArtifactError;
 use super::file::{ArtifactFile, Snapshot};
 use super::mcp::Reply;
+use super::threads::Threads;
 use agent_client_protocol::v2::schema::ContentBlock;
-use foxfire_acp::artifact::comment::Threads;
 use foxfire_acp::artifact::{Artifact, ArtifactId, ArtifactSet, ArtifactSlot};
 use uuid::Uuid;
 
 #[derive(Default)]
 pub(crate) struct SessionArtifacts {
     pub(crate) sets: Vec<Set>,
-    pub(crate) threads: Threads,
+    pub(super) threads: Threads,
 }
 
 #[derive(Default)]

@@ -3,7 +3,6 @@ use agent_client_protocol::v2::schema::SessionId;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::client::AcpClientHandle;
 use foxfire_acp::conversation::{Conversation, ConversationId};
-use foxfire_artifacts::client::fetch;
 use foxfire_runtime::{Completion, Factory, Instance, RuntimeBuilder, RuntimeError, block_impl};
 use std::collections::{HashMap, HashSet};
 use tokio::sync::watch;
@@ -38,7 +37,7 @@ impl Sources {
         };
         tokio::select! {
             _ = lifetime.changed() => Err(RuntimeError::NotFound),
-            result = fetch(&handle, session, id) => Ok(Resource {
+            result = handle.fetch_artifact(session, id) => Ok(Resource {
                 version: config, content: result.map_err(|_| RuntimeError::Factory("artifact unavailable".into()))?, lifetime,
             }),
         }
