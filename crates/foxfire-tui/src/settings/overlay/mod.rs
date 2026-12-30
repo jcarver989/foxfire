@@ -1,3 +1,4 @@
+use crate::view::selection::Nav;
 mod menu;
 mod model_selector;
 mod picker;
@@ -11,13 +12,12 @@ pub(crate) use self::provider_login::ProviderLoginStatus;
 use self::provider_login::{ProviderLoginEntry, ProviderLoginPane, build_provider_login_entries};
 use self::server_status::ServerStatusPane;
 use crate::renderer::DrawContext;
-use crate::surfaces::input::{UiOutput, one};
+use crate::surfaces::input::UiOutput;
 use crate::surfaces::modal::{ElicitationModal, frame::ModalFrame};
 use crate::theme::Theme;
-use crate::view::input::Nav;
 use crate::view::widgets::key_hints;
+use clankerdiff_ui_core::PickerOption;
 use crossterm::event::{Event, KeyCode};
-use foxfire_core::elicitation::ElicitationId;
 use foxfire_core::session_config_view::{LocalConfigOption, LocalConfigSelect, LocalConfigValue, LocalConfigView};
 use foxfire_core::session_model::{SessionModel, SessionSetting};
 use ratatui::buffer::Buffer;
@@ -73,10 +73,6 @@ pub struct SettingsOverlay {
     /// Built from the session's auth methods, plus the login status the
     /// overlay tracks while a provider authenticates.
     providers: Vec<ProviderLoginEntry>,
-    /// A request the overlay answers itself, drawn under the pane and owning
-    /// input until it is answered. Authenticating an OAuth server asks for a
-    /// browser this way, so the pane that started it has to survive the ask.
-    pending_elicitation: Option<ElicitationModal>,
 }
 
 pub(crate) use crate::view::widgets::KeyHint;
@@ -132,12 +128,7 @@ impl SettingsOverlay {
         if !providers.is_empty() {
             panes.push(PaneKind::ProviderLogins);
         }
-        Self {
-            menu: SettingsMenu::new(local, session.config_options(), panes),
-            pane: None,
-            providers,
-            pending_elicitation: None,
-        }
+        Self { menu: SettingsMenu::new(local, session.config_options(), panes), pane: None, providers }
     }
 
     pub fn set_local_entries(&mut self, entries: Vec<SettingsMenuEntry>) {
@@ -169,26 +160,7 @@ impl SettingsOverlay {
         }
     }
 
-    pub(crate) fn show_elicitation(&mut self, modal: ElicitationModal) {
-        self.pending_elicitation = Some(modal);
-    }
-
-    pub fn take_pending_elicitation(&mut self) -> Option<ElicitationId> {
-        self.pending_elicitation.take().map(|pending| pending.id())
-    }
-
-    pub(crate) fn pending_elicitation_mut(&mut self) -> Option<&mut ElicitationModal> {
-        self.pending_elicitation.as_mut()
-    }
-
-    pub(crate) fn dismiss_elicitation(&mut self, id: ElicitationId) {
-        self.pending_elicitation.take_if(|pending| pending.id() == id);
-    }
-
     pub fn on_ui_event(&mut self, event: &Event, session: &SessionModel) -> Vec<UiOutput> {
-        if let Some(pending) = self.pending_elicitation.as_mut() {
-            return one(pending.on_ui_event(event));
-        }
         let Some(pane) = self.pane.as_mut() else {
             return self.on_menu_event(event, session);
         };
@@ -202,16 +174,16 @@ impl SettingsOverlay {
         self.apply(outputs)
     }
 
-    pub(crate) fn needs_mouse_capture(&self) -> bool {
-        self.pending_elicitation.as_ref().is_none_or(ElicitationModal::needs_mouse_capture)
-    }
-
+    /// Draws the overlay, with any question the agent is `asking` under the pane:
+    /// authenticating an OAuth server asks for a browser, and the pane that
+    /// started it has to survive the ask.
     pub fn render(
         &mut self,
         area: Rect,
         buf: &mut Buffer,
         cx: &mut DrawContext<'_>,
         session: &SessionModel,
+        asking: Option<&mut ElicitationModal>,
     ) -> Option<Position> {
         let theme = cx.theme;
         if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
@@ -219,7 +191,11 @@ impl SettingsOverlay {
             Paragraph::new(Line::styled("(terminal too small)", theme.text_secondary)).render(area, buf);
             return None;
         }
-        let footer = key_hints(&self.footer_hints(), theme);
+        let hints = match &asking {
+            Some(modal) => modal.key_hints(),
+            None => self.footer_hints(),
+        };
+        let footer = key_hints(&hints, theme);
         let frame = ModalFrame::new(
             "Configuration",
             Some(footer),
@@ -230,50 +206,22 @@ impl SettingsOverlay {
         let inner = frame.inner(area);
         (&frame).render(area, buf);
 
-        let (content, prompt) = self.split_for_prompt(inner, theme);
-        self.render_content(content, buf, theme, session);
-
-        let (Some(prompt), Some(pending)) = (prompt, self.pending_elicitation.as_mut()) else {
-            return None;
-        };
-        pending.render_inline(prompt, buf, theme)
+        let (content, prompt) = asking.map_or((inner, None), |modal| {
+            let (content, prompt) = split_for_prompt(modal, inner, theme);
+            (content, prompt.map(|area| (modal, area)))
+        });
+        match self.pane.as_mut() {
+            Some(pane) => pane.render(content, buf, theme),
+            None => self.menu.render(content, buf, theme, |kind| kind.summary(session, &self.providers)),
+        }
+        prompt.and_then(|(modal, area)| modal.render_inline(area, buf, theme))
     }
 
     /// Key hints for the current focus, shown in the overlay footer.
     fn footer_hints(&self) -> Vec<KeyHint> {
-        if let Some(pending) = self.pending_elicitation.as_ref() {
-            return pending.key_hints();
-        }
         self.pane
             .as_ref()
             .map_or_else(|| vec![("Enter", "select".into()), ("Esc", "close".into())], SettingsPane::footer)
-    }
-
-    fn render_content(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme, session: &SessionModel) {
-        match self.pane.as_mut() {
-            Some(pane) => pane.render(area, buf, theme),
-            None => self.menu.render(area, buf, theme, |kind| kind.summary(session, &self.providers)),
-        }
-    }
-
-    /// Splits `inner` into the rows the menu or pane keeps and the rows a
-    /// pending request takes at the bottom, separated by a blank line. The pane
-    /// keeps at least one row so the request never draws over it entirely.
-    fn split_for_prompt(&self, inner: Rect, theme: &Theme) -> (Rect, Option<Rect>) {
-        let Some(pending) = self.pending_elicitation.as_ref() else {
-            return (inner, None);
-        };
-        // The prompt lines up with the menu and pane rows, which carry their own
-        // leading space.
-        let width = inner.width.saturating_sub(1);
-        let height = pending.inline_height(theme, width).min(inner.height.saturating_sub(2));
-        if height == 0 {
-            return (inner, None);
-        }
-        let [content, _gap, prompt] =
-            Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(height)]).areas(inner);
-        let [_indent, prompt] = Layout::horizontal([Constraint::Length(1), Constraint::Min(0)]).areas(prompt);
-        (content, Some(prompt))
     }
 
     /// Handles an event the menu itself owns, because no pane or request is open
@@ -320,6 +268,23 @@ impl SettingsOverlay {
     }
 }
 
+/// Splits `inner` into the rows the menu or pane keeps and the rows `asking`
+/// takes at the bottom, separated by a blank line. The pane keeps at least one
+/// row so the request never draws over it entirely.
+fn split_for_prompt(asking: &ElicitationModal, inner: Rect, theme: &Theme) -> (Rect, Option<Rect>) {
+    // The prompt lines up with the menu and pane rows, which carry their own
+    // leading space.
+    let width = inner.width.saturating_sub(1);
+    let height = asking.inline_height(theme, width).min(inner.height.saturating_sub(2));
+    if height == 0 {
+        return (inner, None);
+    }
+    let [content, _gap, prompt] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(1), Constraint::Length(height)]).areas(inner);
+    let [_indent, prompt] = Layout::horizontal([Constraint::Length(1), Constraint::Min(0)]).areas(prompt);
+    (content, Some(prompt))
+}
+
 fn reasoning_effort_of(options: &[LocalConfigOption]) -> Option<String> {
     LocalConfigView::new(options).reasoning_effort().map(|effort| effort.as_str().to_string())
 }
@@ -336,6 +301,6 @@ fn confirm_back_footer(enter_label: &'static str) -> Vec<KeyHint> {
     vec![("Enter", enter_label.into()), ("Esc", "back".into())]
 }
 
-pub(crate) fn value_match_key(value: &LocalConfigValue) -> String {
-    format!("{} {}", value.name, value.value)
+fn value_option(value: &LocalConfigValue) -> PickerOption {
+    PickerOption::new(format!("{} {}", value.name, value.value)).disabled(value.is_disabled)
 }

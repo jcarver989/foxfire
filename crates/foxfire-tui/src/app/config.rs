@@ -18,30 +18,36 @@ impl App {
                 return;
             }
         };
-        if let Some(settings) = self.ui.settings.request_theme_change(selection) {
-            self.queue(HostCommand::ApplyTheme { settings: Box::new(settings) });
+        if self.ui.theme_in_flight {
+            self.ui.queued_theme = Some(selection);
+        } else {
+            self.start_theme_change(selection);
         }
     }
 
     pub(super) fn finish_theme_change(&mut self, result: Result<(Box<UiSettings>, Theme), ThemeApplicationError>) {
-        let settings = match result {
+        match result {
             Ok((settings, theme)) => {
                 self.ui.theme = theme;
-                Some(*settings)
+                self.ui.settings = *settings;
             }
-            Err(error) => {
-                self.update_core(|core| core.notify(&format!("Failed to apply theme: {error}")));
-                None
-            }
-        };
+            Err(error) => self.update_core(|core| core.notify(&format!("Failed to apply theme: {error}"))),
+        }
         self.ui.theme_generation.bump();
-        if let Some(settings) = self.ui.settings.finish_theme_change(settings) {
-            self.queue(HostCommand::ApplyTheme { settings: Box::new(settings) });
+        self.ui.theme_in_flight = false;
+        if let Some(selection) = self.ui.queued_theme.take() {
+            self.start_theme_change(selection);
         }
         self.apply_settings_change(&SettingsChange {
             config_id: THEME_CONFIG_ID.to_string(),
-            new_value: self.ui.settings.ui().theme.selection_id(),
+            new_value: self.ui.settings.theme.selection_id(),
         });
+    }
+
+    fn start_theme_change(&mut self, theme: ThemeSettings) {
+        self.ui.theme_in_flight = true;
+        let settings = Box::new(UiSettings { theme, ..self.ui.settings.clone() });
+        self.queue(HostCommand::ApplyTheme { settings });
     }
 }
 

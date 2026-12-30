@@ -1,15 +1,15 @@
 pub(crate) mod overlay;
-mod settings_model;
 mod themes;
 
 use clankerdiff_ratatui::theme::ReviewTheme;
-pub(crate) use settings_model::SettingsModel;
+use serde_json::json;
+use std::io;
 pub(crate) use themes::review_theme_choices;
 pub use themes::{ThemeFile, list_theme_files, load_theme_file};
 
 use foxfire_core::path::app_home;
 use foxfire_core::settings::SettingsFile;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use tracing::warn;
@@ -72,7 +72,7 @@ impl ThemeSettings {
 
     pub fn from_selection_id(value: &str) -> Result<Self, ThemeLoadError> {
         if let Some(id) = value.strip_prefix("builtin:") {
-            clankerdiff_ratatui::theme::ReviewTheme::builtin(id)?;
+            ReviewTheme::builtin(id)?;
             Ok(Self::Builtin { id: id.into() })
         } else if let Some(file) = value.strip_prefix("file:") {
             themes::validate_file_name(file)?;
@@ -83,15 +83,15 @@ impl ThemeSettings {
     }
 }
 
-fn deserialize_theme_file<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+fn deserialize_theme_file<'de, T: Deserializer<'de>>(deserializer: T) -> Result<String, T::Error> {
     let file = String::deserialize(deserializer)?;
-    themes::validate_file_name(&file).map_err(serde::de::Error::custom)?;
+    themes::validate_file_name(&file).map_err(de::Error::custom)?;
     Ok(file)
 }
 
-fn deserialize_builtin_theme<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+fn deserialize_builtin_theme<'de, T: Deserializer<'de>>(deserializer: T) -> Result<String, T::Error> {
     let id = String::deserialize(deserializer)?;
-    ReviewTheme::builtin(&id).map_err(serde::de::Error::custom)?;
+    ReviewTheme::builtin(&id).map_err(de::Error::custom)?;
     Ok(id)
 }
 
@@ -181,14 +181,12 @@ enum SegmentWire {
     Config(StatusLineSegmentConfig),
 }
 
-fn deserialize_segments<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Vec<StatusLineSegmentConfig>>, D::Error> {
+fn deserialize_segments<'de, T: Deserializer<'de>>(
+    deserializer: T,
+) -> Result<Option<Vec<StatusLineSegmentConfig>>, T::Error> {
     let segments = Option::<Vec<SegmentWire>>::deserialize(deserializer)?;
     let parse = |segment| match segment {
-        SegmentWire::Name(name) => {
-            serde_json::from_value(serde_json::json!({ "type": name })).map_err(serde::de::Error::custom)
-        }
+        SegmentWire::Name(name) => serde_json::from_value(json!({ "type": name })).map_err(de::Error::custom),
         SegmentWire::Config(config) => Ok(config),
     };
     segments.map(|segments| segments.into_iter().map(parse).collect()).transpose()
@@ -233,10 +231,10 @@ pub fn load_or_create_settings() -> UiSettings {
     )
 }
 
-pub fn save_settings(settings: &UiSettings) -> std::io::Result<()> {
+pub fn save_settings(settings: &UiSettings) -> io::Result<()> {
     let file = SettingsFile::user()
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "Unable to resolve Foxfire settings path"))?;
-    file.write(TUI_SECTION, settings).map_err(std::io::Error::other)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Unable to resolve Foxfire settings path"))?;
+    file.write(TUI_SECTION, settings).map_err(io::Error::other)
 }
 
 fn foxfire_home() -> Option<PathBuf> {

@@ -12,6 +12,7 @@ use crate::settings::{KeyAction, UiSettings};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use tracing::warn;
 
 /// The user's overrides; every other action uses its default binding.
 #[derive(Clone, Debug)]
@@ -28,7 +29,7 @@ impl Keybindings {
                     overrides.insert(action, parsed);
                 }
                 Err(KeyBindingParseError(input)) => {
-                    tracing::warn!("ignoring unparseable keybinding {action:?} = {input:?}");
+                    warn!("ignoring unparseable keybinding {action:?} = {input:?}");
                 }
             }
         }

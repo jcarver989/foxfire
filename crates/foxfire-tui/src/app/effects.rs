@@ -26,7 +26,7 @@ impl App {
         match effect {
             Effect::Dispatch(intent) => self.queue(intent),
             Effect::ElicitationRequested => self.show_elicitation(),
-            Effect::ElicitationDismissed => self.close_elicitation_owner(),
+            Effect::ElicitationDismissed => self.close_elicitation(),
             Effect::TurnFinished => self.queue(HostCommand::RingBell),
             Effect::SessionChanged => self.return_to_conversation(),
             Effect::SessionSettingsChanged(setting) => {
@@ -94,7 +94,7 @@ impl App {
     }
 
     fn show_elicitation(&mut self) {
-        self.close_elicitation_owner();
+        self.close_elicitation();
         let Some((id, elicitation)) = self.core.elicitation() else {
             return;
         };
@@ -109,10 +109,10 @@ impl App {
                 ElicitationModal::permission(id, title, description, options)
             }
         };
-        match self.overlay.as_mut() {
-            Some(Overlay::Settings(overlay)) => overlay.show_elicitation(modal),
-            _ => self.open_overlay(Overlay::Elicitation(modal)),
+        if !matches!(self.overlay, Some(Overlay::Settings(_))) {
+            self.close_overlay();
         }
+        self.elicitation = Some(modal);
     }
 
     fn on_connection_closed(&mut self) {
@@ -121,12 +121,8 @@ impl App {
         self.exit_state = ExitState::ConnectionLost;
     }
 
-    fn close_elicitation_owner(&mut self) {
-        if matches!(self.overlay, Some(Overlay::Elicitation(_))) {
-            self.close_overlay();
-        } else {
-            self.cancel_overlay_elicitation();
-        }
+    fn close_elicitation(&mut self) {
+        self.dismiss_elicitation();
         if matches!(self.route, Route::ArtifactReview(_)) {
             self.return_to_conversation();
         }

@@ -4,13 +4,14 @@ use crate::settings::KeyAction;
 use crate::settings::overlay::{ProviderLoginStatus, THEME_CONFIG_ID};
 use crate::surfaces::composer::ComposerOutcome;
 use crate::surfaces::dropped_files::parse_dropped_file_paths;
-use crate::surfaces::input::{UiOutput, one};
+use crate::surfaces::input::UiOutput;
 use crate::surfaces::picker::{Builtin, SlashCommand};
 use agent_client_protocol::v2::schema::SetSessionConfigOptionRequest;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use foxfire_core::native::classify_paths;
 use foxfire_core::session_config_view::LocalConfigView;
 use foxfire_core::session_core::SessionView;
+use std::mem;
 use std::time::{Duration, Instant};
 
 pub(super) const CTRL_C_CONFIRM_WINDOW: Duration = Duration::from_secs(1);
@@ -29,7 +30,7 @@ impl App {
                 self.on_ui_event(event);
             }
             Event::Mouse(mouse) => match mouse.kind {
-                MouseEventKind::Down(_) if std::mem::take(&mut self.swallow_next_click) => {}
+                MouseEventKind::Down(_) if mem::take(&mut self.swallow_next_click) => {}
                 MouseEventKind::ScrollUp
                 | MouseEventKind::ScrollDown
                 | MouseEventKind::Down(_)
@@ -51,12 +52,16 @@ impl App {
             return;
         }
 
+        if let Some(modal) = self.elicitation.as_mut() {
+            let output = modal.on_ui_event(event);
+            self.dispatch_outputs(output);
+            return;
+        }
         if let Some(overlay) = self.overlay.as_mut() {
             let outputs = match overlay {
                 Overlay::Settings(overlay) => overlay.on_ui_event(event, self.core.session()),
                 Overlay::Sessions(picker) => picker.on_ui_event(event),
                 Overlay::Workspaces(picker) => picker.on_ui_event(event),
-                Overlay::Elicitation(modal) => one(modal.on_ui_event(event)),
             };
             self.dispatch_outputs(outputs);
             return;
@@ -239,7 +244,7 @@ impl App {
         self.composer.refresh_overlay_query();
     }
 
-    pub(super) fn dispatch_outputs(&mut self, outputs: Vec<UiOutput>) {
+    pub(super) fn dispatch_outputs(&mut self, outputs: impl IntoIterator<Item = UiOutput>) {
         for output in outputs {
             self.handle_output(output);
         }

@@ -26,7 +26,6 @@ pub enum Overlay {
     Settings(Box<SettingsOverlay>),
     Sessions(SessionPicker),
     Workspaces(WorkspacePicker),
-    Elicitation(ElicitationModal),
 }
 
 impl Route {
@@ -45,24 +44,24 @@ impl App {
     }
 
     pub fn render_overlay(&mut self, area: Rect, buf: &mut Buffer, cx: &mut DrawContext<'_>) -> Option<Position> {
-        match self.overlay.as_mut() {
-            Some(Overlay::Settings(overlay)) => overlay.render(area, buf, cx, self.core.session()),
+        let cursor = match self.overlay.as_mut() {
+            Some(Overlay::Settings(overlay)) => {
+                return overlay.render(area, buf, cx, self.core.session(), self.elicitation.as_mut());
+            }
             Some(Overlay::Sessions(picker)) => picker.render(area, buf, cx),
             Some(Overlay::Workspaces(picker)) => picker.render(area, buf, cx),
-            Some(Overlay::Elicitation(modal)) => modal.render(area, buf, cx),
             None => None,
+        };
+        match self.elicitation.as_mut() {
+            Some(modal) => modal.render(area, buf, cx),
+            None => cursor,
         }
     }
 
     pub fn needs_mouse_capture(&self) -> bool {
-        match self.overlay.as_ref() {
-            Some(Overlay::Elicitation(modal)) => modal.needs_mouse_capture(),
-            Some(Overlay::Settings(overlay)) => overlay.needs_mouse_capture(),
-            Some(_) => true,
-            None => match self.route {
-                Route::Conversation => self.composer.has_open_overlay(),
-                Route::GitReview(_) | Route::ArtifactReview(_) => true,
-            },
+        match &self.elicitation {
+            Some(modal) => modal.needs_mouse_capture(),
+            None => self.overlay.is_some() || self.route.is_fullscreen() || self.composer.has_open_overlay(),
         }
     }
 
@@ -85,28 +84,25 @@ impl App {
     }
 
     pub(super) fn close_active(&mut self) {
-        if self.overlay.is_some() {
+        if self.has_modal() {
             self.close_overlay();
         } else {
             self.return_to_conversation();
         }
     }
 
+    /// Closes the overlay along with any question shown over it.
     pub(super) fn close_overlay(&mut self) {
-        self.cancel_overlay_elicitation();
-        if let Some(Overlay::Workspaces(_)) = self.overlay.take() {
+        let closed = self.overlay.take();
+        self.dismiss_elicitation();
+        if let Some(Overlay::Workspaces(_)) = closed {
             self.update_core(SessionView::cancel_workspace_pick);
         }
     }
 
-    pub(super) fn cancel_overlay_elicitation(&mut self) {
-        let id = match self.overlay.as_mut() {
-            Some(Overlay::Elicitation(modal)) => Some(modal.id()),
-            Some(Overlay::Settings(overlay)) => overlay.take_pending_elicitation(),
-            Some(Overlay::Sessions(_) | Overlay::Workspaces(_)) | None => None,
-        };
-        if let Some(id) = id {
-            self.cancel_elicitation(id);
+    pub(super) fn dismiss_elicitation(&mut self) {
+        if let Some(modal) = self.elicitation.take() {
+            self.cancel_elicitation(modal.id());
         }
     }
 
@@ -116,22 +112,13 @@ impl App {
 
     /// Answers `id`, closing the modal that was asking it.
     pub(super) fn answer_elicitation(&mut self, id: ElicitationId, answer: ElicitationAnswer) {
-        match self.overlay.as_mut() {
-            Some(Overlay::Elicitation(modal)) if modal.id() == id => self.overlay = None,
-            Some(Overlay::Settings(overlay)) => overlay.dismiss_elicitation(id),
-            _ => {}
-        }
+        self.elicitation.take_if(|modal| modal.id() == id);
         self.update_core(|core| core.answer_elicitation(id, answer));
     }
 
-    /// The modal still asking `id`, wherever it is drawn.
-    pub(super) fn elicitation_modal_mut(&mut self, id: ElicitationId) -> Option<&mut ElicitationModal> {
-        match self.overlay.as_mut()? {
-            Overlay::Elicitation(modal) => Some(modal),
-            Overlay::Settings(overlay) => overlay.pending_elicitation_mut(),
-            Overlay::Sessions(_) | Overlay::Workspaces(_) => None,
-        }
-        .filter(|modal| modal.id() == id)
+    /// The modal, if it is still asking `id`.
+    pub(super) fn elicitation_mut(&mut self, id: ElicitationId) -> Option<&mut ElicitationModal> {
+        self.elicitation.as_mut().filter(|modal| modal.id() == id)
     }
 
     pub(super) fn return_to_conversation(&mut self) {
@@ -145,7 +132,7 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self) {
-        let overlay = SettingsOverlay::new(self.core.session(), build_theme_entries(self.ui.settings.ui(), &[]));
+        let overlay = SettingsOverlay::new(self.core.session(), build_theme_entries(&self.ui.settings, &[]));
         self.open_overlay(Overlay::Settings(Box::new(overlay)));
         self.queue(HostCommand::ListThemes);
     }

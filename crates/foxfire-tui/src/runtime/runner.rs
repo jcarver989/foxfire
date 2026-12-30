@@ -1,5 +1,4 @@
-use crate::app::App;
-use crate::app::message::Message;
+use crate::app::{App, Message};
 use crate::command::Command;
 use crate::error::AppError;
 use crate::platform::terminal::{TerminalSession, inline_viewport_height};

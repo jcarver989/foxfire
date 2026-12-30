@@ -1,17 +1,19 @@
 use crate::app::keybindings::Keybindings;
-use crate::app::message::Message;
 use crate::command::{Command, HostCommandResult};
 use crate::conversation::plan_tracker::PlanTracker;
 use crate::conversation::progress_indicator::{ProgressIndicator, ProgressPhase};
 use crate::conversation::status_line::{ContextUsageDisplay, StatusLineModel};
+use crate::error::AppError;
 use crate::settings::{
-    ResolvedStatusLineSettings, SettingsModel, UiSettings, resolve_content_padding, resolve_status_line_settings,
+    ResolvedStatusLineSettings, ThemeSettings, UiSettings, resolve_content_padding, resolve_status_line_settings,
     review_theme_choices,
 };
 use crate::surfaces::composer::Composer;
+use crate::surfaces::modal::ElicitationModal;
 use crate::theme::Theme;
 use crate::view::generation::Generation;
 use agent_client_protocol::v2::schema::PlanEntry;
+use crossterm::event::Event;
 use foxfire_acp::conversation::Activity;
 use foxfire_core::session_core::{ForegroundOperation, SessionView, SessionViewConfig, ViewInput};
 use ratatui::buffer::Buffer;
@@ -19,7 +21,6 @@ use ratatui::layout::Rect;
 use std::collections::VecDeque;
 use std::time::Instant;
 
-pub mod message;
 mod navigation;
 
 pub use navigation::{Overlay, Route};
@@ -37,6 +38,10 @@ pub struct App {
     ui: UiConfig,
     route: Route,
     overlay: Option<Overlay>,
+    /// The question the agent is waiting on. The settings overlay makes room for
+    /// it, since authenticating a server from there asks for a browser this way;
+    /// anywhere else it is a modal of its own.
+    elicitation: Option<ElicitationModal>,
     progress: ProgressIndicator,
     spinner_tick: usize,
     composer: Composer,
@@ -49,6 +54,13 @@ pub struct App {
 pub struct AppConfig {
     pub session: SessionViewConfig,
     pub settings: UiSettings,
+}
+
+pub enum Message {
+    Terminal(Event),
+    Session(Box<ViewInput>),
+    Host(Box<HostCommandResult>),
+    Tick(Instant),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -72,7 +84,9 @@ impl App {
             keybindings: Keybindings::from_settings(&config.settings),
             theme,
             theme_generation: Generation::default(),
-            settings: SettingsModel::new(config.settings.clone()),
+            settings: config.settings,
+            theme_in_flight: false,
+            queued_theme: None,
         };
         let mut app = Self {
             core: SessionView::new(config.session),
@@ -80,6 +94,7 @@ impl App {
             ui,
             route: Route::Conversation,
             overlay: None,
+            elicitation: None,
             progress: ProgressIndicator::default(),
             spinner_tick: 0,
             composer: Composer::new(),
@@ -137,17 +152,17 @@ impl App {
     }
 
     pub fn has_modal(&self) -> bool {
-        self.overlay.is_some()
+        self.overlay.is_some() || self.elicitation.is_some()
     }
 
     pub fn full_screen_active(&self) -> bool {
         self.route.is_fullscreen()
     }
 
-    pub fn exit_result(&self) -> Option<Result<(), crate::error::AppError>> {
+    pub fn exit_result(&self) -> Option<Result<(), AppError>> {
         match self.exit_state {
             ExitState::Exiting => Some(Ok(())),
-            ExitState::ConnectionLost => Some(Err(crate::error::AppError::ConnectionLost)),
+            ExitState::ConnectionLost => Some(Err(AppError::ConnectionLost)),
             ExitState::Idle | ExitState::Confirming(_) => None,
         }
     }
@@ -228,7 +243,7 @@ impl App {
         match result {
             HostCommandResult::ThemesListed(files) => {
                 if let Some(Overlay::Settings(overlay)) = self.overlay.as_mut() {
-                    overlay.set_local_entries(build_theme_entries(self.ui.settings.ui(), &files));
+                    overlay.set_local_entries(build_theme_entries(&self.ui.settings, &files));
                 }
                 match &mut self.route {
                     Route::GitReview(screen) => screen.set_theme_choices(review_theme_choices(&files)),
@@ -237,16 +252,14 @@ impl App {
                 }
             }
             HostCommandResult::ThemeApplied(result) => self.finish_theme_change(result),
-            HostCommandResult::BellFailed(error) => self.update_core(|core| core.report_error(&error)),
+            HostCommandResult::BellFailed(error) => self.update_core(|core| core.report_error(&error.to_string())),
             HostCommandResult::UrlOpened { elicitation, result } => {
-                if let Some(answer) =
-                    self.elicitation_modal_mut(elicitation).and_then(|modal| modal.on_url_opened(result))
-                {
+                if let Some(answer) = self.elicitation_mut(elicitation).and_then(|modal| modal.on_url_opened(result)) {
                     self.answer_elicitation(elicitation, answer);
                 }
             }
             HostCommandResult::UrlCopied { elicitation, result } => {
-                if let Some(modal) = self.elicitation_modal_mut(elicitation) {
+                if let Some(modal) = self.elicitation_mut(elicitation) {
                     modal.on_url_copied(result);
                 }
             }
@@ -269,7 +282,9 @@ impl App {
 }
 
 struct UiConfig {
-    settings: SettingsModel,
+    settings: UiSettings,
+    theme_in_flight: bool,
+    queued_theme: Option<ThemeSettings>,
     keybindings: Keybindings,
     content_padding: usize,
     status_line: ResolvedStatusLineSettings,
