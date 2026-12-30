@@ -1,48 +1,69 @@
 //! A private review driven by the host's input loop.
 
-use std::collections::VecDeque;
-use std::future::pending;
-use std::sync::Arc;
-
-use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent};
-use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource, failed_review};
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-use foxfire_core::runtime::{ReviewConnection, ReviewOverride};
-use foxfire_core::session_core::ViewInput;
-use foxfire_runtime::{BlockHandle, BlockId, CallError, Client, Lifetime, RuntimeError, Watch};
-use futures::future::{BoxFuture, OptionFuture};
-use futures::stream::{FuturesUnordered, StreamExt};
-use tokio::sync::{mpsc, watch};
+mod connection;
+
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+pub use connection::ReviewOverride;
 
 use crate::code_review::read_live;
-use crate::diff::{Diff, DiffConfig, DiffError, DiffExt, DiffState, LiveReply, LiveRequest, LiveWrite};
+use crate::diff::{Diff, DiffConfig, DiffError, DiffExt, DiffState, LiveReply, LiveRequest, LiveRevision, LiveWrite};
+use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent};
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+use connection::ReviewConnection;
+use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource, failed_review};
+use foxfire_core::session_core::ViewInput;
+use foxfire_runtime::{BlockHandle, BlockId, CallError, Client, Lifetime, RuntimeError, Watch};
+use futures::future::{BoxFuture, OptionFuture, ready};
+use futures::stream::{FuturesUnordered, StreamExt};
+use std::collections::VecDeque;
+use std::future::pending;
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+use std::mem::take;
+use std::sync::Arc;
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+use tokio::runtime::Handle;
 
 type Request = (Option<RequestId>, DiffReviewEvent);
+type Loaded = (LiveRevision, Result<Arc<ClientState>, CallError<DiffError>>);
 type Closing = FuturesUnordered<BoxFuture<'static, ()>>;
 
 /// A private, session-owned `Diff` per open review.
 pub struct ReviewDriver {
     client: Client,
-    remote: watch::Sender<Option<bool>>,
+    remote: Option<bool>,
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
     source: Option<ReviewOverride>,
-    session: Option<Session>,
+    review: Option<Review>,
     ready: VecDeque<ViewInput>,
     closing: Closing,
 }
 
-struct Session {
-    task: BoxFuture<'static, ()>,
-    requests: mpsc::UnboundedSender<Request>,
-    results: mpsc::Receiver<ViewInput>,
-    lease: watch::Receiver<Option<BlockId>>,
+struct Review {
+    phase: Phase,
+    lease: Option<BlockId>,
+    diff: Option<BlockHandle<Diff>>,
+    queued: VecDeque<Request>,
+    action: Option<BoxFuture<'static, ViewInput>>,
     last: Option<Arc<ClientState>>,
 }
 
-struct Worker {
-    requests: mpsc::UnboundedReceiver<Request>,
-    results: mpsc::Sender<ViewInput>,
-    lease: watch::Sender<Option<BlockId>>,
+/// Every pending step is kept here, so cancelling a poll loses nothing.
+enum Phase {
+    Opening(BoxFuture<'static, Result<BlockHandle<Diff>, ClientError>>),
+    Starting(BoxFuture<'static, Result<Watch<DiffState>, CallError<DiffError>>>),
+    Following(Following),
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+    Connecting(BoxFuture<'static, Result<ReviewConnection, ClientError>>),
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+    Connected(ReviewConnection),
+    Failed,
+}
+
+struct Following {
+    watch: Watch<DiffState>,
+    read: Option<BoxFuture<'static, Loaded>>,
+    published: Option<LiveRevision>,
 }
 
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
@@ -50,9 +71,9 @@ impl Drop for ReviewDriver {
     fn drop(&mut self) {
         self.close();
         if !self.closing.is_empty()
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            && let Ok(runtime) = Handle::try_current()
         {
-            let mut closing = std::mem::take(&mut self.closing);
+            let mut closing = take(&mut self.closing);
             runtime.spawn(async move { while closing.next().await.is_some() {} });
         }
     }
@@ -63,10 +84,10 @@ impl ReviewDriver {
     pub fn new(client: Client) -> Self {
         Self {
             client,
-            remote: watch::Sender::new(None),
+            remote: None,
             #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
             source: None,
-            session: None,
+            review: None,
             ready: VecDeque::new(),
             closing: Closing::new(),
         }
@@ -74,10 +95,9 @@ impl ReviewDriver {
 
     /// Rebind an open review on the next poll, without replaying any requests.
     pub fn resume(client: Client, lease: BlockId) -> Self {
-        let mut review = Self::new(client.clone());
-        let grant = review.remote.subscribe();
-        review.session = Some(Session::new(Some(lease), move |worker| worker.workspace(client, grant)));
-        review
+        let mut driver = Self::new(client.clone());
+        driver.review = Some(Review::workspace(client, Some(lease)));
+        driver
     }
 
     /// Review what a host-configured endpoint serves from the next open, or the workspace with `None`.
@@ -88,7 +108,7 @@ impl ReviewDriver {
 
     /// Restrict repository writes and allow submission only with a connected agent.
     pub fn set_remote(&mut self, has_agent: bool) {
-        self.remote.send_replace(Some(has_agent));
+        self.remote = Some(has_agent);
     }
 
     /// Withdraw submission from the current review and all subsequent publications.
@@ -99,39 +119,37 @@ impl ReviewDriver {
 
     /// Whether a review is opening, active, or displaying a failure.
     pub fn is_open(&self) -> bool {
-        self.session.is_some()
+        self.review.is_some()
     }
 
     /// Open once, replaying the latest publication on subsequent requests.
     pub fn open(&mut self, source: ReviewSource) -> Option<ViewInput> {
         if !self.is_open() {
-            let client = self.client.clone();
-            let grant = self.remote.subscribe();
-            #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-            let configured = self.source.clone();
-            self.session = Some(Session::new(None, move |worker| async move {
-                #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-                if let Some(configured) = configured {
-                    return worker.connection(configured).await;
-                }
-                match source {
-                    ReviewSource::Unavailable(reason) => worker.fail(ClientError::Transport(reason)).await,
-                    ReviewSource::Workspace => worker.workspace(client, grant).await,
-                }
-            }));
+            self.review = Some(self.start(source));
         }
         self.cached()
     }
 
+    fn start(&self, source: ReviewSource) -> Review {
+        #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+        if let Some(configured) = self.source.clone() {
+            return Review::new(Phase::Connecting(Box::pin(ReviewConnection::open(configured))));
+        }
+        match source {
+            ReviewSource::Workspace => Review::workspace(self.client.clone(), None),
+            ReviewSource::Unavailable(reason) => {
+                Review::new(Phase::Opening(Box::pin(ready(Err(ClientError::Transport(reason))))))
+            }
+        }
+    }
+
     fn cached(&self) -> Option<ViewInput> {
-        Some(publication(self.session.as_ref()?.last.as_ref()?, *self.remote.borrow()))
+        Some(publication(self.review.as_ref()?.last.as_ref()?, self.remote))
     }
 
     /// Transfer the review to a reconnecting view instead of closing it on drop.
     pub fn detach(mut self) -> Option<BlockId> {
-        let lease = (*self.session.as_ref()?.lease.borrow())?;
-        self.session = None;
-        Some(lease)
+        self.review.take()?.lease
     }
 
     /// Stop following and close all private instances, including replaced reviews.
@@ -142,8 +160,8 @@ impl ReviewDriver {
 
     fn close(&mut self) {
         self.ready.clear();
-        if let Some(session) = self.session.take() {
-            self.closing.push(session.task);
+        if let Some(review) = self.review.take() {
+            self.closing.push(review.close());
         }
     }
 
@@ -157,132 +175,159 @@ impl ReviewDriver {
             }
             GitReviewCommand::Event(_, DiffReviewEvent::CopyFormattedReview(_)) => (),
             GitReviewCommand::Event(origin, event) => {
-                if let Some(reply) = rejection(*self.remote.borrow(), &event) {
+                if let Some(reply) = rejection(self.remote, &event) {
                     self.ready.push_back(ViewInput::Reply(origin, reply));
-                } else if let Some(session) = &self.session {
-                    let _ = session.requests.send((origin, event));
+                } else if let Some(review) = &mut self.review {
+                    review.queued.push_back((origin, event));
                 }
             }
         }
     }
 
-    /// The worker is polled here, not spawned. Cancelling a poll leaves its calls intact.
+    /// Drives the open review and any that are closing. Cancelling a poll leaves its calls intact.
     pub async fn next(&mut self) -> ViewInput {
         if let Some(result) = self.ready.pop_front() {
             return result;
         }
-        let Some(session) = &mut self.session else {
+        let Some(review) = &mut self.review else {
             while self.closing.next().await.is_some() {}
             return pending().await;
         };
         loop {
-            tokio::select! {
-                Some(()) = self.closing.next() => (),
-                () = &mut session.task => unreachable!("review worker exited before close"),
-                Some(result) = session.results.recv() => {
-                    if let ViewInput::GitReview(model) = result {
-                        session.last = Some(model.clone());
-                        return publication(&model, *self.remote.borrow());
-                    }
-                    return result;
-                }
-            }
-        }
-    }
-}
-
-impl Session {
-    fn new<T: Future<Output = ()> + Send + 'static>(lease: Option<BlockId>, run: impl FnOnce(Worker) -> T) -> Self {
-        let (requests, incoming) = mpsc::unbounded_channel();
-        let (outgoing, results) = mpsc::channel(1);
-        let (current, lease) = watch::channel(lease);
-        let task = Box::pin(run(Worker { requests: incoming, results: outgoing, lease: current }));
-        Self { task, requests, results, lease, last: None }
-    }
-}
-
-impl Worker {
-    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    async fn connection(mut self, source: ReviewOverride) {
-        let opened = tokio::select! {
-            () = self.results.closed() => return,
-            opened = ReviewConnection::open(source) => opened,
-        };
-        let mut review = match opened {
-            Ok(review) => review,
-            Err(error) => return self.fail(error).await,
-        };
-        loop {
             let input = tokio::select! {
-                biased;
-                () = self.results.closed() => return,
-                Some((origin, event)) = self.requests.recv() => {
-                    let Some(reply) = review.dispatch(origin, event) else { continue };
-                    reply
-                }
-                input = review.next() => {
-                    let Some(input) = input else { return self.reject().await };
-                    input
-                }
+                Some(()) = self.closing.next() => continue,
+                input = review.next(self.remote) => input,
             };
-            if self.results.send(input).await.is_err() {
-                return;
-            }
+            let ViewInput::GitReview(state) = input else { return input };
+            let shown = publication(&state, self.remote);
+            review.last = Some(state);
+            return shown;
         }
     }
+}
 
-    async fn workspace(mut self, client: Client, grant: watch::Receiver<Option<bool>>) {
-        // Finish interrupted allocations before closing, but cancel subscriptions and actions promptly.
-        let lease = *self.lease.borrow();
-        if lease.is_none() && self.results.is_closed() {
-            return;
-        }
-        let diff = match open_diff(&client, lease).await {
-            Ok(diff) => diff,
-            Err(error) => return self.fail(ClientError::Transport(error.to_string())).await,
-        };
-        self.lease.send_replace(Some(*diff.id()));
-        let started = tokio::select! {
-            biased;
-            () = self.results.closed() => None,
-            result = start(&diff) => Some(result),
-        };
-        match started {
-            None => (),
-            Some(Ok(watch)) => {
-                let error = tokio::select! {
-                    biased;
-                    () = self.results.closed() => None,
-                    error = publications(&diff, watch, &self.results) => Some(error),
-                    () = actions(&diff, &mut self.requests, &self.results, grant) => None,
-                };
-                if let Some(error) = error {
-                    self.fail(ClientError::Transport(error)).await;
+impl Review {
+    fn new(phase: Phase) -> Self {
+        Self { phase, lease: None, diff: None, queued: VecDeque::new(), action: None, last: None }
+    }
+
+    fn workspace(client: Client, lease: Option<BlockId>) -> Self {
+        Self { lease, ..Self::new(Phase::Opening(Box::pin(open_diff(client, lease)))) }
+    }
+
+    async fn next(&mut self, remote: Option<bool>) -> ViewInput {
+        loop {
+            match &mut self.phase {
+                Phase::Opening(opening) => match opening.await {
+                    Ok(diff) => {
+                        self.lease = Some(*diff.id());
+                        self.phase = Phase::Starting(Box::pin(start(diff.clone())));
+                        self.diff = Some(diff);
+                    }
+                    Err(error) => return self.fail(error),
+                },
+                Phase::Starting(starting) => match starting.await {
+                    Ok(watch) => self.phase = Phase::Following(Following { watch, read: None, published: None }),
+                    Err(error) => {
+                        if !is_lost(&error) {
+                            (self.lease, self.diff) = (None, None);
+                        }
+                        return self.fail(ClientError::Transport(error.to_string()));
+                    }
+                },
+                Phase::Following(following) => {
+                    if self.action.is_none()
+                        && let Some(diff) = &self.diff
+                        && let Some((origin, event)) = self.queued.pop_front()
+                    {
+                        self.action = Some(Box::pin(act(diff.clone(), origin, event, remote)));
+                    }
+                    tokio::select! {
+                        biased;
+                        published = following.next(self.diff.as_ref()) => match published {
+                            Ok(state) => return ViewInput::GitReview(state),
+                            Err(error) => return self.fail(error),
+                        },
+                        Some(reply) = OptionFuture::from(self.action.as_mut()) => {
+                            self.action = None;
+                            return reply;
+                        }
+                    }
+                }
+                #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+                Phase::Connecting(connecting) => match connecting.await {
+                    Ok(connection) => self.phase = Phase::Connected(connection),
+                    Err(error) => return self.fail(error),
+                },
+                #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+                Phase::Connected(connection) => {
+                    if let Some((origin, event)) = self.queued.pop_front() {
+                        if let Some(reply) = connection.dispatch(origin, event) {
+                            return reply;
+                        }
+                    } else if let Some(input) = connection.next().await {
+                        return input;
+                    } else {
+                        self.phase = Phase::Failed;
+                    }
+                }
+                Phase::Failed => {
+                    if let Some(action) = &mut self.action {
+                        let reply = action.await;
+                        self.action = None;
+                        return reply;
+                    }
+                    let Some((origin, event)) = self.queued.pop_front() else { return pending().await };
+                    return ViewInput::Reply(origin, Reply::disconnected_review(event));
                 }
             }
-            Some(Err(error @ CallError::Runtime(RuntimeError::TransportLost | RuntimeError::Closed))) => {
-                self.fail(ClientError::Transport(error.to_string())).await;
-            }
-            Some(Err(error)) => {
-                self.lease.send_replace(None);
+        }
+    }
+
+    fn fail(&mut self, error: ClientError) -> ViewInput {
+        self.phase = Phase::Failed;
+        ViewInput::GitReview(failed_review(error))
+    }
+
+    /// Finish an interrupted allocation before closing it, but cancel subscriptions and actions at once.
+    fn close(self) -> BoxFuture<'static, ()> {
+        let Self { phase, diff, .. } = self;
+        let opening = if let Phase::Opening(opening) = phase { Some(opening) } else { None };
+        Box::pin(async move {
+            let opened = OptionFuture::from(opening).await.and_then(Result::ok);
+            if let Some(diff) = diff.or(opened) {
                 let _ = diff.close().await;
-                return self.fail(ClientError::Transport(error.to_string())).await;
             }
-        }
-        let _ = diff.close().await;
+        })
     }
+}
 
-    async fn fail(self, error: ClientError) {
-        if self.results.send(ViewInput::GitReview(failed_review(error))).await.is_ok() {
-            self.reject().await;
-        }
-    }
-
-    async fn reject(mut self) {
-        while let Some((origin, event)) = self.requests.recv().await {
-            let reply = ViewInput::Reply(origin, Reply::disconnected_review(event));
-            if self.results.send(reply).await.is_err() {
-                break;
+impl Following {
+    /// The next publication the review has not shown.
+    async fn next(&mut self, diff: Option<&BlockHandle<Diff>>) -> Result<Arc<ClientState>, ClientError> {
+        let lost = |error: &dyn ToString| ClientError::Transport(error.to_string());
+        loop {
+            if self.read.is_none()
+                && let Some(diff) = diff.cloned()
+                && let Some(revision) = self.watch.current().state.live
+                && self.published != Some(revision)
+            {
+                self.read = Some(Box::pin(async move { (revision, read_live(&diff, revision).await) }));
+            }
+            tokio::select! {
+                biased;
+                update = self.watch.changed() => {
+                    update.map_err(|error| lost(&error))?;
+                    self.read = None;
+                }
+                Some((revision, result)) = OptionFuture::from(self.read.as_mut()) => {
+                    self.read = None;
+                    self.published = Some(revision);
+                    match result {
+                        Err(CallError::Domain(DiffError::StaleDocument)) => (),
+                        result => return result.map_err(|error| lost(&error)),
+                    }
+                }
             }
         }
     }
@@ -308,67 +353,47 @@ fn rejection(remote: Option<bool>, event: &DiffReviewEvent) -> Option<Reply> {
 }
 
 /// Attach to the review a lease refers to, unless it has expired.
-async fn open_diff(client: &Client, lease: Option<BlockId>) -> Result<BlockHandle<Diff>, RuntimeError> {
-    if let Some(id) = lease {
-        match client.attach::<Diff>(id).await {
-            Err(RuntimeError::NotFound) => (),
-            attached => return attached,
+async fn open_diff(client: Client, lease: Option<BlockId>) -> Result<BlockHandle<Diff>, ClientError> {
+    let attached = match lease {
+        Some(id) => client.attach::<Diff>(id).await,
+        None => Err(RuntimeError::NotFound),
+    };
+    let opened = match attached {
+        Err(RuntimeError::NotFound) => client.create::<Diff>(DiffConfig::default()).lifetime(Lifetime::Session).await,
+        attached => attached,
+    };
+    opened.map_err(|error| ClientError::Transport(error.to_string()))
+}
+
+/// Follow a review, closing one that can never be shown. A review whose connection was lost can be resumed.
+async fn start(diff: BlockHandle<Diff>) -> Result<Watch<DiffState>, CallError<DiffError>> {
+    let started = async {
+        let watch = diff.watch().await?;
+        if watch.current().state.live.is_none() {
+            diff.review(LiveRequest::Start).await?;
         }
+        Ok(watch)
+    };
+    let started = started.await;
+    if started.as_ref().is_err_and(|error| !is_lost(error)) {
+        let _ = diff.close().await;
     }
-    client.create::<Diff>(DiffConfig::default()).lifetime(Lifetime::Session).await
+    started
 }
 
-async fn start(diff: &BlockHandle<Diff>) -> Result<Watch<DiffState>, CallError<DiffError>> {
-    let watch = diff.watch().await?;
-    if watch.current().state.live.is_none() {
-        diff.review(LiveRequest::Start).await?;
-    }
-    Ok(watch)
+fn is_lost(error: &CallError<DiffError>) -> bool {
+    matches!(error, CallError::Runtime(RuntimeError::TransportLost | RuntimeError::Closed))
 }
 
-async fn publications(
-    diff: &BlockHandle<Diff>,
-    mut watch: Watch<DiffState>,
-    results: &mpsc::Sender<ViewInput>,
-) -> String {
-    let mut requested = None;
-    loop {
-        let revision = watch.current().state.live;
-        let read = revision.filter(|id| Some(*id) != requested).map(|id| read_live(diff, id));
-        tokio::select! {
-            biased;
-            update = watch.changed() => if let Err(error) = update { return error.to_string(); },
-            Some(result) = OptionFuture::from(read) => {
-                requested = revision;
-                match result {
-                    Ok(model) => { let _ = results.send(ViewInput::GitReview(model)).await; }
-                    Err(CallError::Domain(DiffError::StaleDocument)) => (),
-                    Err(error) => return error.to_string(),
-                }
-            }
-        }
-    }
-}
-
-async fn actions(
-    diff: &BlockHandle<Diff>,
-    requests: &mut mpsc::UnboundedReceiver<Request>,
-    results: &mpsc::Sender<ViewInput>,
-    grant: watch::Receiver<Option<bool>>,
-) {
-    while let Some((origin, event)) = requests.recv().await {
-        // A queued request may outlive its grant.
-        let remote = *grant.borrow();
-        let reply = handle(diff, event, remote).await;
-        if results.send(ViewInput::Reply(origin, reply)).await.is_err() {
-            break;
-        }
-    }
-}
-
-async fn handle(diff: &BlockHandle<Diff>, event: DiffReviewEvent, remote: Option<bool>) -> Reply {
+/// Checks the grant again, because a queued request may outlive it.
+async fn act(
+    diff: BlockHandle<Diff>,
+    origin: Option<RequestId>,
+    event: DiffReviewEvent,
+    remote: Option<bool>,
+) -> ViewInput {
     if let Some(reply) = rejection(remote, &event) {
-        return reply;
+        return ViewInput::Reply(origin, reply);
     }
     let result = match event.clone() {
         DiffReviewEvent::Lookup(lookup) => diff.review(LiveRequest::Lookup(lookup)).await,
@@ -377,9 +402,10 @@ async fn handle(diff: &BlockHandle<Diff>, event: DiffReviewEvent, remote: Option
         DiffReviewEvent::Refresh => diff.review(LiveRequest::Refresh).await,
         action => diff.repository_action(LiveWrite(action)).await,
     };
-    match result {
+    let reply = match result {
         Ok(LiveReply::Lookup(reply)) => Reply::GitReviewLookup(reply),
         Ok(LiveReply::Action(reply)) => Reply::GitReviewAction(reply),
         Err(_) => Reply::disconnected_review(event),
-    }
+    };
+    ViewInput::Reply(origin, reply)
 }

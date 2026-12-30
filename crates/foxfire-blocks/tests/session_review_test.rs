@@ -2,20 +2,22 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
+use tokio::task::yield_now;
 
 use clankerdiff_client::{
     BaseSelection, ConnectionState, DiffDocument, DiffReviewEvent, DiffScope, Lookup, LookupReply, LookupRequest,
     RepositoryAction, ReviewTarget,
 };
-use clankerdiff_core::{DiffSide, LineAnchor, Review, ReviewSubmission, SourcePath};
+use clankerdiff_core::{DiffSide, LineAnchor, RepoPath, Review, ReviewSubmission, SourcePath};
 use foxfire_blocks::diff::{Diff, DiffView, LiveRequest};
-use foxfire_blocks::session::ReviewDriver;
+use foxfire_blocks::session::{ReviewDriver, ReviewOverride};
 use foxfire_blocks::workspace;
 use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
-use foxfire_core::runtime::ReviewOverride;
-use foxfire_core::session_core::ViewInput;
-use foxfire_core::testing::TestWorkspace;
+use foxfire_core::composer::file_listing::FileListing;
+use foxfire_core::session_core::{SessionView, ViewInput};
+use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder, TestWorkspace};
 use foxfire_remote::Invocation;
 use foxfire_runtime::{Block, RuntimeError};
 use futures::FutureExt;
@@ -72,7 +74,7 @@ async fn live_reviews_have_private_targets_and_support_navigation_and_comments()
     assert!(first.next().now_or_never().is_none());
     drop(second);
     while !client.list().await?.is_empty() {
-        tokio::task::yield_now().await;
+        yield_now().await;
     }
     host.shutdown().await?;
     Ok(())
@@ -205,7 +207,7 @@ async fn replacement_cleans_up_interrupted_creation_and_discards_requests() -> R
     }
     resumed.shutdown().await;
     while !client.list().await?.is_empty() {
-        tokio::task::yield_now().await;
+        yield_now().await;
     }
     host.shutdown().await?;
     Ok(())
@@ -271,6 +273,61 @@ async fn a_review_that_cannot_be_opened_says_why_without_falling_back() -> Resul
     }
     host.shutdown().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn a_review_lists_the_files_of_the_repository_it_reads_as_they_change() -> Result<(), Error> {
+    let git = FakeGit::new("/repo").with_committed("src/lib.rs", "pub fn a() {}\n").with_untracked("notes.md", "n");
+    let mut shown = Shown::open(git.clone()).await?;
+    assert_eq!(shown.view.files(), FileListing::Pending);
+
+    shown.until(|files| *files != FileListing::Pending).await;
+
+    let FileListing::Listed(files) = shown.view.files() else { panic!("listed: {:?}", shown.view.files()) };
+    assert_eq!(files.root, Path::new("/repo"));
+    assert_eq!(files.paths.iter().map(RepoPath::as_str).collect::<Vec<_>>(), ["notes.md", "src/lib.rs"]);
+    let mention = files.attachment(&files.paths[1]);
+    assert_eq!((mention.path.as_path(), mention.display_name.as_str()), (Path::new("/repo/src/lib.rs"), "src/lib.rs"));
+
+    git.add_file("src/new.rs", "pub fn b() {}\n");
+    shown.until(|files| matches!(files, FileListing::Listed(files) if files.paths.len() == 3)).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn files_outside_a_repository_fail_with_the_reason() -> Result<(), Error> {
+    let mut shown = Shown::open(FakeGit::not_a_repository("/repo")).await?;
+
+    shown.until(|files| *files != FileListing::Pending).await;
+
+    let files = shown.view.files();
+    assert!(matches!(&files, FileListing::Failed(reason) if reason.contains("not inside a Git worktree")), "{files:?}");
+    Ok(())
+}
+
+/// A view of the review a fake repository serves.
+struct Shown {
+    view: SessionView,
+    review: ReviewDriver,
+}
+
+impl Shown {
+    async fn open(git: FakeGit) -> Result<Self, Error> {
+        let mut view = SessionView::new(SessionCoreConfigBuilder::new().build());
+        view.ensure_git_review();
+        let host = workspace::builder(TestWorkspace::new().root()).await?.build()?;
+        let mut review = ReviewDriver::new(host.client());
+        review.set_override(Some(ReviewOverride::InMemory(git)));
+        review.open(ReviewSource::Workspace);
+        Ok(Self { view, review })
+    }
+
+    async fn until(&mut self, done: impl Fn(&FileListing) -> bool) {
+        while !done(&self.view.files()) {
+            let input = self.review.next().await;
+            self.view.on_input(input);
+        }
+    }
 }
 
 fn stdio(program: &str, repo: &TestWorkspace) -> ReviewOverride {
