@@ -2,7 +2,7 @@ use agent_client_protocol::v2::schema::{AbsolutePath, SessionInfo};
 use foxfire_acp::testing::FakeAgent;
 use foxfire_desktop::agents::{AgentProfile, Agents, CommandLine};
 use foxfire_desktop::sessions::{AcpSessions, SessionSource};
-use foxfire_desktop::target::AgentConnector;
+use foxfire_desktop::target::{AgentConnector, ConnectError};
 use foxfire_desktop::testing::FakeConnector;
 use std::path::Path;
 use std::sync::Arc;
@@ -26,6 +26,39 @@ async fn every_page_of_an_agents_sessions_is_listed() {
     let listed = sessions(&connector).list(&default_agent("/alpha")).await.unwrap();
 
     assert_eq!(listed, all);
+}
+
+#[tokio::test]
+async fn concurrent_lists_share_one_connection() -> Result<(), ConnectError> {
+    let connector = FakeConnector::default();
+    let expected = vec![saved("here", "/alpha")];
+    connector.script("/alpha", FakeAgent::default().sessions(expected.clone()));
+    let (sessions, alpha) = (sessions(&connector), default_agent("/alpha"));
+
+    let (first, second) = tokio::try_join!(sessions.list(&alpha), sessions.list(&alpha))?;
+
+    assert_eq!(first, expected);
+    assert_eq!(second, expected);
+    assert_eq!(connector.live_agents("/alpha"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_lists_share_a_reconnect_after_the_agent_dies() -> Result<(), ConnectError> {
+    let connector = FakeConnector::default();
+    connector.script("/alpha", FakeAgent::default().sessions(vec![saved("before", "/alpha")]));
+    let (sessions, alpha) = (sessions(&connector), default_agent("/alpha"));
+    sessions.list(&alpha).await?;
+    connector.kill_agents("/alpha");
+    let expected = vec![saved("after", "/alpha")];
+    connector.script("/alpha", FakeAgent::default().sessions(expected.clone()));
+
+    let (first, second) = tokio::try_join!(sessions.list(&alpha), sessions.list(&alpha))?;
+
+    assert_eq!(first, expected);
+    assert_eq!(second, expected);
+    assert_eq!(connector.live_agents("/alpha"), 1);
+    Ok(())
 }
 
 #[tokio::test]

@@ -17,7 +17,6 @@ mod settings_editor;
 pub mod sidebar;
 pub mod target;
 mod tasks;
-mod temp_dir;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod thread_view;
@@ -74,8 +73,12 @@ pub fn run(cli: Cli) {
     let options = window_options(&saved);
     let remotes: Arc<dyn Remotes> = Arc::new(CommandRemotes);
     let connector = Arc::new(AgentConnector::new(remotes.clone(), Arc::new(ProcessTransport)));
+    let sessions = {
+        let _entered = runtime.enter();
+        Arc::new(AcpSessions::new(connector.clone()))
+    };
     let config = DesktopConfig {
-        sessions: Arc::new(AcpSessions::new(connector.clone())),
+        sessions,
         connector,
         clock: Arc::new(SystemClock),
         agents: Agents::new(cli.agent, settings.clone()),

@@ -6,7 +6,7 @@ use clankerdiff_client::ConnectionHeader;
 use foxfire_acp::process::AgentProcess;
 use foxfire_acp::websocket::{self, Endpoint};
 use foxfire_artifacts::ArtifactHost;
-use foxfire_artifacts::store::{StoreError, TmpDir};
+use foxfire_artifacts::store::StoreError;
 use foxfire_core::connection::{Connection, ConnectionError, Session};
 use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_model::WorkspaceAccess;
@@ -57,6 +57,10 @@ pub struct ProcessTransport;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
+    #[error("the session cache stopped")]
+    CacheStopped,
+    #[error(transparent)]
+    Shared(Arc<ConnectError>),
     #[error(transparent)]
     Variable(#[from] VarError),
     #[error("failed to start `{program}`: {source}")]
@@ -212,7 +216,7 @@ impl AgentConnector {
         let transport = match &agent.config.transport {
             AgentTransport::Stdio(command) => {
                 let local = self.transport.stdio(&expand_command_line(command, &agent.vars())?, dir).await?;
-                DynConnectTo::new(ArtifactHost::new(local, TmpDir::new()?))
+                DynConnectTo::new(ArtifactHost::temporary(local)?)
             }
             AgentTransport::WebSocket(source) => {
                 self.transport.websocket(&self.resolve(source, agent).await?, Duration::ZERO).await?
