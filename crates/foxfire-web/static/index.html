@@ -13,10 +13,10 @@
 </head>
 <body>
   <canvas id="foxfire" aria-label="Foxfire"></canvas>
-  <p id="startup" role="status">Open this page with <code>?relay=ws://127.0.0.1:7777</code> to connect to your local Foxfire relay.</p>
+  <p id="startup" role="status">Open this page with <code>?runtime=ws://127.0.0.1:7777/blocks/v1</code> to connect to your local Foxfire relay.</p>
   <script type="module">
     const query = new URLSearchParams(location.search);
-    const relay = query.get('relay');
+    const relay = query.get('runtime');
     if (relay) {
       const status = document.getElementById('startup');
       status.textContent = 'Loading Foxfire…';

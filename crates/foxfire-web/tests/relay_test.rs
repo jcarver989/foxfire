@@ -1,6 +1,9 @@
+use agent_client_protocol::v2::schema::Implementation;
 use foxfire_acp::testing::{FakeAgent, run_local};
 use foxfire_acp::websocket::Endpoint;
-use foxfire_relay::Relay;
+use foxfire_blocks::{agent::AgentHost, workspace};
+use foxfire_core::connection::Connection;
+use foxfire_runtime::{FrameTransport, Grants, RpcServer, RuntimeError};
 use foxfire_ui::platform::ChatPlatform;
 use foxfire_web::relay_view;
 use rouge::core::InputKind;
@@ -11,16 +14,18 @@ use rouge::reactive::{Entered, Runtime, set_tokio};
 use rouge_widgets::testing::component_test;
 use std::io;
 use std::rc::Rc;
+use std::time::Duration;
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
+use tokio::sync::watch;
 use tokio::task::yield_now;
+use tokio_tungstenite::accept_async;
 
 #[test]
 fn a_conversation_is_held_with_a_relay() -> Result<(), TestError> {
     run_local(async {
-        let agent = FakeAgent::new("live").prompt_reply("Hello from the relay.");
-        let mut browser = Browser::open(agent, InputKind::Pointer).await?;
+        let mut browser = Browser::open(InputKind::Pointer).await?;
         browser.ui.hover_on("project-relay")?;
         browser.ui.advance(0.0);
         browser.ui.advance_frames(5);
@@ -44,7 +49,7 @@ fn a_conversation_is_held_with_a_relay() -> Result<(), TestError> {
 #[test]
 fn a_touch_relay_keeps_its_draft_when_reopened() -> Result<(), TestError> {
     run_local(async {
-        let mut browser = Browser::open(FakeAgent::new("live"), InputKind::Touch).await?;
+        let mut browser = Browser::open(InputKind::Touch).await?;
         assert!(browser.ui.bounds_of("launch-relay").is_none());
         browser.ui.tap_on("thread-relay")?;
         browser.wait_for_session().await;
@@ -74,12 +79,15 @@ enum TestError {
     Ui(#[from] UiError),
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error(transparent)]
+    Runtime(#[from] RuntimeError),
 }
 
 struct Browser {
     ui: TestUi,
     _entered: Entered,
     _workspace: TempDir,
+    _host: foxfire_runtime::Runtime,
 }
 
 struct NoPlatform;
@@ -89,18 +97,39 @@ impl ChatPlatform for NoPlatform {
 }
 
 impl Browser {
-    async fn open(agent: FakeAgent, input: InputKind) -> Result<Self, TestError> {
+    async fn open(input: InputKind) -> Result<Self, TestError> {
         let workspace = TempDir::new()?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let endpoint = Endpoint::new(format!("ws://{}", listener.local_addr()?));
-        tokio::spawn(Relay::new(workspace.path().to_path_buf()).serve(listener, agent.serve()));
+        let endpoint = Endpoint::new(format!("ws://{}/blocks/v1", listener.local_addr()?));
+        let root = workspace.path().to_owned();
+        let host = AgentHost::register_with(workspace::builder(&root).await?, move || {
+            let root = root.clone();
+            async move {
+                let agent = FakeAgent::new("live").prompt_reply("Hello from the relay.");
+                let connection = Connection::connect_to(Implementation::new("web-test", "1"), agent.agent())
+                    .await
+                    .map_err(|e| RuntimeError::Factory(e.to_string()))?;
+                connection.open(None, root).await.map_err(|e| RuntimeError::Factory(e.to_string()))
+            }
+        })
+        .build()?;
+        workspace::ensure(&host.client()).await?;
+        AgentHost::ensure(&host).await?;
+        let server = RpcServer::new(&host, Duration::from_secs(30));
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await?;
+            let socket = accept_async(stream).await.map_err(io::Error::other)?;
+            let (_authority, grants) = watch::channel(Grants::all());
+            server.serve(FrameTransport::from_websocket(socket), "workspace".into(), grants).await;
+            Ok::<_, io::Error>(())
+        });
         let entered = Runtime::new().enter();
         set_tokio(Handle::current());
         let ui = component_test()
             .size(if input == InputKind::Touch { 390.0 } else { 1120.0 }, 840.0)
             .input(input)
             .build(move || relay_view(endpoint, Rc::new(NoPlatform), Rc::new(MemoryStorage::default())));
-        let mut browser = Self { ui, _entered: entered, _workspace: workspace };
+        let mut browser = Self { ui, _entered: entered, _workspace: workspace, _host: host };
         browser.until(|ui| ui.bounds_of("thread-relay").is_some()).await;
         Ok(browser)
     }
