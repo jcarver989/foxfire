@@ -7,15 +7,13 @@ pub mod artifact;
 pub mod artifact_review;
 #[cfg(feature = "protocol")]
 pub mod config;
-pub mod config_option_id;
 #[cfg(feature = "protocol")]
 pub mod content;
 #[cfg(feature = "protocol")]
 pub mod conversation;
 pub mod display_meta;
-pub mod elicitation;
 #[cfg(feature = "protocol")]
-pub mod enqueue_prompt;
+pub mod elicitation;
 #[cfg(feature = "protocol")]
 pub mod mcp_status;
 mod meta;
@@ -31,10 +29,10 @@ pub mod websocket;
 #[cfg(feature = "protocol")]
 pub mod client;
 
-#[cfg(feature = "client")]
+#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
 pub mod v1_adapter;
 
-#[cfg(feature = "testing")]
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
 pub mod testing;
 
 pub use reasoning::ReasoningEffort;

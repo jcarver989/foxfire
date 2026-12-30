@@ -1,12 +1,13 @@
 //! Questions and form fields shared by embedded hosts and portable clients.
 use crate::artifact_review::{ArtifactReviewElicitationMeta, ArtifactReviewSubmission};
-#[cfg(feature = "protocol")]
+pub use agent_client_protocol::v2::schema::PermissionOptionKind as PermissionKind;
 use agent_client_protocol::v2::schema::{
     ElicitationContentValue, ElicitationPropertySchema, ElicitationSchema, EnumOption, MultiSelectItems,
     MultiSelectPropertySchema, RequestPermissionRequest, StringPropertySchema,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
 
 /// Choose a permission option or answer an elicitation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -91,7 +92,6 @@ impl Elicitation {
         }
     }
 
-    #[cfg(feature = "protocol")]
     pub fn permission(request: &RequestPermissionRequest) -> Self {
         let options = request
             .options
@@ -112,22 +112,6 @@ impl PermissionChoice {
     }
 }
 
-#[cfg(feature = "protocol")]
-pub use agent_client_protocol::v2::schema::PermissionOptionKind as PermissionKind;
-
-/// Approval scope shown by the client; custom choices retain their native name.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
-#[cfg(not(feature = "protocol"))]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionKind {
-    AllowOnce,
-    AllowAlways,
-    RejectOnce,
-    RejectAlways,
-    #[serde(untagged)]
-    Other(String),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FieldError {
     #[error("{label} is required")]
@@ -145,7 +129,6 @@ pub struct FormError {
     pub error: FieldError,
 }
 
-#[cfg(feature = "protocol")]
 pub fn form_fields(schema: &ElicitationSchema) -> Option<Vec<FormField>> {
     let required = schema.required.as_deref().unwrap_or(&[]);
     schema
@@ -156,7 +139,37 @@ pub fn form_fields(schema: &ElicitationSchema) -> Option<Vec<FormField>> {
 }
 
 impl FormField {
-    #[cfg(feature = "protocol")]
+    fn from_property(name: &str, property: &ElicitationPropertySchema, required: bool) -> Option<Self> {
+        let (title, description, (kind, default_input)) = match property {
+            ElicitationPropertySchema::Boolean(value) => (
+                &value.title,
+                &value.description,
+                (FormFieldKind::Boolean, FieldInput::Boolean(value.default.unwrap_or(false))),
+            ),
+            ElicitationPropertySchema::Integer(value) => (
+                &value.title,
+                &value.description,
+                (FormFieldKind::Integer, FieldInput::Text(stringified_default(value.default))),
+            ),
+            ElicitationPropertySchema::Number(value) => (
+                &value.title,
+                &value.description,
+                (FormFieldKind::Number, FieldInput::Text(stringified_default(value.default))),
+            ),
+            ElicitationPropertySchema::String(value) => (&value.title, &value.description, string_kind(value)),
+            ElicitationPropertySchema::Array(value) => (&value.title, &value.description, multi_kind(value)?),
+            _ => return None,
+        };
+        Some(Self {
+            name: name.to_string(),
+            label: title.as_deref().unwrap_or(name).to_string(),
+            description: description.clone(),
+            required,
+            kind,
+            default_input,
+        })
+    }
+
     pub fn value(&self, input: &FieldInput) -> Result<Option<ElicitationContentValue>, FieldError> {
         let label = || self.label.clone();
         let value = match (&self.kind, input) {
@@ -247,84 +260,44 @@ fn checked<'a>(options: &'a [SelectOption], selected: &'a [bool]) -> impl Iterat
     options.iter().zip(selected).filter(|(_, selected)| **selected).map(|(option, _)| option)
 }
 
-#[cfg(feature = "protocol")]
-mod schema {
-    use super::{
-        ElicitationPropertySchema, EnumOption, FieldInput, FormField, FormFieldKind, MultiSelectItems,
-        MultiSelectPropertySchema, SelectOption, StringPropertySchema,
+fn string_kind(schema: &StringPropertySchema) -> (FormFieldKind, FieldInput) {
+    if let Some(options) = &schema.one_of {
+        single(options_from_enum_options(options), schema.default.as_deref())
+    } else if let Some(options) = &schema.enum_values {
+        single(options_from_strings(options), schema.default.as_deref())
+    } else {
+        (FormFieldKind::Text, FieldInput::Text(schema.default.clone().unwrap_or_default()))
+    }
+}
+
+fn multi_kind(schema: &MultiSelectPropertySchema) -> Option<(FormFieldKind, FieldInput)> {
+    let options = match &schema.items {
+        MultiSelectItems::String(items) => options_from_strings(&items.values),
+        MultiSelectItems::Titled(items) => options_from_enum_options(&items.options),
+        _ => return None,
     };
-    impl FormField {
-        pub(super) fn from_property(name: &str, property: &ElicitationPropertySchema, required: bool) -> Option<Self> {
-            let (title, description, (kind, default_input)) = match property {
-                ElicitationPropertySchema::Boolean(value) => (
-                    &value.title,
-                    &value.description,
-                    (FormFieldKind::Boolean, FieldInput::Boolean(value.default.unwrap_or(false))),
-                ),
-                ElicitationPropertySchema::Integer(value) => (
-                    &value.title,
-                    &value.description,
-                    (FormFieldKind::Integer, FieldInput::Text(stringified_default(value.default))),
-                ),
-                ElicitationPropertySchema::Number(value) => (
-                    &value.title,
-                    &value.description,
-                    (FormFieldKind::Number, FieldInput::Text(stringified_default(value.default))),
-                ),
-                ElicitationPropertySchema::String(value) => (&value.title, &value.description, string_kind(value)),
-                ElicitationPropertySchema::Array(value) => (&value.title, &value.description, multi_kind(value)?),
-                _ => return None,
-            };
-            Some(Self {
-                name: name.to_string(),
-                label: title.as_deref().unwrap_or(name).to_string(),
-                description: description.clone(),
-                required,
-                kind,
-                default_input,
-            })
-        }
-    }
+    Some(multi(options, schema.default.as_deref()))
+}
 
-    fn string_kind(schema: &StringPropertySchema) -> (FormFieldKind, FieldInput) {
-        if let Some(options) = &schema.one_of {
-            single(options_from_enum_options(options), schema.default.as_deref())
-        } else if let Some(options) = &schema.enum_values {
-            single(options_from_strings(options), schema.default.as_deref())
-        } else {
-            (FormFieldKind::Text, FieldInput::Text(schema.default.clone().unwrap_or_default()))
-        }
-    }
+fn single(options: Vec<SelectOption>, default: Option<&str>) -> (FormFieldKind, FieldInput) {
+    let selected = default.and_then(|value| options.iter().position(|o| o.value == value)).unwrap_or(0);
+    (FormFieldKind::Single(options), FieldInput::Single(selected))
+}
 
-    fn multi_kind(schema: &MultiSelectPropertySchema) -> Option<(FormFieldKind, FieldInput)> {
-        let options = match &schema.items {
-            MultiSelectItems::String(items) => options_from_strings(&items.values),
-            MultiSelectItems::Titled(items) => options_from_enum_options(&items.options),
-            _ => return None,
-        };
-        Some(multi(options, schema.default.as_deref()))
-    }
+fn multi(options: Vec<SelectOption>, defaults: Option<&[String]>) -> (FormFieldKind, FieldInput) {
+    let defaults = defaults.unwrap_or(&[]);
+    let selected = options.iter().map(|o| defaults.contains(&o.value)).collect();
+    (FormFieldKind::Multi(options), FieldInput::Multi(selected))
+}
 
-    fn single(options: Vec<SelectOption>, default: Option<&str>) -> (FormFieldKind, FieldInput) {
-        let selected = default.and_then(|value| options.iter().position(|o| o.value == value)).unwrap_or(0);
-        (FormFieldKind::Single(options), FieldInput::Single(selected))
-    }
+fn options_from_strings(values: &[String]) -> Vec<SelectOption> {
+    values.iter().map(|s| SelectOption { value: s.clone(), title: s.clone() }).collect()
+}
 
-    fn multi(options: Vec<SelectOption>, defaults: Option<&[String]>) -> (FormFieldKind, FieldInput) {
-        let defaults = defaults.unwrap_or(&[]);
-        let selected = options.iter().map(|o| defaults.contains(&o.value)).collect();
-        (FormFieldKind::Multi(options), FieldInput::Multi(selected))
-    }
+fn options_from_enum_options(items: &[EnumOption]) -> Vec<SelectOption> {
+    items.iter().map(|item| SelectOption { value: item.value.clone(), title: item.title.clone() }).collect()
+}
 
-    fn options_from_strings(values: &[String]) -> Vec<SelectOption> {
-        values.iter().map(|s| SelectOption { value: s.clone(), title: s.clone() }).collect()
-    }
-
-    fn options_from_enum_options(items: &[EnumOption]) -> Vec<SelectOption> {
-        items.iter().map(|item| SelectOption { value: item.value.clone(), title: item.title.clone() }).collect()
-    }
-
-    fn stringified_default<T: std::fmt::Display>(default: Option<T>) -> String {
-        default.map_or_default(|value| value.to_string())
-    }
+fn stringified_default<T: Display>(default: Option<T>) -> String {
+    default.map_or_default(|value| value.to_string())
 }

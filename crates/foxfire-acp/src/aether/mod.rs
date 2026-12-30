@@ -198,7 +198,7 @@ impl AetherCapabilities {
     }
 }
 
-/// Server→client MCP extension notifications (relay → foxfire).
+/// Server→client MCP extension notifications.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, JsonRpcNotification)]
 #[notification(method = "_aether/mcp_event")]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -206,7 +206,7 @@ pub enum McpNotification {
     ServerStatus { servers: Vec<McpServerStatusEntry> },
 }
 
-/// Client→server MCP extension requests (foxfire → relay).
+/// Client→server MCP extension requests.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonRpcNotification)]
 #[notification(method = "_aether/mcp_request")]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]

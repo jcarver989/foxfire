@@ -1,14 +1,12 @@
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectTo, Error};
 use std::io;
-use std::process::{ExitStatus, Stdio};
+use std::process::Stdio;
 use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 /// A stdio ACP agent killed when its transport is dropped.
 pub struct AgentProcess {
     child: Child,
-    exit: Option<oneshot::Sender<ExitStatus>>,
 }
 
 impl AgentProcess {
@@ -16,14 +14,7 @@ impl AgentProcess {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
         let child =
             command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn()?;
-        Ok(Self { child, exit: None })
-    }
-
-    /// Report the child's status to a host that needs to distinguish clean and failed exits.
-    pub fn with_exit_status(mut self) -> (Self, oneshot::Receiver<ExitStatus>) {
-        let (tx, rx) = oneshot::channel();
-        self.exit = Some(tx);
-        (self, rx)
+        Ok(Self { child })
     }
 }
 
@@ -35,18 +26,9 @@ impl ConnectTo<Client> for AgentProcess {
         let streams = ByteStreams::new(stdin.compat_write(), stdout.compat());
         // Descendants can keep stdout open after the agent exits.
         let status = tokio::select! {
-            result = ConnectTo::<Client>::connect_to(streams, client) => {
-                if self.exit.is_none() {
-                    return result;
-                }
-                self.child.wait().await
-            }
-            status = self.child.wait() => status,
-        }
-        .map_err(Error::into_internal_error)?;
-        if let Some(exit) = self.exit {
-            let _ = exit.send(status);
-        }
+            result = ConnectTo::<Client>::connect_to(streams, client) => return result,
+            status = self.child.wait() => status.map_err(Error::into_internal_error)?,
+        };
         if status.success() {
             Ok(())
         } else {
