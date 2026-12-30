@@ -12,7 +12,7 @@ use crate::theme::Theme;
 use crate::view::generation::Generation;
 use agent_client_protocol::v2::schema::PlanEntry;
 use foxfire_acp::conversation::Activity;
-use foxfire_core::session_core::{ForegroundOperation, SessionCore, SessionCoreConfig};
+use foxfire_core::session_core::{ForegroundOperation, Input, SessionCore, SessionViewConfig};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::collections::VecDeque;
@@ -46,7 +46,7 @@ pub struct App {
 }
 
 pub struct AppConfig {
-    pub session: SessionCoreConfig,
+    pub session: SessionViewConfig,
     pub settings: UiSettings,
 }
 
@@ -61,6 +61,10 @@ pub enum ExitState {
 
 impl App {
     pub fn new(config: AppConfig) -> Self {
+        Self::with_initial_inputs(config, [])
+    }
+
+    pub(crate) fn with_initial_inputs(config: AppConfig, inputs: impl IntoIterator<Item = Input>) -> Self {
         let (theme, theme_error) = match Theme::load_selection(&config.settings.theme) {
             Ok(theme) => (theme, None),
             Err(error) => (Theme::default(), Some(error)),
@@ -86,6 +90,10 @@ impl App {
             swallow_next_click: false,
             commands: VecDeque::new(),
         };
+        // The initial projection would otherwise replace startup notices in the local conversation.
+        for input in inputs {
+            app.update_core(|core| core.on_input(input));
+        }
         if let Some(error) = theme_error {
             app.update_core(|core| core.notify(&format!("Could not load selected theme: {error}")));
         }

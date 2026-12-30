@@ -6,8 +6,7 @@ use crate::platform::terminal::{TerminalSession, inline_viewport_height};
 use crate::renderer::Renderer;
 use crossterm::event::{Event, EventStream};
 use crossterm::terminal::size;
-use foxfire_core::runtime::{SessionDriver, SessionRuntime};
-use foxfire_core::session_core::Input;
+use foxfire_blocks::session::BlockSession;
 use futures::StreamExt;
 use ratatui::Viewport;
 use std::future::pending;
@@ -17,9 +16,7 @@ use tokio::time::{MissedTickBehavior, interval};
 
 use super::{Host, TuiHost};
 
-const MAX_ACP_EVENTS_PER_FRAME: usize = 1_000;
-
-pub(crate) async fn run(mut app: App, mut renderer: Renderer, runtime: impl SessionDriver) -> Result<(), AppError> {
+pub(crate) async fn run(mut app: App, mut renderer: Renderer, runtime: BlockSession) -> Result<(), AppError> {
     let mut runtimes = Runtimes { session: runtime, host: TuiHost::default() };
     let result = async {
         let (_, terminal_height) = size()?;
@@ -34,12 +31,12 @@ pub(crate) async fn run(mut app: App, mut renderer: Renderer, runtime: impl Sess
     result
 }
 
-pub(crate) struct Runtimes<THost, T = SessionRuntime> {
-    pub(crate) session: T,
-    pub(crate) host: THost,
+pub(crate) struct Runtimes<T> {
+    pub(crate) session: BlockSession,
+    pub(crate) host: T,
 }
 
-impl<THost: Host, T: SessionDriver> Runtimes<THost, T> {
+impl<T: Host> Runtimes<T> {
     pub(crate) fn deliver(&mut self, app: &mut App, message: Message) {
         let commands = app.update(message);
         self.dispatch(commands);
@@ -59,7 +56,7 @@ async fn run_event_loop(
     session: &mut TerminalSession,
     app: &mut App,
     renderer: &mut Renderer,
-    runtimes: &mut Runtimes<TuiHost, impl SessionDriver>,
+    runtimes: &mut Runtimes<TuiHost>,
 ) -> Result<(), AppError> {
     let mut terminal_events = EventStream::new();
     let mut tick_interval = {
@@ -90,18 +87,7 @@ async fn run_event_loop(
             result = runtimes.host.next() => Message::Host(Box::new(result)),
             () = tick => Message::Tick(Instant::now()),
         };
-        let agent_event = matches!(&message, Message::Session(input) if matches!(**input, Input::Event(_)));
         runtimes.deliver(app, message);
-        if agent_event {
-            for _ in 1..MAX_ACP_EVENTS_PER_FRAME {
-                let Some(input) = runtimes.session.try_next() else { break };
-                let is_event = matches!(input, Input::Event(_));
-                runtimes.deliver(app, Message::Session(Box::new(input)));
-                if !is_event {
-                    break;
-                }
-            }
-        }
 
         session.set_mouse_capture(app.needs_mouse_capture());
 

@@ -4,8 +4,9 @@
 //! `Terminal<TestBackend>`: it owns all of them and routes input, ACP events,
 //! task settling, and drawing through the same seams the event loop uses.
 
+use crate::app::App;
 use crate::app::message::Message;
-use crate::app::{App, AppConfig};
+use crate::attached_app;
 use crate::command::{Command, HostCommand, HostCommandResult};
 use crate::platform::terminal::inline_viewport_height;
 pub use crate::renderer::RenderStats;
@@ -30,12 +31,12 @@ use foxfire_acp::testing::{
     Channel, FakeAgent, FakeAgentRequests, announced, idle_state, initialize_request, message_chunk, on_session,
     running_state, spawned,
 };
+use foxfire_blocks::session::BlockSession;
 use foxfire_core::command::Command as CoreCommand;
-use foxfire_core::runtime::{ReviewOverride, SessionRuntime};
+use foxfire_core::connection::Session;
+use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_core::ForegroundOperation;
-use foxfire_core::session_core::Input;
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
-use futures::FutureExt;
 use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Rect, Size};
@@ -46,7 +47,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinHandle, LocalSet};
 use unicode_width::UnicodeWidthStr;
 
@@ -294,7 +295,10 @@ where
         let ElicitationReply(reply) = reply;
         world
             .tokio
-            .block_on(world.local.run_until(reply))
+            .block_on(world.local.run_until(async {
+                world.runtimes.session.shutdown().await;
+                reply.await
+            }))
             .expect("the question was answered")
             .expect("the answer reached the agent")
     }
@@ -328,7 +332,7 @@ where
         composer.layout(width, &theme)
     }
 
-    /// Draws one frame, like the event loop does after every input batch.
+    /// Draws one frame, like the event loop does after each message.
     pub fn draw(&mut self) {
         self.renderer.draw(&mut self.terminal, &mut self.app).unwrap();
     }
@@ -398,7 +402,8 @@ where
     }
 
     pub fn acp_event(&mut self, event: AcpEvent) {
-        self.deliver(Message::Session(Box::new(Input::Event(event))));
+        self.world.events.send(event).expect("the embedded agent receives events");
+        self.settle_tasks();
     }
 
     pub fn acp_events(&mut self, events: impl IntoIterator<Item = AcpEvent>) {
@@ -433,6 +438,7 @@ struct World {
     tokio: tokio::runtime::Runtime,
     local: LocalSet,
     runtimes: Runtimes<FakeTuiHost>,
+    events: mpsc::UnboundedSender<AcpEvent>,
     agent: FakeAgentRequests,
     connection: JoinHandle<Result<(), Error>>,
     _workspace: TempDir,
@@ -454,7 +460,7 @@ impl World {
             {
                 let message = match runtimes.host.results.pop_front() {
                     Some(result) => Some(Message::Host(Box::new(result))),
-                    None => runtimes.session.next().now_or_never().map(|input| Message::Session(Box::new(input))),
+                    None => runtimes.session.try_next().map(|input| Message::Session(Box::new(input))),
                 };
                 let Some(message) = message else {
                     quiet_turns += 1;
@@ -744,27 +750,43 @@ impl TestUiBuilder {
         let git =
             self.files.iter().fold(git, |git, (path, contents)| git.with_untracked(path.to_string_lossy(), contents));
         let server = agent.agent();
-        let (connection, client) = tokio.block_on(local.run_until(async {
+        let (events, event_rx) = mpsc::unbounded_channel();
+        let (connection, runtime, app) = tokio.block_on(local.run_until(async {
             let (agent_end, client_end) = Channel::duplex();
             let connection = tokio::task::spawn_local(server.connect_to(agent_end));
-            let client = connect_acp_client(client_end, initialize_request()).await.expect("the agent connects");
-            (connection, client)
+            let mut client = connect_acp_client(client_end, initialize_request()).await.expect("the agent connects");
+            // Scripted events must reach the owning core, not just the TUI's projection.
+            let mut incoming = client.event_rx;
+            client.event_rx = event_rx;
+            let forward = events.clone();
+            tokio::task::spawn_local(async move {
+                while let Some(event) = incoming.recv().await {
+                    if forward.send(event).is_err() {
+                        break;
+                    }
+                }
+            });
+            let config = session.build();
+            let status = config.workspace_status.clone();
+            let session = Session::for_testing(client, config);
+            let (mut config, mut runtime) = BlockSession::embed(session).await.expect("the session embeds");
+            config.model.set_workspace_status(status);
+            if !self.plain_acp {
+                runtime.set_review_override(Some(ReviewOverride::InMemory(git)));
+            }
+            let app = attached_app(config, &mut runtime, self.settings);
+            (connection, runtime, app)
         }));
-
-        let mut runtime = SessionRuntime::new(client.handle, client.event_rx);
-        if !self.plain_acp {
-            runtime.set_review_override(Some(ReviewOverride::InMemory(git)));
-        }
-        let config = AppConfig { session: session.build(), settings: self.settings };
         let host = FakeTuiHost { themes: self.themes, review_themes: self.review_themes, ..FakeTuiHost::default() };
         let mut ui = TestUi {
-            app: App::new(config),
+            app,
             renderer: Renderer::new(),
             terminal: test_terminal(backend),
             world: World {
                 tokio,
                 local,
                 runtimes: Runtimes { session: runtime, host },
+                events,
                 agent: requests,
                 connection,
                 _workspace: workspace,

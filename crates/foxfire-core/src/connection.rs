@@ -83,6 +83,18 @@ impl Connection {
 }
 
 impl Session {
+    /// Attach a scripted client without consuming a new-session request from the test.
+    #[cfg(feature = "testing")]
+    pub fn for_testing(mut client: AcpClient, config: SessionCoreConfig) -> Self {
+        client.initialize_response = config.initialize_response;
+        Self {
+            client,
+            response: config.session_response,
+            working_dir: config.working_dir,
+            workspace_access: config.workspace_access,
+        }
+    }
+
     pub fn session_id(&self) -> &SessionId {
         &self.response.session_id
     }

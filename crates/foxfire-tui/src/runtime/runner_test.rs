@@ -3,8 +3,6 @@ use crate::open_local_session;
 use crate::settings::UiSettings;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use foxfire_acp::testing::{FakeAgent, run_local, texts};
-use foxfire_blocks::session::BlockSession;
-use foxfire_core::runtime::SessionDriver;
 use foxfire_core::testing::TestWorkspace;
 
 #[test]
@@ -53,7 +51,7 @@ fn local_prompt_round_trips_through_embedded_session() -> Result<(), AppError> {
         Ok(())
     })
 }
-async fn open(workspace: &TestWorkspace) -> Result<(App, Runtimes<TuiHost, BlockSession>), AppError> {
+async fn open(workspace: &TestWorkspace) -> Result<(App, Runtimes<TuiHost>), AppError> {
     let (mut app, session) = open_local_session(
         || FakeAgent::new("local").prompt_reply("received").serve(),
         workspace.root().to_owned(),
@@ -65,7 +63,7 @@ async fn open(workspace: &TestWorkspace) -> Result<(App, Runtimes<TuiHost, Block
     Ok((app, runtimes))
 }
 
-async fn receive_reply(app: &mut App, runtimes: &mut Runtimes<TuiHost, BlockSession>) {
+async fn receive_reply(app: &mut App, runtimes: &mut Runtimes<TuiHost>) {
     while !texts(app.core().conversation()).iter().any(|text| text == "received") {
         let input = runtimes.session.next().await;
         runtimes.deliver(app, Message::Session(Box::new(input)));

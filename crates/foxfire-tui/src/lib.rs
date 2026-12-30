@@ -17,11 +17,9 @@ pub mod view;
 use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodId, Implementation};
 use agent_client_protocol::{AcpAgent, Client, ConnectTo};
 use foxfire_artifacts::ArtifactHost;
-use foxfire_artifacts::store::TmpDir;
 use foxfire_blocks::session::BlockSession;
 use foxfire_core::connection::{Connection, ConnectionError, Session, agent_sign_in_methods};
-use foxfire_core::runtime::SessionDriver;
-use foxfire_core::session_core::SessionCoreConfig;
+use foxfire_core::session_core::SessionViewConfig;
 
 use app::{App, AppConfig};
 use error::AppError;
@@ -30,6 +28,7 @@ use settings::UiSettings;
 use std::env::current_dir;
 use std::fs::create_dir_all;
 use std::io::{BufRead, Write, stderr, stdin};
+use std::iter::from_fn;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -52,19 +51,19 @@ async fn open_local_session<T: ConnectTo<Client> + 'static>(
     working_dir: PathBuf,
     settings: UiSettings,
 ) -> Result<(App, BlockSession), AppError> {
-    let session =
-        open_with_launcher(|| Ok(ArtifactHost::new(start(), TmpDir::new()?)), working_dir, stdin().lock(), stderr())
-            .await?;
+    let session = open_with_launcher(
+        || ArtifactHost::temporary(start()).map_err(AppError::from),
+        working_dir,
+        stdin().lock(),
+        stderr(),
+    )
+    .await?;
     let (session, mut runtime) = BlockSession::embed(session).await?;
     Ok((attached_app(session, &mut runtime, settings), runtime))
 }
 
-fn attached_app(session: SessionCoreConfig, runtime: &mut impl SessionDriver, settings: UiSettings) -> App {
-    let mut app = App::new(AppConfig { session, settings });
-    while let Some(input) = runtime.try_next() {
-        app.update_core(|core| core.on_input(input));
-    }
-    app
+fn attached_app(session: SessionViewConfig, runtime: &mut BlockSession, settings: UiSettings) -> App {
+    App::with_initial_inputs(AppConfig { session, settings }, from_fn(|| runtime.try_next()))
 }
 
 /// Opens a new session on an agent that `start` launches. When the agent needs its user to sign in first, asks on
@@ -97,7 +96,7 @@ async fn open_with_launcher<T: ConnectTo<Client> + 'static>(
 
 /// Run the TUI with a session already attached by the remote runtime client.
 pub async fn run_remote_tui(
-    session: SessionCoreConfig,
+    session: SessionViewConfig,
     mut runtime: BlockSession,
     settings: UiSettings,
     log_dir: Option<&Path>,
