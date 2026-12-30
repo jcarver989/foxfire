@@ -28,9 +28,10 @@ use agent_client_protocol::{
     self as acp, Agent, Client, ConnectionTo, HandleConnectionClose, HandleDispatchFrom, NullRun, Responder,
     RunWithConnectionTo, on_receive_request, v1::schema as v1, v2,
 };
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::borrow::Cow;
+use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 use tokio::task::{LocalSet, spawn_local};
 
 pub struct TestPeer {
@@ -39,8 +40,13 @@ pub struct TestPeer {
     auth_status_updates: mpsc::UnboundedReceiver<AuthStatusUpdateNotification>,
     elicitation_requests: mpsc::UnboundedReceiver<CreateElicitationRequest>,
     elicitation_completions: mpsc::UnboundedReceiver<CompleteElicitationNotification>,
-    elicitation_responses: Arc<Mutex<VecDeque<CreateElicitationResponse>>>,
-    responder_capture: Arc<Mutex<Option<oneshot::Sender<Responder<CreateElicitationResponse>>>>>,
+    elicitation_answers: mpsc::UnboundedSender<ElicitationAnswer>,
+}
+
+/// What a peer does with the next elicitation it has no earlier answer for.
+enum ElicitationAnswer {
+    Respond(CreateElicitationResponse),
+    Capture(oneshot::Sender<Responder<CreateElicitationResponse>>),
 }
 
 impl TestPeer {
@@ -50,9 +56,7 @@ impl TestPeer {
         let (auth_tx, auth_status_updates) = mpsc::unbounded_channel();
         let (elicitation_tx, elicitation_requests) = mpsc::unbounded_channel();
         let (completion_tx, elicitation_completions) = mpsc::unbounded_channel();
-        let elicitation_responses = Arc::new(Mutex::new(VecDeque::new()));
-        let responder_capture: Arc<Mutex<Option<oneshot::Sender<Responder<CreateElicitationResponse>>>>> =
-            Arc::new(Mutex::new(None));
+        let (elicitation_answers, mut answers) = mpsc::unbounded_channel();
 
         let builder = Client
             .v2()
@@ -74,22 +78,16 @@ impl TestPeer {
                 acp::on_receive_notification!(),
             )
             .on_receive_request(
-                {
-                    let responses = elicitation_responses.clone();
-                    let capture = responder_capture.clone();
-                    async move |req: CreateElicitationRequest,
-                                responder: v2::Responder<CreateElicitationResponse>,
-                                _cx| {
-                        if let Some(capture_tx) = capture.lock().unwrap().take() {
-                            let _ = capture_tx.send(responder.into_raw());
-                            return Ok(());
-                        }
-                        let _ = elicitation_tx.send(req);
-                        let queued = responses.lock().unwrap().pop_front();
-                        match queued {
-                            Some(response) => responder.respond(response),
-                            None => responder.respond_with_error(acp::Error::method_not_found()),
-                        }
+                async move |req: CreateElicitationRequest, responder: v2::Responder<CreateElicitationResponse>, _cx| {
+                    let answer = answers.try_recv();
+                    if let Ok(ElicitationAnswer::Capture(captured)) = answer {
+                        let _ = captured.send(responder.into_raw());
+                        return Ok(());
+                    }
+                    let _ = elicitation_tx.send(req);
+                    match answer {
+                        Ok(ElicitationAnswer::Respond(response)) => responder.respond(response),
+                        _ => responder.respond_with_error(acp::Error::method_not_found()),
                     }
                 },
                 acp::on_receive_request!(),
@@ -101,8 +99,7 @@ impl TestPeer {
             auth_status_updates,
             elicitation_requests,
             elicitation_completions,
-            elicitation_responses,
-            responder_capture,
+            elicitation_answers,
         };
         (peer, builder)
     }
@@ -128,12 +125,12 @@ impl TestPeer {
     }
 
     pub fn queue_elicitation_response(&self, response: CreateElicitationResponse) {
-        self.elicitation_responses.lock().unwrap().push_back(response);
+        let _ = self.elicitation_answers.send(ElicitationAnswer::Respond(response));
     }
 
     pub fn capture_next_elicitation(&self) -> oneshot::Receiver<Responder<CreateElicitationResponse>> {
         let (sender, receiver) = oneshot::channel();
-        *self.responder_capture.lock().unwrap() = Some(sender);
+        let _ = self.elicitation_answers.send(ElicitationAnswer::Capture(sender));
         receiver
     }
 
@@ -157,7 +154,7 @@ impl TestPeer {
 }
 
 pub fn texts(conversation: &crate::conversation::Conversation) -> Vec<String> {
-    conversation.items().iter().filter_map(|item| item.text().map(std::borrow::Cow::into_owned)).collect()
+    conversation.items().iter().filter_map(|item| item.text().map(Cow::into_owned)).collect()
 }
 
 pub fn message_chunk(message_id: &str, text: &str) -> SessionUpdate {
@@ -247,7 +244,7 @@ pub fn prompt_search_response(query: &str, results: Vec<PromptSearchResult>) -> 
 }
 
 pub fn run_local<T: Future>(test: T) -> T::Output {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a test runtime");
+    let runtime = Builder::new_current_thread().enable_all().build().expect("a test runtime");
     LocalSet::new().block_on(&runtime, Box::pin(test))
 }
 
@@ -269,8 +266,8 @@ pub async fn test_connection() -> (ConnectionTo<Client>, TestPeer) {
 pub struct ConnectedPair {
     pub agent: ConnectionTo<Client>,
     pub client: ConnectionTo<Agent>,
-    pub agent_task: tokio::task::JoinHandle<Result<(), acp::Error>>,
-    pub client_task: tokio::task::JoinHandle<Result<(), acp::Error>>,
+    pub agent_task: JoinHandle<Result<(), acp::Error>>,
+    pub client_task: JoinHandle<Result<(), acp::Error>>,
 }
 
 pub async fn connect_pair<T, U, V, X, Y, Z>(
@@ -300,10 +297,10 @@ where
     }
 }
 
-pub struct CaptureConnection<R: acp::Role>(pub oneshot::Sender<ConnectionTo<R>>);
+pub struct CaptureConnection<T: acp::Role>(pub oneshot::Sender<ConnectionTo<T>>);
 
-impl<R: acp::Role> RunWithConnectionTo<R> for CaptureConnection<R> {
-    async fn run_with_connection_to(self, cx: ConnectionTo<R>) -> Result<(), acp::Error> {
+impl<T: acp::Role> RunWithConnectionTo<T> for CaptureConnection<T> {
+    async fn run_with_connection_to(self, cx: ConnectionTo<T>) -> Result<(), acp::Error> {
         let _ = self.0.send(cx.clone());
         cx.incoming_closed().await;
         Ok(())

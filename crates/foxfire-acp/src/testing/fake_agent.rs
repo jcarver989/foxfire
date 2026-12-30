@@ -25,11 +25,15 @@ use agent_client_protocol::{
 use futures::future::select;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::any::type_name;
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, VecDeque};
+use std::fmt::Debug;
+use std::mem;
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::task::spawn_local;
 
 pub struct FakeAgent {
     initialize: InitializeResponse,
@@ -240,7 +244,7 @@ impl FakeAgent {
         let (agent, client) = super::Channel::duplex();
         let hang_up = self.hang_up.clone();
         let serve = self.agent().connect_to(agent);
-        tokio::task::spawn_local(async move {
+        spawn_local(async move {
             select(pin!(serve), pin!(hang_up.notified())).await;
         });
         client
@@ -258,7 +262,7 @@ impl FakeAgentRequests {
 
     /// The messages of one type the agent received, oldest first.
     pub fn received<T: 'static>(&mut self) -> &mut mpsc::UnboundedReceiver<T> {
-        self.received.get_mut().unwrap_or_else(|| panic!("the agent does not record {}", std::any::type_name::<T>()))
+        self.received.get_mut().unwrap_or_else(|| panic!("the agent does not record {}", type_name::<T>()))
     }
 
     pub fn held<T: JsonRpcRequest>(&mut self) -> &mut HeldRequests<T> {
@@ -341,7 +345,7 @@ impl QueuedTurns {
                 return;
             };
             queue.send(idle_notification(running.session_id, Some(stop_reason)));
-            let waiting = std::mem::take(&mut queue.waiting);
+            let waiting = mem::take(&mut queue.waiting);
             let started = !waiting.is_empty();
             for (request, responder) in waiting {
                 queue.start(request, responder);
@@ -355,13 +359,13 @@ impl QueuedTurns {
 
     pub fn insert_waiting(&self) {
         let mut queue = self.0.lock().unwrap();
-        for (request, responder) in std::mem::take(&mut queue.waiting) {
+        for (request, responder) in mem::take(&mut queue.waiting) {
             queue.take(request, responder);
         }
     }
 
     pub fn reject_waiting(&self, error: &acp::Error) {
-        for (_, responder) in std::mem::take(&mut self.0.lock().unwrap().waiting) {
+        for (_, responder) in mem::take(&mut self.0.lock().unwrap().waiting) {
             let _ = responder.respond_with_error(error.clone());
         }
     }
@@ -563,7 +567,7 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             .done()
     }
 
-    fn describe_chain(&self) -> impl std::fmt::Debug {
+    fn describe_chain(&self) -> impl Debug {
         "FakeAgent"
     }
 }

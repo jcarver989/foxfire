@@ -18,10 +18,15 @@ workspace = true
 
 [features]
 default = ["client"]
-protocol = ["dep:agent-client-protocol", "dep:base64", "dep:bytes", "dep:sha2", "dep:thiserror"]
+protocol = ["dep:agent-client-protocol", "dep:base64", "dep:bytes", "dep:sha2"]
 client = ["protocol", "dep:futures", "dep:similar", "dep:tokio", "dep:tokio-util", "dep:tracing"]
 testing = ["client", "agent-client-protocol/unstable_mcp_over_acp"]
 websocket = ["client", "dep:tokio-tungstenite"]
+
+[[test]]
+name = "session_test"
+path = "tests/client/session_test.rs"
+required-features = ["testing"]
 
 [[test]]
 name = "comment_test"
@@ -43,7 +48,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
-thiserror = { workspace = true, optional = true }
+thiserror = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 similar = { workspace = true, optional = true }
