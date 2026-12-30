@@ -1,5 +1,5 @@
 //! Questions and form fields shared by embedded hosts and portable clients.
-use crate::artifact_review::ArtifactReviewElicitationMeta;
+use crate::artifact_review::{ArtifactReviewElicitationMeta, ArtifactReviewSubmission};
 #[cfg(feature = "protocol")]
 use agent_client_protocol::v2::schema::{
     ElicitationContentValue, ElicitationPropertySchema, ElicitationSchema, EnumOption, MultiSelectItems,
@@ -7,6 +7,18 @@ use agent_client_protocol::v2::schema::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+/// Choose a permission option or answer an elicitation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Choose(String),
+    Accept,
+    Form(Vec<FieldInput>),
+    Review(ArtifactReviewSubmission),
+    Decline,
+    Cancel,
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 pub struct FormField {

@@ -521,7 +521,7 @@ async fn respond(
         let (send, answer) = oneshot::channel();
         let pending = PendingElicitation::new(request_id.clone(), question, move |choice| {
             let allowed = matches!(&choice, ElicitationAnswer::Choose(id) if id == "allow");
-            let _ = send.send(allowed || matches!(choice, ElicitationAnswer::Accept(_)));
+            let _ = send.send(allowed || matches!(choice, ElicitationAnswer::Accept | ElicitationAnswer::Form(_)));
         });
         session.borrow_mut().turn.as_mut().expect("active reply").permission = Some(request_id);
         let _ = origin.send(SessionEvent::Input(Input::Elicitation(pending)));

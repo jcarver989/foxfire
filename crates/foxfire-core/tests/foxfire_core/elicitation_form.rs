@@ -4,9 +4,22 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_core::elicitation::{
     ElicitationAnswer, FieldError, FieldInput, FormError, FormField, FormFieldKind, SelectOption, accept_content,
-    form_fields,
+    form_content, form_fields,
 };
 use serde_json::json;
+
+#[test]
+fn form_intent_preserves_original_inputs() -> Result<(), FormError> {
+    let schema = ElicitationSchema::new().property("count", IntegerPropertySchema::new(), true).property(
+        "note",
+        StringPropertySchema::new(),
+        false,
+    );
+    let inputs = vec![text("0012"), text("")];
+    let answer = accept_content(fields(&schema).iter().zip(inputs.clone()))?;
+    assert_eq!(answer, ElicitationAnswer::Form(inputs));
+    Ok(())
+}
 
 #[test]
 fn fields_take_their_label_description_and_control_from_the_schema() {
@@ -173,12 +186,13 @@ fn fields(schema: &ElicitationSchema) -> Vec<FormField> {
 
 fn submitted_defaults(schema: &ElicitationSchema) -> serde_json::Value {
     let fields = fields(schema);
-    let Ok(ElicitationAnswer::Accept(Some(content))) =
+    let Ok(ElicitationAnswer::Form(content)) =
         accept_content(fields.iter().map(|field| (field, field.default_input.clone())))
     else {
         panic!("defaults are a valid answer");
     };
-    serde_json::to_value(content).expect("elicitation content serializes")
+    serde_json::to_value(form_content(&fields, &content).expect("valid defaults"))
+        .expect("elicitation content serializes")
 }
 
 fn required(name: &str, property: impl Into<ElicitationPropertySchema>) -> ElicitationSchema {

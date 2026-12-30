@@ -100,7 +100,7 @@ impl ArtifactReview {
     fn on_output(self, id: ElicitationId, output: MarkdownOutput) {
         let reply = match output {
             MarkdownOutput::Event(MarkdownReviewEvent::Submit(submission)) => {
-                ElicitationAnswer::review(&answer(&submission))
+                ElicitationAnswer::Review(answer(&submission))
             }
             MarkdownOutput::Event(MarkdownReviewEvent::CopyFormatted(text)) => {
                 return self.window.copy_text(text);

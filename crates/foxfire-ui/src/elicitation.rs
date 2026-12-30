@@ -201,7 +201,7 @@ impl ElicitationCard {
             Some((_, Elicitation::Form { .. })) => self.submit(),
             Some((_, Elicitation::Url { url, .. })) => {
                 self.platform.with(|platform| platform.open(&url));
-                self.answer(ElicitationAnswer::Accept(None));
+                self.answer(ElicitationAnswer::Accept);
             }
             Some((_, Elicitation::ArtifactReview(_))) => self.on_open_review.call(),
             Some((_, Elicitation::Permission { .. })) | None => {}

@@ -164,6 +164,11 @@ impl FormModal {
         self.fields.iter().filter(|field| field.touched).count()
     }
 
+    pub(super) fn permission_choice(&self, inputs: &[FieldInput]) -> Option<String> {
+        let [FieldInput::Single(index)] = inputs else { return None };
+        Some(self.fields.first()?.field.kind.options().get(*index)?.value.clone())
+    }
+
     fn answer(&mut self, edit: impl FnOnce(&mut Question) -> bool) -> Option<ElicitationAnswer> {
         if self.focused().is_some_and(edit) {
             self.touch();
@@ -790,7 +795,7 @@ mod tests {
         StringPropertySchema,
     };
     use crossterm::event::KeyModifiers;
-    use foxfire_core::elicitation::form_fields;
+    use foxfire_core::elicitation::{form_content, form_fields};
     use serde_json::Value;
 
     const WIDTH: u16 = 64;
@@ -856,10 +861,16 @@ mod tests {
         panic!("{needle:?} should be on screen");
     }
 
+    fn content_value(form: &FormModal, inputs: &[FieldInput]) -> Value {
+        let fields = form.fields.iter().map(|q| q.field.clone()).collect::<Vec<_>>();
+        serde_json::to_value(form_content(&fields, inputs).expect("valid inputs"))
+            .expect("elicitation content serializes")
+    }
+
     fn submitted(form: &mut FormModal) -> Value {
         for _ in 0..16 {
-            if let Some(ElicitationAnswer::Accept(Some(content))) = form.on_key(key(KeyCode::Enter)) {
-                return serde_json::to_value(content).expect("elicitation content serializes");
+            if let Some(ElicitationAnswer::Form(content)) = form.on_key(key(KeyCode::Enter)) {
+                return content_value(form, &content);
             }
         }
         panic!("Enter never submitted the form");
@@ -897,10 +908,10 @@ mod tests {
         assert!(form.on_key(key(KeyCode::Enter)).is_none(), "the last question advances to review");
         assert!(draw(&mut form).contains("Review your answers"), "the review page");
 
-        let Some(ElicitationAnswer::Accept(Some(content))) = form.on_key(key(KeyCode::Enter)) else {
+        let Some(ElicitationAnswer::Form(content)) = form.on_key(key(KeyCode::Enter)) else {
             panic!("a complete form submits from review")
         };
-        let value = serde_json::to_value(content).unwrap();
+        let value = content_value(&form, &content);
         assert_eq!(value["notify"], true);
         assert_eq!(value["team"], "team");
         assert_eq!(value["urgency"], "high");

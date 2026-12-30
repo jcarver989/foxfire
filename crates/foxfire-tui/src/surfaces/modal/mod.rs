@@ -3,7 +3,6 @@ pub(crate) mod frame;
 mod url;
 
 use crate::renderer::DrawContext;
-use agent_client_protocol::v2::schema::ElicitationContentValue;
 use crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
 use foxfire_core::elicitation::{
     ElicitationAnswer, ElicitationId, FieldInput, FormField, FormFieldKind, PermissionChoice, SelectOption,
@@ -174,11 +173,8 @@ impl ElicitationModal {
 
     fn output(&self, answer: ElicitationAnswer) -> UiOutput {
         let answer = match (&self.kind, answer) {
-            (ModalKind::Permission(_), ElicitationAnswer::Accept(Some(mut content))) => {
-                match content.shift_remove(PERMISSION_FIELD) {
-                    Some(ElicitationContentValue::String(option)) => ElicitationAnswer::Choose(option),
-                    _ => ElicitationAnswer::Cancel,
-                }
+            (ModalKind::Permission(form), ElicitationAnswer::Form(inputs)) => {
+                form.permission_choice(&inputs).map_or(ElicitationAnswer::Cancel, ElicitationAnswer::Choose)
             }
             (_, answer) => answer,
         };
@@ -208,12 +204,12 @@ mod tests {
         );
         let mut modal = form_modal(&schema);
 
-        let Some(UiOutput::AnswerElicitation { answer: ElicitationAnswer::Accept(Some(content)), .. }) =
+        let Some(UiOutput::AnswerElicitation { answer: ElicitationAnswer::Form(content), .. }) =
             modal.on_ui_event(&key(KeyCode::Enter))
         else {
             panic!("expected accept")
         };
-        assert_eq!(content["decision"], "deny".into());
+        assert_eq!(content, [FieldInput::Single(1)]);
     }
 
     #[test]
@@ -226,7 +222,7 @@ mod tests {
             "{output:?}"
         );
         assert!(modal.on_ui_event(&key(KeyCode::Enter)).is_none(), "the browser is already opening");
-        assert_eq!(modal.on_url_opened(Ok(())), Some(ElicitationAnswer::Accept(None)));
+        assert_eq!(modal.on_url_opened(Ok(())), Some(ElicitationAnswer::Accept));
     }
 
     #[test]

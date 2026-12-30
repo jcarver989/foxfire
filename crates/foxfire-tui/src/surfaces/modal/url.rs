@@ -76,7 +76,7 @@ impl UrlModal {
     pub(super) fn on_opened(&mut self, result: Result<(), String>) -> Option<ElicitationAnswer> {
         self.opening = false;
         match result {
-            Ok(()) => Some(ElicitationAnswer::Accept(None)),
+            Ok(()) => Some(ElicitationAnswer::Accept),
             Err(error) => {
                 self.launch_error = Some(format!("Failed to open browser: {error}"));
                 None

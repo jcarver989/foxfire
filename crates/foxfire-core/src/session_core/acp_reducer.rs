@@ -1,5 +1,5 @@
 use super::{CommandEntry, Effect, ForegroundOperation, SessionCore, TurnEnd};
-use crate::elicitation::{Elicitation, PendingElicitation, form_fields};
+use crate::elicitation::{Elicitation, PendingElicitation, form_fields, into_outcome};
 use crate::session_model::SessionSetting;
 use agent_client_protocol::v2::schema::{
     self as acp, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction, ElicitationMode,
@@ -27,8 +27,8 @@ impl SessionCore {
             }
             AcpEvent::ElicitationRequest { params, responder } => {
                 if let Some(elicitation) = classify(*params) {
-                    self.ask(PendingElicitation::new(responder.raw_id().clone(), elicitation, move |answer| {
-                        let _ = responder.respond(CreateElicitationResponse::new(answer.into_action()));
+                    self.ask(PendingElicitation::for_acp(responder.raw_id().clone(), elicitation, move |action| {
+                        let _ = responder.respond(CreateElicitationResponse::new(action));
                     }));
                 } else {
                     tracing::warn!("Declining an elicitation whose mode or schema is unsupported");
@@ -40,7 +40,7 @@ impl SessionCore {
                     responder.raw_id().clone(),
                     Elicitation::permission(&params),
                     move |answer| {
-                        let _ = responder.respond(RequestPermissionResponse::new(answer.into_outcome()));
+                        let _ = responder.respond(RequestPermissionResponse::new(into_outcome(answer)));
                     },
                 ));
             }
@@ -55,10 +55,7 @@ impl SessionCore {
                 self.git_review = super::GitReview::Closed;
                 self.effects.push(Effect::ConnectionClosed);
             }
-            AcpEvent::GitDiffEvent(_)
-            | AcpEvent::Artifact(_)
-            | AcpEvent::SessionUpdate(_)
-            | AcpEvent::ContextCleared(_) => {}
+            AcpEvent::Artifact(_) | AcpEvent::SessionUpdate(_) | AcpEvent::ContextCleared(_) => {}
         }
         if current {
             self.announce_if_settled();

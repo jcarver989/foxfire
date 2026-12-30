@@ -78,7 +78,7 @@ impl ArtifactReviewScreen {
     }
 
     fn submit(&self, submission: ArtifactReviewSubmission) -> Vec<UiOutput> {
-        let answer = ElicitationAnswer::review(&submission);
+        let answer = ElicitationAnswer::Review(submission.clone());
         vec![
             UiOutput::AnswerElicitation { id: self.id, answer },
             UiOutput::ArtifactReviewed(match submission {
