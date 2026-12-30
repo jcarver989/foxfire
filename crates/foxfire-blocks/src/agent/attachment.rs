@@ -1,6 +1,6 @@
 use crate::files::RepoPath;
 use foxfire_acp::artifact::comment::ArtifactComment;
-#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "session", not(target_arch = "wasm32")))]
 use foxfire_core::{
     composer::attachment::PromptAttachment,
     native::{PreparedAttachment, prepare_client_attachment},
@@ -22,7 +22,7 @@ pub enum Attachment {
     Image { mime_type: String, data: String },
 }
 
-#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "session", not(target_arch = "wasm32")))]
 impl Attachment {
     pub(crate) fn from_client_file(file: &PromptAttachment) -> Result<Self, String> {
         let name = RepoPath::parse(&file.display_name).map_err(|e| e.to_string())?;
@@ -42,18 +42,15 @@ mod host {
     use super::Attachment;
     use crate::agent::AgentError;
     use crate::files::RepoPath;
-    use agent_client_protocol::v2::schema::{
-        ContentBlock, EmbeddedResource, EmbeddedResourceResource, ImageContent, TextResourceContents,
-    };
+    use agent_client_protocol::v2::schema::{ContentBlock, ImageContent};
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use cap_std::{ambient_authority, fs::Dir};
-    use foxfire_core::composer::attachment::PromptAttachment;
+    use foxfire_core::composer::attachment::{PromptAttachment, is_image_mime_type};
     use foxfire_core::composer::submission::Submission;
+    use foxfire_core::native::{attached_uri, read_attachment_text, text_resource, validate_attachment_text};
     use foxfire_core::session_core::SessionCore;
     use foxfire_core::session_model::{SessionModel, WorkspaceAccess};
-    use std::fmt::Write;
-    use std::io::Read;
     use std::path::Path;
     use tokio::task::spawn_blocking;
 
@@ -91,11 +88,12 @@ mod host {
                         let (root, dir) = workspace.as_ref().ok_or(AgentError::InvalidInput)?;
                         let text = read_file(dir, &path)?;
                         submission.mentions.push(PromptAttachment::in_workspace(root.join(path.as_str()), root));
-                        resource(&path, text)?
+                        resource(&path, text)
                     }
                     Attachment::Text { name, text } => {
                         submission.mentions.push(PromptAttachment::new(name.as_str().into(), Path::new("")));
-                        resource(&name, text)?
+                        validate_attachment_text(&text, MAX_TEXT).map_err(|_| AgentError::InvalidInput)?;
+                        resource(&name, text)
                     }
                     Attachment::Comment { comment } => {
                         let size = serde_json::to_vec(&comment).map_err(|_| AgentError::InvalidInput)?.len();
@@ -107,9 +105,7 @@ mod host {
                         continue;
                     }
                     Attachment::Image { mime_type, data } => {
-                        if !matches!(mime_type.as_str(), "image/png" | "image/jpeg" | "image/gif" | "image/webp")
-                            || data.is_empty()
-                            || data.len() > remaining.div_ceil(3) * 4
+                        if !is_image_mime_type(&mime_type) || data.is_empty() || data.len() > remaining.div_ceil(3) * 4
                         {
                             return Err(AgentError::InvalidInput);
                         }
@@ -143,32 +139,16 @@ mod host {
         if !file.metadata().is_ok_and(|meta| meta.is_file()) {
             return Err(AgentError::InvalidInput);
         }
-        let mut text = String::new();
-        file.take(MAX_TEXT as u64 + 1).read_to_string(&mut text).map_err(|_| AgentError::InvalidInput)?;
-        Ok(text)
+        read_attachment_text(file, MAX_TEXT).map_err(|_| AgentError::InvalidInput)
     }
 
-    fn resource(name: &RepoPath, text: String) -> Result<(ContentBlock, usize), AgentError> {
-        if text.len() > MAX_TEXT || text.contains('\0') {
-            return Err(AgentError::InvalidInput);
-        }
-        let mut uri = String::from("attachment:///");
-        for byte in name.as_str().bytes() {
-            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-                uri.push(char::from(byte));
-            } else {
-                write!(uri, "%{byte:02X}").map_err(|_| AgentError::InvalidInput)?;
-            }
-        }
+    fn resource(name: &RepoPath, text: String) -> (ContentBlock, usize) {
         let size = text.len();
-        let content = TextResourceContents::new(text, uri).mime_type("text/plain");
-        let block =
-            ContentBlock::Resource(EmbeddedResource::new(EmbeddedResourceResource::TextResourceContents(content)));
-        Ok((block, size))
+        (text_resource(text, attached_uri(name.as_str()), "text/plain"), size)
     }
 }
 
-#[cfg(all(test, feature = "client", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "session", not(target_arch = "wasm32")))]
 mod tests {
     use super::Attachment;
     use foxfire_core::composer::attachment::PromptAttachment;

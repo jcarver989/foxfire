@@ -91,7 +91,9 @@ fn multi_attachment_preserves_order_with_truncated_text_between_media() {
 fn text_links_to_its_file_only_for_an_agent_that_shares_the_filesystem() {
     let workspace = TestWorkspace::new();
     let path = workspace.write("docs/My Notes.md", "# notes");
-    let attachments = [PromptAttachment::new(path.clone(), workspace.root())];
+    let mut attachment = PromptAttachment::new(path.clone(), workspace.root());
+    attachment.display_name = "docs/My Notes%2F+é.md".into();
+    let attachments = [attachment];
 
     let uris = [WorkspaceAccess::Local, WorkspaceAccess::Remote].map(|access| {
         let outcome = build_attachments(&attachments, access);
@@ -107,7 +109,7 @@ fn text_links_to_its_file_only_for_an_agent_that_shares_the_filesystem() {
     });
 
     let local_uri = Url::from_file_path(path.canonicalize().unwrap()).unwrap().to_string();
-    assert_eq!(uris, [local_uri.as_str(), "attachment:///docs/My%20Notes.md"]);
+    assert_eq!(uris, [local_uri.as_str(), "attachment:///docs/My%20Notes%252F%2B%C3%A9.md"]);
 }
 
 #[test]

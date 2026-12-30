@@ -71,7 +71,7 @@ pub fn attach_missing(attachments: &mut Vec<PromptAttachment>, added: impl IntoI
 
 pub fn classify_attachment(path: &Path) -> AttachmentKind {
     let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
-    if IMAGE_MIME_TYPES.contains(&mime.as_str()) {
+    if is_image_mime_type(&mime) {
         AttachmentKind::Image
     } else if AUDIO_MIME_TYPES.contains(&mime.as_str()) {
         AttachmentKind::Audio
@@ -82,5 +82,9 @@ pub fn classify_attachment(path: &Path) -> AttachmentKind {
     }
 }
 
-const IMAGE_MIME_TYPES: &[&str] = &["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// Whether the MIME type is supported for image attachments.
+pub fn is_image_mime_type(mime: &str) -> bool {
+    matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
+}
+
 const AUDIO_MIME_TYPES: &[&str] = &["audio/wav", "audio/mpeg", "audio/mp3", "audio/ogg"];

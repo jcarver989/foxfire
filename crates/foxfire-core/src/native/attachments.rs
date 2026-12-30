@@ -5,8 +5,10 @@ use crate::session_model::WorkspaceAccess;
 use agent_client_protocol::v2::schema as acp;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use std::fmt::Write;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use thiserror::Error;
 use url::Url;
 
 /// Classifies dropped or picked paths using the local filesystem.
@@ -25,15 +27,42 @@ pub fn classify_paths(paths: impl IntoIterator<Item = PathBuf>, root: &Path) -> 
         .collect()
 }
 
-/// Reads at most `limit` bytes, so truncation checks never pull an unbounded file into memory.
-fn read_capped(path: &Path, display_name: &str, limit: usize) -> Result<Vec<u8>, String> {
+fn read_capped(reader: impl Read, limit: usize) -> Result<Vec<u8>, AttachmentError> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|error| format!("Failed to read {display_name}: {error}"))?
-        .take(limit as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("Failed to read {display_name}: {error}"))?;
+    reader.take((limit as u64).saturating_add(1)).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// Errors validating attachment contents, independent of how the file was opened.
+#[derive(Debug, Error)]
+pub enum AttachmentError {
+    #[error(transparent)]
+    Read(#[from] std::io::Error),
+    #[error("attachment exceeds the byte limit")]
+    TooLarge,
+    #[error("attachment is not valid UTF-8")]
+    InvalidUtf8,
+    #[error("attachment contains a NUL byte")]
+    Nul,
+}
+
+/// Reads complete, NUL-free UTF-8 from an already authorized reader.
+pub fn read_attachment_text(reader: impl Read, limit: usize) -> Result<String, AttachmentError> {
+    let bytes = read_capped(reader, limit)?;
+    let text = String::from_utf8(bytes).map_err(|_| AttachmentError::InvalidUtf8)?;
+    validate_attachment_text(&text, limit)?;
+    Ok(text)
+}
+
+/// Checks a complete text attachment without copying inline content.
+pub fn validate_attachment_text(text: &str, limit: usize) -> Result<(), AttachmentError> {
+    if text.len() > limit {
+        return Err(AttachmentError::TooLarge);
+    }
+    if text.contains('\0') {
+        return Err(AttachmentError::Nul);
+    }
+    Ok(())
 }
 
 fn file_uri(path: &Path, display_name: &str) -> Result<String, String> {
@@ -97,7 +126,10 @@ fn prepare_file(file: &PromptAttachment) -> Result<(PreparedAttachment, Option<S
         AttachmentKind::Image | AttachmentKind::Audio => MAX_MEDIA_BYTES,
         AttachmentKind::Text | AttachmentKind::Unsupported => MAX_EMBED_TEXT_BYTES,
     };
-    let bytes = read_capped(path, display_name, limit + 1)?;
+    let bytes = std::fs::File::open(path)
+        .map_err(AttachmentError::from)
+        .and_then(|file| read_capped(file, limit))
+        .map_err(|error| format!("Failed to read {display_name}: {error}"))?;
     if matches!(kind, AttachmentKind::Text | AttachmentKind::Unsupported) {
         let (text, warning) = prepare_text(bytes, display_name)?;
         return Ok((PreparedAttachment::Text { mime_type, text }, warning));
@@ -124,10 +156,7 @@ impl PreparedAttachment {
                     WorkspaceAccess::Local => file_uri(&file.path, &file.display_name)?,
                     WorkspaceAccess::Remote => attached_uri(&file.display_name),
                 };
-                let content = acp::TextResourceContents::new(text, uri).mime_type(mime_type);
-                acp::ContentBlock::Resource(acp::EmbeddedResource::new(
-                    acp::EmbeddedResourceResource::TextResourceContents(content),
-                ))
+                text_resource(text, uri, mime_type)
             }
         })
     }
@@ -154,8 +183,23 @@ fn prepare_text(mut bytes: Vec<u8>, display_name: &str) -> Result<(String, Optio
     Ok((text, warning))
 }
 
-fn attached_uri(display_name: &str) -> String {
-    let mut url = Url::parse("attachment:///").expect("a valid base URL");
-    url.set_path(display_name);
-    url.to_string()
+/// Encodes a literal label, preserving separators but never interpreting existing percent escapes.
+pub fn attached_uri(display_name: &str) -> String {
+    let mut uri = String::from("attachment:///");
+    for byte in display_name.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            write!(uri, "%{byte:02X}").expect("writing to a string cannot fail");
+        }
+    }
+    uri
+}
+
+/// Builds a text resource from validated contents and a caller-selected URI.
+pub fn text_resource(text: String, uri: String, mime_type: impl Into<String>) -> acp::ContentBlock {
+    let content = acp::TextResourceContents::new(text, uri).mime_type(mime_type.into());
+    acp::ContentBlock::Resource(acp::EmbeddedResource::new(acp::EmbeddedResourceResource::TextResourceContents(
+        content,
+    )))
 }
