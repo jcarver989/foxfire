@@ -1,3 +1,4 @@
+use agent_client_protocol::v2::schema::PromptRequest;
 use agent_client_protocol::{
     Stdio,
     v2::schema::{PermissionOption, PermissionOptionKind},
@@ -35,8 +36,8 @@ async fn serve_agent() -> Result<(), TestError> {
     let (agent, mut requests) =
         FakeAgent::new("shared").prompt_asks("Continue?", Question::Permission(vec![allow])).capture();
     let exit_on_second_prompt = async {
-        requests.prompt.recv().await.ok_or(TestError::Closed)?;
-        requests.prompt.recv().await.ok_or(TestError::Closed)?;
+        requests.received::<PromptRequest>().recv().await.ok_or(TestError::Closed)?;
+        requests.received::<PromptRequest>().recv().await.ok_or(TestError::Closed)?;
         Ok(())
     };
     tokio::select! {

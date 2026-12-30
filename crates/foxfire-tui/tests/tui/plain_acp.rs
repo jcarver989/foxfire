@@ -5,6 +5,7 @@ use agent_client_protocol::v2::schema::{
     PermissionOption, PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
     SelectedPermissionOutcome,
 };
+use foxfire_acp::testing::ExtensionMethod;
 
 #[test]
 fn a_plain_acp_agent_drives_foxfire_without_any_aether_extension() {
@@ -30,5 +31,5 @@ fn a_plain_acp_agent_drives_foxfire_without_any_aether_extension() {
     ui.complete_prompt(acp::StopReason::EndTurn);
 
     ui.assert_viewport_contains("All green.");
-    assert_eq!(ui.agent().extensions.try_recv().ok(), None, "no Aether extension is asked for");
+    assert_eq!(ui.agent().received::<ExtensionMethod>().try_recv().ok(), None, "no Aether extension is asked for");
 }

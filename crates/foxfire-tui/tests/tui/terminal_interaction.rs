@@ -18,7 +18,7 @@ fn a_remote_mention_completes_from_the_agents_checkout_and_is_linked_for_it_to_r
     assert_eq!(ui.app().composer().text(), "draft @remote.rs ");
     ui.key(key(KeyCode::Enter));
 
-    let prompt = ui.agent().prompt.try_recv().expect("the agent received the prompt").prompt;
+    let prompt = ui.agent().received::<acp::PromptRequest>().try_recv().expect("the agent received the prompt").prompt;
     let link = acp::ResourceLink::new("remote.rs", "file:///workspace/remote.rs");
     assert!(prompt.contains(&acp::ContentBlock::ResourceLink(link)), "the agent reads the file itself: {prompt:?}");
 }

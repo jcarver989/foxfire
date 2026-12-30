@@ -8,7 +8,7 @@ fn a_prompt_sent_during_a_turn_is_queued_until_the_agent_inserts_it() {
 
     ui.submit("second");
 
-    let sent: Vec<_> = std::iter::from_fn(|| ui.agent().prompt.try_recv().ok()).collect();
+    let sent: Vec<_> = std::iter::from_fn(|| ui.agent().received::<acp::PromptRequest>().try_recv().ok()).collect();
     assert_eq!(sent.iter().filter_map(prompt_text).collect::<Vec<_>>(), ["first", "second"]);
     assert!(ui.app().composer().is_empty());
     assert_eq!(queued_texts(&ui), ["second"]);
@@ -60,7 +60,7 @@ fn prompts_rejected_by_a_cancel_return_to_the_composer_in_order() {
     ui.submit("third");
 
     ui.key(key(KeyCode::Esc));
-    assert!(ui.agent().cancel.try_recv().is_ok());
+    assert!(ui.agent().received::<acp::CancelSessionNotification>().try_recv().is_ok());
     ui.reject_queued_prompts(&Error::request_cancelled());
     ui.complete_prompt(acp::StopReason::Cancelled);
 

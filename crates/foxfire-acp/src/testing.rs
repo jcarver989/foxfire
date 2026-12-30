@@ -1,7 +1,9 @@
 //! In-memory test harness for ACP connections.
 
 mod fake_agent;
-pub use fake_agent::{FakeAgent, FakeAgentRequests, HeldRequests, Question, QueuedTurns, SessionTools};
+pub use fake_agent::{
+    ExtensionMethod, FakeAgent, FakeAgentRequests, HeldRequests, Question, QueuedTurns, SessionTools,
+};
 
 use crate::aether::{ConfigOptionMeta, SelectOptionMeta};
 use crate::aether::{

@@ -42,37 +42,25 @@ pub struct FakeAgent {
     signed_in: bool,
     auth_status: Option<AuthStatusResponse>,
     config_options: Vec<SessionConfigOption>,
-    holds: Holds,
     queue: QueuedTurns,
     replay: Vec<UpdateSessionNotification>,
     live: Vec<UpdateSessionNotification>,
-    recorder: Recorder,
+    recorder: Channels,
     requests: Option<FakeAgentRequests>,
     hang_up: Arc<Notify>,
 }
 
+/// What a captured agent hears from its client.
 pub struct FakeAgentRequests {
-    connection: AgentConnection,
-    pub initialize: mpsc::UnboundedReceiver<InitializeRequest>,
-    pub new_session: mpsc::UnboundedReceiver<NewSessionRequest>,
-    pub login: mpsc::UnboundedReceiver<LoginAuthRequest>,
-    pub config: mpsc::UnboundedReceiver<SetSessionConfigOptionRequest>,
-    pub prompt: mpsc::UnboundedReceiver<PromptRequest>,
-    pub resume: mpsc::UnboundedReceiver<ResumeSessionRequest>,
-    pub cancel: mpsc::UnboundedReceiver<CancelSessionNotification>,
-    pub mcp: mpsc::UnboundedReceiver<McpRequest>,
-    pub search: mpsc::UnboundedReceiver<PromptSearchParams>,
-    pub close_session: mpsc::UnboundedReceiver<CloseSessionRequest>,
-    pub extensions: mpsc::UnboundedReceiver<String>,
+    connection: Option<ConnectionTo<Client>>,
     pub turns: QueuedTurns,
-    held: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    received: Channels,
     hang_up: Arc<Notify>,
 }
 
-enum AgentConnection {
-    Waiting(mpsc::UnboundedReceiver<ConnectionTo<Client>>),
-    Connected(ConnectionTo<Client>),
-}
+/// The method of an extension request or notification, whether or not the agent knows it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ExtensionMethod(pub String);
 
 pub struct SessionTools {
     connection: ConnectionTo<Client>,
@@ -95,7 +83,21 @@ impl Default for FakeAgent {
     fn default() -> Self {
         let queue = QueuedTurns::default();
         let hang_up = Arc::new(Notify::new());
-        let (recorder, requests) = Recorder::new(queue.clone(), hang_up.clone());
+        let mut recorder = Channels::default();
+        let mut received = Channels::default();
+        recorder.open::<ConnectionTo<Client>>(&mut received);
+        recorder.open::<InitializeRequest>(&mut received);
+        recorder.open::<NewSessionRequest>(&mut received);
+        recorder.open::<LoginAuthRequest>(&mut received);
+        recorder.open::<SetSessionConfigOptionRequest>(&mut received);
+        recorder.open::<PromptRequest>(&mut received);
+        recorder.open::<ResumeSessionRequest>(&mut received);
+        recorder.open::<CancelSessionNotification>(&mut received);
+        recorder.open::<McpRequest>(&mut received);
+        recorder.open::<PromptSearchParams>(&mut received);
+        recorder.open::<CloseSessionRequest>(&mut received);
+        recorder.open::<ExtensionMethod>(&mut received);
+        let requests = FakeAgentRequests { connection: None, turns: queue.clone(), received, hang_up: hang_up.clone() };
         Self {
             initialize: initialize_response(),
             new_session: None,
@@ -107,7 +109,6 @@ impl Default for FakeAgent {
             signed_in: true,
             auth_status: None,
             config_options: Vec::new(),
-            holds: Holds::default(),
             queue,
             replay: Vec::new(),
             live: Vec::new(),
@@ -178,10 +179,8 @@ impl FakeAgent {
         self
     }
     pub fn hold<T: JsonRpcRequest>(mut self) -> Self {
-        let (sender, receiver) = mpsc::unbounded_channel::<(T, Responder<T::Response>)>();
-        self.holds.0.insert(TypeId::of::<T>(), Box::new(sender));
         let requests = self.requests.as_mut().expect("an agent holds requests before it is captured");
-        requests.held.insert(TypeId::of::<T>(), Box::new(receiver));
+        self.recorder.open::<(T, Responder<T::Response>)>(&mut requests.received);
         self
     }
 
@@ -257,43 +256,37 @@ impl FakeAgentRequests {
         self.hang_up.notify_one();
     }
 
+    /// The messages of one type the agent received, oldest first.
+    pub fn received<T: 'static>(&mut self) -> &mut mpsc::UnboundedReceiver<T> {
+        self.received.get_mut().unwrap_or_else(|| panic!("the agent does not record {}", std::any::type_name::<T>()))
+    }
+
     pub fn held<T: JsonRpcRequest>(&mut self) -> &mut HeldRequests<T> {
-        self.held
-            .get_mut(&TypeId::of::<T>())
-            .and_then(|held| held.downcast_mut())
-            .unwrap_or_else(|| panic!("the agent does not hold {}", std::any::type_name::<T>()))
+        self.received()
     }
 
     pub async fn opened_tools(&mut self) -> Option<SessionTools> {
-        let servers = self.new_session.recv().await?.mcp_servers;
+        let servers = self.received::<NewSessionRequest>().recv().await?.mcp_servers;
         self.tools(servers).await
     }
 
     pub async fn resumed_tools(&mut self) -> Option<SessionTools> {
-        let servers = self.resume.recv().await?.mcp_servers;
+        let servers = self.received::<ResumeSessionRequest>().recv().await?.mcp_servers;
         self.tools(servers).await
     }
 
     pub async fn connection(&mut self) -> Option<ConnectionTo<Client>> {
-        match &mut self.connection {
-            AgentConnection::Connected(connection) => Some(connection.clone()),
-            AgentConnection::Waiting(receiver) => {
-                let connection = receiver.recv().await?;
-                self.connection = AgentConnection::Connected(connection.clone());
-                Some(connection)
-            }
+        if self.connection.is_none() {
+            self.connection = self.received().recv().await;
         }
+        self.connection.clone()
     }
 
     pub fn try_connection(&mut self) -> Option<ConnectionTo<Client>> {
-        match &mut self.connection {
-            AgentConnection::Connected(connection) => Some(connection.clone()),
-            AgentConnection::Waiting(receiver) => {
-                let connection = receiver.try_recv().ok()?;
-                self.connection = AgentConnection::Connected(connection.clone());
-                Some(connection)
-            }
+        if self.connection.is_none() {
+            self.connection = self.received().try_recv().ok();
         }
+        self.connection.clone()
     }
 
     async fn tools(&mut self, servers: Vec<McpServer>) -> Option<SessionTools> {
@@ -488,13 +481,13 @@ impl HandleDispatchFrom<Client> for FakeAgent {
         cx: ConnectionTo<Client>,
     ) -> Result<Handled<Dispatch>, acp::Error> {
         if !matches!(message, Dispatch::Response(..)) && message.method().starts_with('_') {
-            let _ = self.recorder.extensions.send(message.method().to_owned());
+            self.recorder.send(ExtensionMethod(message.method().to_owned()));
         }
         MatchDispatchFrom::new(message, &cx)
             .if_request(async |request: InitializeRequest, responder| {
                 self.queue.connect(cx.clone());
-                let _ = self.recorder.connection.send(cx.clone());
-                let _ = self.recorder.initialize.send(request);
+                self.recorder.send(cx.clone());
+                self.recorder.send(request);
                 responder.respond(self.initialize.clone())
             })
             .await
@@ -508,7 +501,7 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             })
             .await
             .if_request(async |request: PromptSearchParams, responder| {
-                let _ = self.recorder.search.send(request.clone());
+                self.recorder.send(request.clone());
                 let advertised = self.aether_capabilities().prompt_search;
                 self.answer_extension(advertised, request, responder, |request| Some(self.search_prompts(request)))
             })
@@ -528,7 +521,7 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             })
             .await
             .if_request(async |request: CloseSessionRequest, responder| {
-                let _ = self.recorder.close_session.send(request.clone());
+                self.recorder.send(request.clone());
                 self.answer_scripted(request, responder, |_| Some(CloseSessionResponse::new()))
             })
             .await
@@ -537,8 +530,8 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             })
             .await
             .if_request(async |request: LoginAuthRequest, responder| {
-                let _ = self.recorder.login.send(request.clone());
-                let Some((request, responder)) = self.holds.hand_over(request, responder) else {
+                self.recorder.send(request.clone());
+                let Some((request, responder)) = self.recorder.send((request, responder)) else {
                     return Ok(());
                 };
                 if self.login_methods.iter().any(|method| method.as_str() == request.method_id.0.as_ref()) {
@@ -558,12 +551,12 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             .if_request(async |request: ResumeSessionRequest, responder| self.resume(request, responder, &cx))
             .await
             .if_notification(async |notification: CancelSessionNotification| {
-                let _ = self.recorder.cancel.send(notification);
+                self.recorder.send(notification);
                 Ok(())
             })
             .await
             .if_notification(async |notification: McpRequest| {
-                let _ = self.recorder.mcp.send(notification);
+                self.recorder.send(notification);
                 Ok(())
             })
             .await
@@ -617,7 +610,7 @@ impl FakeAgent {
         responder: Responder<T::Response>,
         scripted: impl FnOnce(&T) -> Option<T::Response>,
     ) -> Answered<T> {
-        let Some((request, responder)) = self.holds.hand_over(request, responder) else {
+        let Some((request, responder)) = self.recorder.send((request, responder)) else {
             return Ok(Handled::Yes);
         };
         match scripted(&request) {
@@ -634,8 +627,8 @@ impl FakeAgent {
         request: SetSessionConfigOptionRequest,
         responder: Responder<SetSessionConfigOptionResponse>,
     ) -> Result<(), acp::Error> {
-        let _ = self.recorder.config.send(request.clone());
-        let Some((request, responder)) = self.holds.hand_over(request, responder) else {
+        self.recorder.send(request.clone());
+        let Some((request, responder)) = self.recorder.send((request, responder)) else {
             return Ok(());
         };
         let option = self.config_options.iter_mut().find(|option| option.config_id == request.config_id);
@@ -653,8 +646,8 @@ impl FakeAgent {
     }
 
     fn take_prompt(&self, request: PromptRequest, responder: Responder<PromptResponse>) -> Result<(), acp::Error> {
-        let _ = self.recorder.prompt.send(request.clone());
-        let Some((request, responder)) = self.holds.hand_over(request, responder) else {
+        self.recorder.send(request.clone());
+        let Some((request, responder)) = self.recorder.send((request, responder)) else {
             return Ok(());
         };
         self.queue.receive(request, responder)
@@ -692,7 +685,7 @@ impl FakeAgent {
         request: NewSessionRequest,
         responder: Responder<NewSessionResponse>,
     ) -> Answered<NewSessionRequest> {
-        let _ = self.recorder.new_session.send(request.clone());
+        self.recorder.send(request.clone());
         if !self.signed_in {
             return responder.respond_with_error(acp::Error::auth_required()).map(|()| Handled::Yes);
         }
@@ -705,11 +698,11 @@ impl FakeAgent {
         responder: Responder<ResumeSessionResponse>,
         cx: &ConnectionTo<Client>,
     ) -> Result<(), acp::Error> {
-        let _ = self.recorder.resume.send(request.clone());
+        self.recorder.send(request.clone());
         if !self.signed_in {
             return responder.respond_with_error(acp::Error::auth_required());
         }
-        let Some((request, responder)) = self.holds.hand_over(request, responder) else {
+        let Some((request, responder)) = self.recorder.send((request, responder)) else {
             return Ok(());
         };
         if request.replay_from.is_none() {
@@ -802,90 +795,28 @@ impl TurnQueue {
     }
 }
 
+/// The ends of one channel per type of message: the agent keeps the senders, and a test the receivers.
 #[derive(Default)]
-struct Holds(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
+struct Channels(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
 
-impl Holds {
-    fn hand_over<T: JsonRpcRequest>(
-        &self,
-        request: T,
-        responder: Responder<T::Response>,
-    ) -> Option<(T, Responder<T::Response>)> {
-        let held = self
-            .0
-            .get(&TypeId::of::<T>())
-            .and_then(|held| held.downcast_ref::<mpsc::UnboundedSender<(T, Responder<T::Response>)>>());
-        match held {
-            Some(sender) => {
-                let _ = sender.send((request, responder));
-                None
-            }
-            None => Some((request, responder)),
-        }
+impl Channels {
+    fn open<T: Send + 'static>(&mut self, receivers: &mut Self) {
+        let (sender, receiver) = mpsc::unbounded_channel::<T>();
+        self.0.insert(TypeId::of::<T>(), Box::new(sender));
+        receivers.0.insert(TypeId::of::<T>(), Box::new(receiver));
     }
-}
 
-struct Recorder {
-    connection: mpsc::UnboundedSender<ConnectionTo<Client>>,
-    initialize: mpsc::UnboundedSender<InitializeRequest>,
-    new_session: mpsc::UnboundedSender<NewSessionRequest>,
-    login: mpsc::UnboundedSender<LoginAuthRequest>,
-    config: mpsc::UnboundedSender<SetSessionConfigOptionRequest>,
-    prompt: mpsc::UnboundedSender<PromptRequest>,
-    resume: mpsc::UnboundedSender<ResumeSessionRequest>,
-    cancel: mpsc::UnboundedSender<CancelSessionNotification>,
-    mcp: mpsc::UnboundedSender<McpRequest>,
-    search: mpsc::UnboundedSender<PromptSearchParams>,
-    close_session: mpsc::UnboundedSender<CloseSessionRequest>,
-    extensions: mpsc::UnboundedSender<String>,
-}
+    fn get_mut<T: 'static>(&mut self) -> Option<&mut mpsc::UnboundedReceiver<T>> {
+        self.0.get_mut(&TypeId::of::<T>())?.downcast_mut()
+    }
 
-impl Recorder {
-    fn new(turns: QueuedTurns, hang_up: Arc<Notify>) -> (Self, FakeAgentRequests) {
-        let (connection, connection_rx) = mpsc::unbounded_channel();
-        let (initialize, initialize_rx) = mpsc::unbounded_channel();
-        let (new_session, new_session_rx) = mpsc::unbounded_channel();
-        let (login, login_rx) = mpsc::unbounded_channel();
-        let (config, config_rx) = mpsc::unbounded_channel();
-        let (prompt, prompt_rx) = mpsc::unbounded_channel();
-        let (resume, resume_rx) = mpsc::unbounded_channel();
-        let (cancel, cancel_rx) = mpsc::unbounded_channel();
-        let (mcp, mcp_rx) = mpsc::unbounded_channel();
-        let (search, search_rx) = mpsc::unbounded_channel();
-        let (close_session, close_session_rx) = mpsc::unbounded_channel();
-        let (extensions, extensions_rx) = mpsc::unbounded_channel();
-        let recorder = Self {
-            connection,
-            initialize,
-            new_session,
-            login,
-            config,
-            prompt,
-            resume,
-            cancel,
-            mcp,
-            search,
-            close_session,
-            extensions,
-        };
-        let requests = FakeAgentRequests {
-            connection: AgentConnection::Waiting(connection_rx),
-            initialize: initialize_rx,
-            new_session: new_session_rx,
-            login: login_rx,
-            config: config_rx,
-            prompt: prompt_rx,
-            resume: resume_rx,
-            cancel: cancel_rx,
-            mcp: mcp_rx,
-            search: search_rx,
-            close_session: close_session_rx,
-            extensions: extensions_rx,
-            turns,
-            held: HashMap::new(),
-            hang_up,
-        };
-        (recorder, requests)
+    /// Sends a message down the channel for its type, or gives it back when there is none.
+    fn send<T: 'static>(&self, message: T) -> Option<T> {
+        let sender =
+            self.0.get(&TypeId::of::<T>()).and_then(|sender| sender.downcast_ref::<mpsc::UnboundedSender<T>>());
+        let Some(sender) = sender else { return Some(message) };
+        let _ = sender.send(message);
+        None
     }
 }
 

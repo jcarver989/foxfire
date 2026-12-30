@@ -301,13 +301,13 @@ fn comment_numbering_skips_taken_numbers_and_ignores_unknown_slots() -> Result<(
         let (_, shown) = hosted.announced().await?;
         hosted.prompt(&[&comment(&shown, 1, "First")]).await?;
         hosted.commented().await?;
-        hosted.agent.prompt.recv().await.ok_or(TestError::Closed)?;
+        hosted.agent.received::<PromptRequest>().recv().await.ok_or(TestError::Closed)?;
 
         let mut foreign = shown.clone();
         foreign.slot = ArtifactSlot::new("elsewhere");
         hosted.prompt(&[&comment(&shown, 1, "Second"), &comment(&foreign, 4, "Hm")]).await?;
         assert_eq!(statuses(&hosted.commented().await?), [(1, CommentStatus::Sent), (2, CommentStatus::Sent)]);
-        let told = hosted.agent.prompt.recv().await.ok_or(TestError::Closed)?.prompt;
+        let told = hosted.agent.received::<PromptRequest>().recv().await.ok_or(TestError::Closed)?.prompt;
         let carried: Vec<u32> = told.iter().filter_map(ArtifactComment::from_block).map(|c| c.number).collect();
         assert_eq!((text_of(&told), carried), ("See".to_owned(), vec![2, 4]));
         Ok(())
