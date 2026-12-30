@@ -30,7 +30,7 @@ fn catalog_is_portable() {
     assert_eq!(Review::descriptor().events[0].name, "foxfire.review.review_submitted");
     let agent = Agent::descriptor();
     assert_eq!(agent.name, "foxfire.agent");
-    assert_eq!(agent.version, 4);
+    assert_eq!(agent.version, 5);
     assert_eq!(agent.events[0].name, "foxfire.agent.transcript_delta");
     assert!(serde_json::from_value::<AgentConfig>(json!({"command":["agent"]})).is_err());
     let descriptor = FileTree::descriptor();

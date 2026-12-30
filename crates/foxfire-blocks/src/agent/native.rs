@@ -1,11 +1,12 @@
 use super::{
-    Activity, Agent, AgentConfig, AgentError, AgentState, Answer, Choice, HistoryPage, PageCursor, PendingRequest,
-    SavedSession, Setting, SettingValue, launch::launch, transcript::History,
+    Activity, Agent, AgentConfig, AgentError, AgentState, Answer, HistoryPage, PageCursor, PendingRequest,
+    SavedSession, SettingValue, launch::launch, transcript::History,
 };
 use crate::artifact::{Publication, Sources};
 use crate::session::{Extension, Publisher};
 use agent_client_protocol::v2::schema::{
-    CancelSessionNotification, SessionConfigOptionValue, SetSessionConfigOptionRequest,
+    CancelSessionNotification, SessionConfigOptionCategory, SessionConfigOptionValue, SessionUpdate,
+    SetSessionConfigOptionRequest,
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
@@ -79,6 +80,7 @@ impl AgentHost {
             }
             view.effects = actor.session.dispatch();
             actor.publication.update(actor.session.core.conversation());
+            actor.history = History::private();
             actor.view = Some(view);
             actor.publish_view();
             request.send(actor).map_err(|_| RuntimeError::Closed)?;
@@ -113,7 +115,7 @@ impl Instance for AgentActor {
             transcript: self.session.core.conversation().id(),
             revision: self.session.core.conversation().revision(),
             pending: self.pending(),
-            settings: self.settings(),
+            settings: self.session.core.session().config_options().to_vec(),
             listing_sessions: false,
             list_revision: 0,
             sessions: Vec::new(),
@@ -182,6 +184,7 @@ impl AgentActor {
                 ViewAction::CancelWorkspacePick => core.cancel_workspace_pick(),
                 ViewAction::Review(..) => unreachable!("the view owns the review outbox"),
             },
+            Command::Agent(AgentCommand::ResumeSession { session_id, cwd }) => core.resume_session(&session_id, &cwd),
             Command::Agent(AgentCommand::ListWorkspaces { .. }) => core.begin_workspace_move(),
             Command::Agent(AgentCommand::MoveWorkspace { target, .. }) => core.move_workspace(target),
             command => self.session.runtime.dispatch(command),
@@ -211,37 +214,9 @@ impl AgentActor {
             return Activity::Switching;
         }
         match core.conversation().activity() {
-            Activity::Idle if core.is_agent_busy() => Activity::Working,
+            Activity::Idle if core.waiting_for_response() => Activity::Working,
             activity => activity,
         }
-    }
-
-    fn settings(&self) -> Vec<Setting> {
-        self.session
-            .core
-            .session()
-            .config_options()
-            .iter()
-            .map(|option| {
-                let (value, choices) = match &option.kind {
-                    LocalConfigKind::Boolean { current_value } => (SettingValue::Boolean(*current_value), Vec::new()),
-                    LocalConfigKind::Select(select) => (
-                        SettingValue::Selection(select.current_value.clone()),
-                        select
-                            .values
-                            .iter()
-                            .filter(|v| !v.is_disabled)
-                            .map(|v| Choice {
-                                id: v.value.clone(),
-                                name: v.name.clone(),
-                                description: v.description.clone(),
-                            })
-                            .collect(),
-                    ),
-                };
-                Setting { id: option.id.clone(), name: option.name.clone(), value, choices }
-            })
-            .collect()
     }
 
     fn receive(&mut self, input: Input, cx: &mut Context<Self>) {
@@ -255,31 +230,53 @@ impl AgentActor {
             cx.state_mut().listing_sessions = false;
             cx.state_mut().list_revision += 1;
         }
+        let metadata = match &input {
+            Input::Event(AcpEvent::SessionUpdate(notification)) => matches!(
+                notification.update,
+                SessionUpdate::AvailableCommandsUpdate(_) | SessionUpdate::PromptSuggestionsUpdate(_)
+            ),
+            _ => true,
+        };
         self.session.receive(input);
-        self.commit(cx);
+        self.publish(cx, metadata);
     }
 
     fn commit(&mut self, cx: &mut Context<Self>) {
-        for mut effect in self.session.dispatch() {
-            match &mut effect {
+        self.publish(cx, true);
+    }
+
+    fn publish(&mut self, cx: &mut Context<Self>, metadata: bool) {
+        for effect in self.session.dispatch() {
+            match &effect {
                 Effect::TurnFinished => cx.state_mut().completed_turns += 1,
                 Effect::SessionSettingsChanged(SessionSetting::ConfigOptions) => {
-                    cx.state_mut().settings = self.settings();
+                    cx.state_mut().settings = self.session.core.session().config_options().to_vec();
                 }
                 Effect::Reply(_, Reply::SessionsListed(sessions)) => {
-                    sessions.retain(|s| s.cwd.0 == self.session.core.session().working_dir());
                     cx.state_mut().sessions = sessions
                         .iter()
+                        .filter(|s| s.cwd.0 == self.session.core.session().working_dir())
                         .map(|s| SavedSession { id: s.session_id.to_string(), title: s.title.clone() })
                         .collect();
                 }
                 _ => {}
             }
-            if let Some(view) = &mut self.view {
+            if let Some(view) = &mut self.view
+                && !matches!(
+                    effect,
+                    Effect::TurnFinished
+                        | Effect::SessionChanged
+                        | Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)
+                        | Effect::ElicitationRequested
+                        | Effect::ElicitationDismissed
+                )
+            {
                 view.effects.push(effect);
             }
         }
-        self.publish_view();
+        if metadata || self.view.as_ref().is_some_and(|v| !v.effects.is_empty()) {
+            self.publish_view();
+        }
         let conversation = self.session.core.conversation();
         if let Some(delta) = self.history.update(conversation, cx.state()) {
             let switched = delta.patch.id() != cx.state().transcript;
@@ -304,6 +301,18 @@ impl AgentActor {
         state.activity = self.activity();
     }
 
+    fn enqueue(&mut self, text: String, cx: &mut Context<Self>) -> Result<(), AgentError> {
+        if text.trim().is_empty() {
+            return Err(AgentError::InvalidInput);
+        }
+        if !self.session.core.foreground().is_idle() || self.session.core.queued_prompts().len() >= 64 {
+            return Err(AgentError::Busy);
+        }
+        self.session.core.submit(None, Submission { text, ..Submission::default() });
+        self.commit(cx);
+        Ok(())
+    }
+
     fn require_idle(&self) -> Result<(), AgentError> {
         if self.session.core.is_agent_busy()
             || !self.session.core.foreground().is_idle()
@@ -321,18 +330,6 @@ impl AgentActor {
     fn prompt(&mut self, text: String, cx: &mut Context<Self>) -> Result<(), AgentError> {
         self.require_idle()?;
         self.enqueue(text, cx)
-    }
-
-    fn enqueue(&mut self, text: String, cx: &mut Context<Self>) -> Result<(), AgentError> {
-        if text.trim().is_empty() {
-            return Err(AgentError::InvalidInput);
-        }
-        if !self.session.core.foreground().is_idle() || self.session.core.queued_prompts().len() >= 64 {
-            return Err(AgentError::Busy);
-        }
-        self.session.core.submit(None, Submission { text, ..Submission::default() });
-        self.commit(cx);
-        Ok(())
     }
 
     async fn submit(
@@ -400,11 +397,16 @@ impl AgentActor {
             return Err(AgentError::Busy);
         }
         let option = cx.state().settings.iter().find(|s| s.id == id).ok_or(AgentError::InvalidInput)?;
-        let value = match (&option.value, value) {
-            (SettingValue::Selection(_), SettingValue::Selection(v)) if option.choices.iter().any(|c| c.id == v) => {
+        let value = match (&option.kind, value) {
+            (LocalConfigKind::Select(select), SettingValue::Selection(v))
+                if select.accepts(&v)
+                    || (option.category == Some(SessionConfigOptionCategory::ThoughtLevel)
+                        && v == "default"
+                        && !select.values.iter().any(|c| c.value == v)) =>
+            {
                 SessionConfigOptionValue::from(v.as_str())
             }
-            (SettingValue::Boolean(_), SettingValue::Boolean(b)) => SessionConfigOptionValue::from(b),
+            (LocalConfigKind::Boolean { .. }, SettingValue::Boolean(b)) => SessionConfigOptionValue::from(b),
             _ => return Err(AgentError::InvalidInput),
         };
         self.session.core.set_config_option(SetSessionConfigOptionRequest::new(

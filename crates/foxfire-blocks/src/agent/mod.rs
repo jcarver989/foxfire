@@ -1,5 +1,6 @@
 //! A shared conversation. The host, never a client, chooses the process and workspace.
 
+pub use foxfire_acp::config::LocalConfigOption as Setting;
 use foxfire_acp::conversation::{ConversationId, Revision};
 pub use foxfire_acp::{
     Activity,
@@ -24,12 +25,10 @@ mod native;
 pub use native::AgentHost;
 
 /// Control a live agent. Watch state for progress and subscribe to transcript deltas for output.
-#[block(name = "foxfire.agent", version = 4, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
+#[block(name = "foxfire.agent", version = 5, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
 pub trait Agent {
     /// Accept a text prompt if the session is idle. Does not wait for the response.
     fn prompt(text: String) -> Result<(), AgentError>;
-    /// Submit a follow-up, including while the agent is already responding.
-    fn enqueue(text: String) -> Result<(), AgentError>;
     /// Queue a prompt with ordered attachments. Text may be empty when attachments are present.
     fn submit(text: String, attachments: Vec<Attachment>) -> Result<(), AgentError>;
     /// Cancel the current turn and dismiss outstanding questions.
@@ -81,23 +80,6 @@ pub struct PendingRequest {
     pub id: u64,
     pub session_id: Option<String>,
     pub question: Elicitation,
-}
-
-/// An agent-provided selection.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Choice {
-    pub id: String,
-    pub name: String,
-    pub description: Option<String>,
-}
-
-/// One configurable option and its permitted selections.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Setting {
-    pub id: String,
-    pub name: String,
-    pub value: SettingValue,
-    pub choices: Vec<Choice>,
 }
 
 /// A selection ID or boolean toggle.

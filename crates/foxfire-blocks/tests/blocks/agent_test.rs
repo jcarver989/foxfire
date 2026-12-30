@@ -13,7 +13,6 @@ use foxfire_blocks::agent::{
 };
 use foxfire_blocks::artifact::{Artifact, ArtifactConfig, ArtifactError, ArtifactExt};
 use foxfire_blocks::files::RepoPath;
-use foxfire_core::runtime::SessionDriver;
 use foxfire_core::{connection::Connection, session_model::WorkspaceAccess, testing::TestWorkspace};
 use foxfire_runtime::{BlockHandle, CallError, Client, Runtime, RuntimeError, Watch};
 use serde_json::json;
@@ -85,7 +84,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     let page = agent.history(None, Some(1)).await?;
     assert!(page.next.is_some());
     assert!(matches!(agent.prompt("busy".into()).await, Err(CallError::Domain(AgentError::Busy))));
-    agent.enqueue("second".into()).await?;
+    agent.submit("second".into(), Vec::new()).await?;
     for _ in 0..2 {
         fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
     }
@@ -180,12 +179,13 @@ async fn invalid_attachments_reject_the_entire_submission() -> TestResult {
     let mut fixture = AgentFixture::open().await?;
     let agent = fixture.attach().await?;
     fixture.repo.write("binary", [0xff]);
+    fixture.repo.write("nul", b"a\0b");
     fixture.repo.write("large", vec![b'x'; 1024 * 1024 + 1]);
     #[cfg(unix)]
     let outside = TestWorkspace::new().file("private", "secret");
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.root(), fixture.repo.path("escape"))?;
-    for path in ["missing", "binary", "large", "escape/private"] {
+    for path in ["missing", "binary", "nul", "large", "escape/private"] {
         let attachments = vec![
             Attachment::Text { name: RepoPath::parse("first.txt")?, text: "valid".into() },
             Attachment::File { path: RepoPath::parse(path)? },
@@ -197,6 +197,11 @@ async fn invalid_attachments_reject_the_entire_submission() -> TestResult {
         assert!(serde_json::from_value::<Attachment>(json!({"kind":"file", "path":path})).is_err());
     }
     assert!(matches!(agent.submit(" ".into(), vec![]).await, Err(CallError::Domain(AgentError::InvalidInput))));
+    for text in ["a\0b".to_owned(), "x".repeat(1024 * 1024 + 1)] {
+        let note = Attachment::Text { name: RepoPath::parse("note.txt")?, text };
+        let result = agent.submit("text".into(), vec![note]).await;
+        assert!(matches!(result, Err(CallError::Domain(AgentError::InvalidInput))));
+    }
     let image = Attachment::Image { mime_type: "image/png".into(), data: "not base64".into() };
     assert!(matches!(agent.submit("text".into(), vec![image]).await, Err(CallError::Domain(AgentError::InvalidInput))));
     assert_eq!(agent.state().await?.state.queued, 0);

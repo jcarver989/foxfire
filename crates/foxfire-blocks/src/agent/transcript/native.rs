@@ -6,10 +6,20 @@ use super::{HistoryPage, PageCursor, TranscriptDelta};
 
 #[derive(Default)]
 pub(in crate::agent) struct History {
+    private: bool,
     pin: Option<(ConversationPatch, Vec<ConversationItem>)>,
 }
 
 impl History {
+    /// Only the in-process, single-view runtime retains host tool details and local media.
+    pub(in crate::agent) fn private() -> Self {
+        Self { private: true, pin: None }
+    }
+
+    fn visible(&self, patch: ConversationPatch) -> ConversationPatch {
+        if self.private { patch } else { patch.for_sharing() }
+    }
+
     pub(in crate::agent) fn update(
         &mut self,
         conversation: &Conversation,
@@ -27,7 +37,7 @@ impl History {
             self.pin = None;
             current
         };
-        Some(TranscriptDelta { patch: conversation.patch_since(Some(base)).for_sharing() })
+        Some(TranscriptDelta { patch: self.visible(conversation.patch_since(Some(base))) })
     }
 
     pub(in crate::agent) fn page(
@@ -51,10 +61,10 @@ impl History {
             cursor.offset
         } else {
             if conversation.items().len() <= limit {
-                return Ok(HistoryPage { patch: conversation.patch_since(None).for_sharing(), next: None });
+                return Ok(HistoryPage { patch: self.visible(conversation.patch_since(None)), next: None });
             }
             if self.pin.as_ref().is_none_or(|(pin, _)| pin.revision() != conversation.revision()) {
-                let mut patch = conversation.patch_since(None).for_sharing();
+                let mut patch = self.visible(conversation.patch_since(None));
                 let items = mem::take(&mut patch.items);
                 self.pin = Some((patch, items));
             }
