@@ -43,16 +43,11 @@ async fn live_reviews_have_private_targets_and_support_navigation_and_comments()
     let origin = Some(RequestId::default());
     let lookup = Lookup { token: 71, request: LookupRequest::Source(SourcePath::Repo(file.path.clone())) };
     first.dispatch(GitReviewCommand::Event(origin, DiffReviewEvent::Lookup(lookup)));
-    loop {
-        if let CommandResult::Reply(request, reply) = first.next().await {
-            assert_eq!(request, origin);
-            let Reply::GitReviewLookup(LookupReply::Source { token: 71, result: Ok(source), .. }) = reply else {
-                panic!("{reply:?}")
-            };
-            assert_eq!(source.text(), "working\n");
-            break;
-        }
-    }
+    let reply = next_reply(&mut first, origin).await;
+    let Reply::GitReviewLookup(LookupReply::Source { token: 71, result: Ok(source), .. }) = reply else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(source.text(), "working\n");
     let tree = client.list().await?.into_iter().find(|info| info.kind == FileTree::NAME).ok_or(Error::Missing)?;
     let tree = client.attach::<FileTree>(tree.id).await?;
     assert!(tree.state().await?.state.selected.is_none());
@@ -98,16 +93,15 @@ async fn repository_actions_require_the_embedded_driver_and_preserve_the_origin(
     assert!(serde_json::from_value::<LiveRequest>(wire).is_err());
     assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "");
     let origin = Some(RequestId::default());
-    review.dispatch(GitReviewCommand::Event(origin, event));
+    review.dispatch(GitReviewCommand::Event(origin, event.clone()));
     assert!(review.next().now_or_never().is_none());
-    loop {
-        if let CommandResult::Reply(request, reply) = review.next().await {
-            assert_eq!(request, origin);
-            assert!(matches!(reply, Reply::GitReviewAction(Ok(()))), "{reply:?}");
-            break;
-        }
-    }
+    let reply = next_reply(&mut review, origin).await;
+    assert!(matches!(reply, Reply::GitReviewAction(Ok(()))), "{reply:?}");
     assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "file");
+    review.dispatch(GitReviewCommand::Event(origin, event));
+    review.set_remote(true);
+    let reply = next_reply(&mut review, origin).await;
+    assert!(matches!(reply, Reply::GitReviewAction(Err(_))), "{reply:?}");
     review.dispatch(GitReviewCommand::Close);
     host.shutdown().await?;
     Ok(())
@@ -117,10 +111,12 @@ async fn repository_actions_require_the_embedded_driver_and_preserve_the_origin(
 async fn unavailable_workspace_fails_and_closes_without_stale_results() -> Result<(), Error> {
     let repo = TestWorkspace::new();
     let host = workspace::builder(repo.root()).await?.build()?;
-    let mut review = ReviewDriver::new(host.client());
+    let client = host.client();
+    let mut review = ReviewDriver::new(client.clone());
     review.dispatch(GitReviewCommand::Open(ReviewSource::Local(repo.root().to_owned())));
     let CommandResult::GitReview(state) = review.next().await else { panic!("expected failure") };
     assert!(matches!(state.connection, ConnectionState::Failed(_)));
+    assert_eq!(client.list().await?, []);
     assert!(review.is_open());
     let Some(CommandResult::GitReview(cached)) = review.open(ReviewSource::Local(repo.root().to_owned())) else {
         return Err(Error::Missing);
@@ -213,6 +209,40 @@ async fn replacement_cleans_up_interrupted_creation_and_discards_requests() -> R
     }
     host.shutdown().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn resuming_a_partial_lease_replaces_both_instances() -> Result<(), Error> {
+    let repo = TestWorkspace::new().git_init().file("file", "original\n");
+    repo.commit("initial");
+    let host = workspace::builder(repo.root()).await?.build()?;
+    let client = host.client();
+    let mut review = ReviewDriver::new(client.clone());
+    review.open(ReviewSource::Local(repo.root().to_owned()));
+    document(&mut review, |_| true).await;
+    let lease = review.detach().ok_or(Error::Missing)?;
+    let original = client.list().await?;
+    let tree = original.iter().find(|info| info.kind == FileTree::NAME).ok_or(Error::Missing)?;
+    client.attach::<FileTree>(tree.id).await?.close().await?;
+
+    let mut resumed = ReviewDriver::resume(client.clone(), lease);
+    document(&mut resumed, |_| true).await;
+    let current = client.list().await?;
+    assert_eq!(current.len(), 2);
+    assert!(current.iter().all(|new| original.iter().all(|old| old.id != new.id)));
+    resumed.shutdown().await;
+    assert_eq!(client.list().await?, []);
+    host.shutdown().await?;
+    Ok(())
+}
+
+async fn next_reply(review: &mut ReviewDriver, origin: Option<RequestId>) -> Reply {
+    loop {
+        if let CommandResult::Reply(request, reply) = review.next().await {
+            assert_eq!(request, origin);
+            return reply;
+        }
+    }
 }
 
 async fn document(review: &mut ReviewDriver, matches: impl Fn(&DiffDocument) -> bool) -> Arc<DiffDocument> {

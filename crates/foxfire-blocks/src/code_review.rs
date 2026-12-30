@@ -84,64 +84,6 @@ pub struct ReviewLease {
     diff: BlockId,
 }
 
-#[derive(Clone)]
-pub(crate) struct ReviewPair {
-    pub tree: BlockHandle<FileTree>,
-    pub diff: BlockHandle<Diff>,
-}
-
-impl ReviewPair {
-    pub(crate) async fn create(client: &Client) -> Result<Self, RuntimeError> {
-        let tree = client.create::<FileTree>(TreeConfig::default()).lifetime(Lifetime::Session).await?;
-        let diff = client.create::<Diff>(DiffConfig::default()).lifetime(Lifetime::Session).await;
-        if diff.is_err() {
-            let _ = tree.close().await;
-        }
-        Ok(Self { tree, diff: diff? })
-    }
-
-    #[cfg(feature = "session")]
-    pub(crate) fn lease(&self) -> ReviewLease {
-        ReviewLease { tree: *self.tree.id(), diff: *self.diff.id() }
-    }
-
-    #[cfg(feature = "session")]
-    pub(crate) async fn resume(client: &Client, ids: ReviewLease) -> Result<Self, RuntimeError> {
-        let (tree, diff) = tokio::join!(client.attach::<FileTree>(ids.tree), client.attach::<Diff>(ids.diff));
-        match (tree, diff) {
-            (Ok(tree), Ok(diff)) => return Ok(Self { tree, diff }),
-            (Err(RuntimeError::NotFound), Ok(diff)) => diff.close().await?,
-            (Ok(tree), Err(RuntimeError::NotFound)) => tree.close().await?,
-            (Err(RuntimeError::NotFound), Err(RuntimeError::NotFound)) => (),
-            (_, Err(error)) | (Err(error), _) => return Err(error),
-        }
-        Self::create(client).await
-    }
-
-    pub(crate) async fn follow(&self, client: &Client) -> Result<Subscription, RuntimeError> {
-        let diff = self.diff.clone();
-        client
-            .on(&self.tree, move |event: Event<FileSelected>| {
-                let target = diff.clone();
-                async move {
-                    let selected = event.data;
-                    target.open(selected.path, selected.line.map_or(1, u32::from), Side::New).await
-                }
-            })
-            .await
-    }
-
-    #[cfg(feature = "session")]
-    pub(crate) async fn close(self) -> Result<(), RuntimeError> {
-        close_pair(&self.tree, &self.diff).await
-    }
-}
-
-async fn close_pair(tree: &BlockHandle<FileTree>, diff: &BlockHandle<Diff>) -> Result<(), RuntimeError> {
-    let (tree, diff) = tokio::join!(tree.close(), diff.close());
-    tree.and(diff)
-}
-
 /// Session-owned views connected by a guard for future file activations.
 /// Drop just `selection` to leave both instances usable but unlinked.
 pub struct CodeReview {
@@ -153,17 +95,58 @@ pub struct CodeReview {
 impl CodeReview {
     /// Create a private pair and subscribe before returning either handle.
     pub async fn create(client: &Client) -> Result<Self, RuntimeError> {
-        let pair = ReviewPair::create(client).await?;
-        let selection = pair.follow(client).await;
-        if selection.is_err() {
-            let _ = close_pair(&pair.tree, &pair.diff).await;
+        let tree = client.create::<FileTree>(TreeConfig::default()).lifetime(Lifetime::Session).await?;
+        let diff = client.create::<Diff>(DiffConfig::default()).lifetime(Lifetime::Session).await;
+        if diff.is_err() {
+            let _ = tree.close().await;
         }
-        Ok(Self { tree: pair.tree, diff: pair.diff, selection: selection? })
+        Self::link(client, tree, diff?).await
+    }
+
+    #[cfg(feature = "session")]
+    pub(crate) fn lease(&self) -> ReviewLease {
+        ReviewLease { tree: *self.tree.id(), diff: *self.diff.id() }
+    }
+
+    #[cfg(feature = "session")]
+    pub(crate) async fn resume(client: &Client, ids: ReviewLease) -> Result<Self, RuntimeError> {
+        let (tree, diff) = tokio::join!(client.attach::<FileTree>(ids.tree), client.attach::<Diff>(ids.diff));
+        match (tree, diff) {
+            (Ok(tree), Ok(diff)) => return Self::link(client, tree, diff).await,
+            (Err(RuntimeError::NotFound), Ok(diff)) => diff.close().await?,
+            (Ok(tree), Err(RuntimeError::NotFound)) => tree.close().await?,
+            (Err(RuntimeError::NotFound), Err(RuntimeError::NotFound)) => (),
+            (_, Err(error)) | (Err(error), _) => return Err(error),
+        }
+        Self::create(client).await
+    }
+
+    async fn link(client: &Client, tree: BlockHandle<FileTree>, diff: BlockHandle<Diff>) -> Result<Self, RuntimeError> {
+        let target = diff.clone();
+        let selection = client
+            .on(&tree, move |event: Event<FileSelected>| {
+                let target = target.clone();
+                async move {
+                    let selected = event.data;
+                    target.open(selected.path, selected.line.map_or(1, u32::from), Side::New).await
+                }
+            })
+            .await;
+        if selection.is_err() {
+            let _ = close_pair(&tree, &diff).await;
+        }
+        Ok(Self { tree, diff, selection: selection? })
     }
 
     /// Stop the callback and release both session leases promptly.
     pub async fn close(self) -> Result<(), RuntimeError> {
-        self.selection.cancel().await;
-        close_pair(&self.tree, &self.diff).await
+        // Initiate both closes even if the caller stops polling during unsubscribe.
+        let ((), result) = tokio::join!(biased; self.selection.cancel(), close_pair(&self.tree, &self.diff));
+        result
     }
+}
+
+async fn close_pair(tree: &BlockHandle<FileTree>, diff: &BlockHandle<Diff>) -> Result<(), RuntimeError> {
+    let (tree, diff) = tokio::join!(tree.close(), diff.close());
+    tree.and(diff)
 }
