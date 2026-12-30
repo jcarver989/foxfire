@@ -68,15 +68,7 @@ impl<T: Instance> Factory<T> {
         U: Fn(Config<T>) -> V + Send + Sync + 'static,
         V: Future<Output = Result<T, RuntimeError>> + Send + 'static,
     {
-        Self::from_shared(move |config| open((*config).clone()))
-    }
-    /// Borrows the registry's retained configuration without requiring a clone.
-    pub fn from_shared<U, V>(open: U) -> Self
-    where
-        U: Fn(Arc<Config<T>>) -> V + Send + Sync + 'static,
-        V: Future<Output = Result<T, RuntimeError>> + Send + 'static,
-    {
-        Self(Box::new(move |config| Box::pin(open(config))))
+        Self(Box::new(move |config| Box::pin(open((*config).clone()))))
     }
 }
 
