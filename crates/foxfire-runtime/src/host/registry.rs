@@ -1,26 +1,34 @@
-use std::any::{Any, TypeId};
+use std::any::Any;
 use std::collections::{BTreeMap, HashMap};
+use std::mem::take;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use futures::future::BoxFuture;
+use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::{JoinError, JoinHandle};
+use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::JoinMap;
+use uuid::Uuid;
 
-use super::{Definition, Instance, Limits};
+use super::{Adapters, Definition, Instance, Limits, Resolved};
 use crate::client::{Command, Contract, Control, Host, Ready, Reply, Request, Session, SharedValue};
 use crate::{
-    Block, BlockDescriptor, BlockId, BlockInfo, BlockKey, Catalog, Client, ClientId, Lifetime, RuntimeError, RuntimeId,
+    Access, Block, BlockDescriptor, BlockId, BlockInfo, BlockKey, Catalog, Client, ClientId, Lifetime, RuntimeError,
+    RuntimeId,
 };
 
 type Start = dyn Fn(SharedValue, Launch) -> BoxFuture<'static, Result<(), RuntimeError>> + Send + Sync;
 
-pub(super) struct Registration {
+pub(crate) struct Registration {
     pub(super) descriptor: BlockDescriptor,
-    pub(super) contract: TypeId,
+    pub(super) wire: Adapters,
+    pub(super) decode: fn(Value) -> serde_json::Result<SharedValue>,
+    pub(super) contract: Contract,
     pub(super) start: Box<Start>,
     pub(super) equal: fn(&dyn Any, &dyn Any) -> bool,
 }
@@ -70,25 +78,28 @@ impl RuntimeBuilder {
         let executor = Handle::try_current().map_err(|_| RuntimeError::Unavailable)?;
         let (requests, inbox) = mpsc::channel(limits.mailbox);
         let (control, signals) = mpsc::unbounded_channel();
-        let registry = Registry {
+        let host = Arc::new(Host {
             id: RuntimeId::new(),
             limits,
             definitions,
+            requests,
+            control,
+            available: AtomicUsize::new(limits.sessions),
+        });
+        let registry = Registry {
+            host: host.clone(),
+            idle: HashMap::new(),
             entries: HashMap::new(),
             keys: HashMap::new(),
-            control: control.clone(),
             jobs: JoinMap::new(),
         };
-        Ok(Runtime {
-            host: Arc::new(Host { requests, control, available: AtomicUsize::new(limits.sessions) }),
-            task: executor.spawn(registry.run(inbox, signals)),
-        })
+        Ok(Runtime { host, task: executor.spawn(registry.run(inbox, signals)) })
     }
 }
 
 /// Owns a local host. Dropping it initiates shutdown without waiting for teardown.
 pub struct Runtime {
-    host: Arc<Host>,
+    pub(crate) host: Arc<Host>,
     task: JoinHandle<()>,
 }
 
@@ -101,10 +112,7 @@ impl Runtime {
     /// Opens a session shared by all clones and handles of this client.
     /// Excess sessions report `LimitExceeded` on use.
     pub fn client(&self) -> Client {
-        let admitted =
-            self.host.available.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok();
-        let host = admitted.then(|| self.host.clone());
-        Client { session: Arc::new(Session { id: ClientId::new(), host }) }
+        self.host.client()
     }
 
     /// Stops admission and waits for factories and actors to finish.
@@ -114,19 +122,42 @@ impl Runtime {
     }
 }
 
+impl Host {
+    pub(crate) fn client(self: &Arc<Self>) -> Client {
+        let admitted = self.available.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)).is_ok();
+        let host = admitted.then(|| self.clone());
+        Client::local(Session { id: ClientId::new(), host })
+    }
+}
+
 impl Drop for Runtime {
     fn drop(&mut self) {
         let _ = self.host.control.send(Control::Shutdown);
     }
 }
 
+pub(crate) struct Lease {
+    pub(crate) client: Client,
+    pub(crate) token: Option<String>,
+    principal: String,
+    grace: Duration,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let Some(host) = self.client.session.host() else { return };
+        let Some(token) = self.token.take() else { return };
+        let claim = (take(&mut self.principal), token);
+        let expires = Instant::now().checked_add(self.grace);
+        let _ = host.control.send(Control::Retain(claim, self.client.clone(), expires));
+    }
+}
+
 struct Registry {
-    id: RuntimeId,
-    limits: Limits,
-    definitions: BTreeMap<String, Arc<Registration>>,
+    host: Arc<Host>,
+    idle: HashMap<(String, String), (Client, Option<Instant>)>,
     entries: HashMap<BlockId, Entry>,
     keys: HashMap<BlockKey, BlockId>,
-    control: mpsc::UnboundedSender<Control>,
     jobs: JoinMap<BlockId, Result<(), RuntimeError>>,
 }
 
@@ -148,7 +179,7 @@ impl Launch {
 struct Entry {
     registration: Arc<Registration>,
     config: SharedValue,
-    key: Option<BlockKey>,
+    info: BlockInfo,
     owner: Option<ClientId>,
     stop: CancellationToken,
     phase: Phase,
@@ -168,17 +199,22 @@ impl Entry {
         }
     }
 
-    fn info(&self) -> Option<BlockInfo> {
-        let Phase::Running(ready) = &self.phase else { return None };
-        let descriptor = &self.registration.descriptor;
-        Some(BlockInfo {
-            id: ready.id,
-            kind: descriptor.name.clone(),
-            version: descriptor.version,
-            key: self.key.clone(),
-            lifetime: if self.owner.is_some() { Lifetime::Session } else { Lifetime::Runtime },
-        })
+    fn visible(&self, client: ClientId) -> bool {
+        self.owner.is_none_or(|owner| owner == client)
     }
+
+    fn resolve(&self) -> Result<Resolved, RuntimeError> {
+        Ok(Resolved { ready: self.ready()?.clone(), info: self.info.clone(), registration: self.registration.clone() })
+    }
+
+    fn ready(&self) -> Result<&Ready, RuntimeError> {
+        let Phase::Running(ready) = &self.phase else { return Err(RuntimeError::Closed) };
+        Ok(ready)
+    }
+}
+
+fn respond<T>(reply: Reply<T>, result: Result<T, RuntimeError>) {
+    let _ = reply.send(result);
 }
 
 fn wait<T>(queue: &mut Vec<Reply<T>>, reply: Reply<T>, limit: usize) {
@@ -186,67 +222,96 @@ fn wait<T>(queue: &mut Vec<Reply<T>>, reply: Reply<T>, limit: usize) {
     if queue.len() < limit {
         queue.push(reply);
     } else {
-        let _ = reply.send(Err(RuntimeError::Busy));
+        respond(reply, Err(RuntimeError::Busy));
     }
 }
 
 impl Registration {
-    fn check(&self, contract: Contract) -> Result<(), RuntimeError> {
-        if self.descriptor.name == contract.name && self.descriptor.version != contract.version {
-            return Err(RuntimeError::UnsupportedVersion {
-                expected: self.descriptor.version,
-                actual: contract.version,
-            });
+    fn check(&self, contract: &Contract) -> Result<(), RuntimeError> {
+        let expected = self.contract.version;
+        if self.contract.name == contract.name && expected != contract.version {
+            return Err(RuntimeError::UnsupportedVersion { expected, actual: contract.version });
         }
-        if self.contract != contract.id {
-            return Err(RuntimeError::WrongType);
-        }
-        Ok(())
+        (self.contract.id == contract.id).then_some(()).ok_or(RuntimeError::WrongType)
     }
 }
 
 impl Registry {
+    fn claim(
+        &mut self,
+        principal: String,
+        token: Option<String>,
+        grace: Option<Duration>,
+    ) -> Result<Lease, RuntimeError> {
+        let client = if let Some(token) = token {
+            self.idle
+                .remove(&(principal.clone(), token))
+                .filter(|(_, expires)| expires.is_none_or(|at| at > Instant::now()))
+                .ok_or(RuntimeError::SessionExpired)?
+                .0
+        } else {
+            let client = self.host.client();
+            client.session.host().ok_or(RuntimeError::LimitExceeded)?;
+            client
+        };
+        Ok(Lease {
+            client,
+            principal,
+            grace: grace.unwrap_or_default(),
+            token: grace.map(|_| Uuid::new_v4().simple().to_string()),
+        })
+    }
+
+    fn list(&self, client: Option<ClientId>) -> Vec<BlockInfo> {
+        self.entries
+            .values()
+            .filter(|entry| client.is_none_or(|id| entry.visible(id)) && entry.ready().is_ok())
+            .map(|entry| entry.info.clone())
+            .collect()
+    }
+
     fn dispatch(&mut self, request: Request) {
-        let limit = self.limits.mailbox;
+        let limit = self.host.limits.mailbox;
         match request {
+            Request::Claim(.., reply) if reply.is_closed() => (),
+            Request::Create(.., reply) if reply.is_closed() => (),
+            Request::Claim(principal, token, grace, reply) => respond(reply, self.claim(principal, token, grace)),
+            Request::Resolve(client, id, reply) => {
+                let entry = self.entries.get(&id).filter(|entry| entry.visible(client));
+                respond(reply, entry.ok_or(RuntimeError::NotFound).and_then(Entry::resolve));
+            }
             Request::Create(contract, key, config, owner, reply) => {
-                if reply.is_closed() {
-                    return;
-                }
-                let result = match self.reserve(contract, key, config, owner) {
+                let result = match self.reserve(&contract, key, config, owner) {
                     Ok(Phase::Starting(queue)) => return wait(queue, reply, limit),
                     Ok(Phase::Running(ready)) => Ok(ready.clone()),
                     Ok(Phase::Closing(_)) => Err(RuntimeError::Closed),
                     Err(error) => Err(error),
                 };
-                let _ = reply.send(result);
+                respond(reply, result);
             }
             Request::Attach(contract, id, reply) => {
                 let result = self.entries.get(&id).ok_or(RuntimeError::NotFound).and_then(|entry| {
-                    entry.registration.check(contract)?;
-                    let Phase::Running(ready) = &entry.phase else { return Err(RuntimeError::Closed) };
-                    Ok(ready.clone())
+                    entry.registration.check(&contract)?;
+                    entry.ready().cloned()
                 });
-                let _ = reply.send(result);
+                respond(reply, result);
             }
             Request::Close(client, id, reply) => {
                 let error = match self.entries.get_mut(&id) {
                     None => RuntimeError::NotFound,
-                    Some(entry) if entry.owner.is_some_and(|owner| owner != client) => RuntimeError::Forbidden,
+                    Some(entry) if !entry.visible(client) => RuntimeError::Forbidden,
                     Some(entry) => {
                         entry.stop();
                         let Phase::Closing(queue) = &mut entry.phase else { unreachable!() };
                         return wait(queue, reply, limit);
                     }
                 };
-                let _ = reply.send(Err(error));
+                respond(reply, Err(error));
             }
-            Request::List(reply) => {
-                let _ = reply.send(Ok(self.entries.values().filter_map(Entry::info).collect()));
-            }
+            Request::List(client, reply) => respond(reply, Ok(self.list(client))),
             Request::Describe(reply) => {
-                let blocks = self.definitions.values().map(|r| r.descriptor.clone()).collect();
-                let _ = reply.send(Ok(Catalog { blocks }));
+                let blocks = self.host.definitions.values().map(|r| r.descriptor.clone()).collect();
+                respond(reply, Ok(Catalog { blocks }));
             }
         }
     }
@@ -254,19 +319,24 @@ impl Registry {
     async fn run(mut self, mut inbox: mpsc::Receiver<Request>, mut signals: mpsc::UnboundedReceiver<Control>) {
         // A full request queue must never starve shutdown, lease expiry or factory completion.
         loop {
+            let deadline = self.idle.values().filter_map(|(_, expires)| *expires).min();
             tokio::select! {
                 biased;
+                () = async { if let Some(at) = deadline { sleep_until(at).await; } }, if deadline.is_some() => {
+                    self.idle.retain(|_, (_, expires)| expires.is_none_or(|at| at > Instant::now()));
+                }
                 signal = signals.recv() => match signal {
                     Some(Control::Ready(ready)) => {
                         if let Some(entry) = self.entries.get_mut(&ready.id)
                             && let Phase::Starting(queue) = &mut entry.phase
                         {
                             for reply in queue.drain(..) {
-                                let _ = reply.send(Ok(ready.clone()));
+                                respond(reply, Ok(ready.clone()));
                             }
                             entry.phase = Phase::Running(ready);
                         }
                     }
+                    Some(Control::Retain(claim, client, expires)) => { self.idle.insert(claim, (client, expires)); }
                     Some(Control::Release(owner)) => {
                         for entry in self.entries.values_mut().filter(|e| e.owner == Some(owner)) {
                             entry.stop();
@@ -293,13 +363,29 @@ impl Registry {
 
     fn reserve(
         &mut self,
-        contract: Contract,
+        contract: &Contract,
         key: Option<BlockKey>,
         config: SharedValue,
         owner: Option<ClientId>,
     ) -> Result<&mut Phase, RuntimeError> {
+        let lifetime = if owner.is_some() { Lifetime::Session } else { Lifetime::Runtime };
+        // Inspect the reservation before comparing config, even while its factory is pending.
+        let grants = contract.remote.as_ref().map(|(client, policy)| (*client, policy.borrow()));
+        if let Some((_, policy)) = &grants
+            && !policy.permits(Access::Create { kind: contract.name, key: key.as_ref(), lifetime })
+        {
+            return Err(RuntimeError::Forbidden);
+        }
         if let Some(id) = key.as_ref().and_then(|key| self.keys.get(key)) {
             let entry = self.entries.get_mut(id).ok_or(RuntimeError::NotFound)?;
+            if let Some((client, policy)) = &grants {
+                if !entry.visible(*client) {
+                    return Err(RuntimeError::NotFound);
+                }
+                if !policy.permits(Access::Inspect(&entry.info)) {
+                    return Err(RuntimeError::Forbidden);
+                }
+            }
             if entry.owner != owner
                 || entry.registration.check(contract).is_err()
                 || !(entry.registration.equal)(entry.config.as_ref(), config.as_ref())
@@ -308,20 +394,27 @@ impl Registry {
             }
             return Ok(&mut entry.phase);
         }
-        let registration = self.definitions.get(contract.name).ok_or(RuntimeError::NotFound)?.clone();
+        let registration = self.host.definitions.get(contract.name).ok_or(RuntimeError::NotFound)?.clone();
         registration.check(contract)?;
-        if self.entries.len() >= self.limits.instances {
+        if self.entries.len() >= self.host.limits.instances {
             return Err(RuntimeError::LimitExceeded);
         }
-        let id = BlockId::new(self.id);
-        if let Some(key) = &key {
+        let id = BlockId::new(self.host.id);
+        let info = BlockInfo { id, kind: contract.name.into(), version: contract.version, key, lifetime };
+        if let Some((_, policy)) = &grants
+            && !policy.permits(Access::Inspect(&info))
+        {
+            return Err(RuntimeError::Forbidden);
+        }
+        if let Some(key) = &info.key {
             self.keys.insert(key.clone(), id);
         }
-        let launch = Launch { id, limits: self.limits, stop: CancellationToken::new(), control: self.control.clone() };
+        let launch =
+            Launch { id, limits: self.host.limits, stop: CancellationToken::new(), control: self.host.control.clone() };
         let entry = self.entries.entry(id).or_insert(Entry {
             registration: registration.clone(),
             config: config.clone(),
-            key,
+            info,
             owner,
             stop: launch.stop.clone(),
             phase: Phase::Starting(Vec::new()),
@@ -332,7 +425,7 @@ impl Registry {
 
     fn remove(&mut self, id: BlockId, result: Result<Result<(), RuntimeError>, JoinError>) {
         let Some(entry) = self.entries.remove(&id) else { return };
-        if let Some(key) = entry.key {
+        if let Some(key) = entry.info.key {
             self.keys.remove(&key);
         }
         match entry.phase {
@@ -343,12 +436,12 @@ impl Registry {
                     _ => RuntimeError::Closed,
                 };
                 for reply in queue {
-                    let _ = reply.send(Err(error.clone()));
+                    respond(reply, Err(error.clone()));
                 }
             }
             Phase::Closing(queue) => {
                 for reply in queue {
-                    let _ = reply.send(Ok(()));
+                    respond(reply, Ok(()));
                 }
             }
             Phase::Running(_) => {}

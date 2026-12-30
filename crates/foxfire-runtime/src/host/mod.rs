@@ -1,6 +1,9 @@
 //! Embedded host and typed bindings for native actors.
 mod actor;
 mod registry;
+mod wire;
+pub(crate) use registry::{Lease, Registration};
+pub(crate) use wire::{Adapters, Resolved};
 
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -8,10 +11,10 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 
+use crate::client::Contract;
 use crate::{Block, Method, RuntimeError};
 pub use actor::{Context, SpawnError};
 use actor::{Dispatch, Handler};
-use registry::Registration;
 
 pub use registry::{Runtime, RuntimeBuilder};
 
@@ -83,15 +86,16 @@ impl<T: Instance> Definition<T> {
     }
 
     fn erase(self) -> Result<Registration, RuntimeError> {
-        let api = T::Contract::api();
         if self.duplicate {
             return Err(RuntimeError::InvalidDefinition(T::Contract::NAME.into()));
         }
-        let events = api.validate(&self.methods)?;
+        let (descriptor, wire, events) = T::Contract::api().bind(&self.methods)?;
         let methods = Arc::new(self.methods);
         Ok(Registration {
-            descriptor: api.into_descriptor(),
-            contract: TypeId::of::<T::Contract>(),
+            wire,
+            descriptor,
+            contract: Contract::of::<T::Contract>(),
+            decode: |value| Ok(Arc::new(serde_json::from_value::<Config<T>>(value)?)),
             start: Box::new(move |config, launch| {
                 let config = config.downcast::<Config<T>>().expect("registry checked contract");
                 let methods = methods.clone();

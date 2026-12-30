@@ -11,7 +11,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use super::{Instance, Limits, registry::Launch};
-use crate::client::{Command, EventSource, Operation, Reply, SharedValue, Value};
+use crate::client::{Command, EventSource, Operation, SharedValue, Value};
 use crate::{Block, BlockId, ClientId, Emits, Event, EventType, Method, RuntimeError, Snapshot, Watch};
 
 type State<T> = <<T as Instance>::Contract as Block>::State;
@@ -41,20 +41,6 @@ pub enum SpawnError {
 
 type Completion<T> = Box<dyn FnOnce(&mut T, &mut Context<T>) + Send>;
 type TaskResult<T> = (Option<ClientId>, Completion<T>);
-
-impl<T: Block> Operation<T> {
-    fn cancel(self) {
-        fn reject<U>(reply: Reply<U>) {
-            let _ = reply.send(Err(RuntimeError::Cancelled));
-        }
-        match self {
-            Self::Call(_, reply) => reject(reply),
-            Self::State(reply) => reject(reply),
-            Self::Watch(reply) => reject(reply),
-            Self::Subscribe(_, reply) => reject(reply),
-        }
-    }
-}
 
 struct Topic {
     sequence: u64,
@@ -165,7 +151,7 @@ impl<T: Instance> Context<T> {
     async fn execute(&mut self, actor: &mut T, command: Command<T::Contract>, methods: &HashMap<TypeId, Dispatch<T>>) {
         let Command { operation, cancellation, origin } = command;
         if cancellation.is_cancelled() {
-            operation.cancel();
+            // Queued cancellation comes from dropping the reply receiver.
             return;
         }
         self.origin = Some(origin);
@@ -203,7 +189,11 @@ impl<T: Instance> Context<T> {
     fn subscribe(&self, id: TypeId) -> Result<EventSource, RuntimeError> {
         self.admit_subscription()?;
         let topic = self.topics.get(&id).ok_or(RuntimeError::WrongType)?;
-        Ok(EventSource { receiver: topic.sender.subscribe(), shutdown: self.shutdown.clone() })
+        Ok(EventSource {
+            sequence: topic.sequence,
+            receiver: topic.sender.subscribe(),
+            shutdown: self.shutdown.clone(),
+        })
     }
 }
 
