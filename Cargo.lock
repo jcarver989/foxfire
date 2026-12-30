@@ -2960,7 +2960,6 @@ dependencies = [
  "agent-client-protocol-rmcp",
  "bytes",
  "foxfire-acp",
- "foxfire-artifacts",
  "futures",
  "schemars 1.2.3",
  "serde",
@@ -2986,10 +2985,12 @@ dependencies = [
  "clankerdiff-server",
  "foxfire-acp",
  "foxfire-artifacts",
+ "foxfire-blocks",
  "foxfire-core",
  "foxfire-remote",
  "foxfire-runtime",
  "futures",
+ "gloo-timers",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -3008,7 +3009,6 @@ dependencies = [
  "clankerdiff-core",
  "clankerdiff-git",
  "foxfire-acp",
- "foxfire-artifacts",
  "foxfire-core",
  "foxfire-remote",
  "futures",
@@ -3039,9 +3039,9 @@ dependencies = [
  "clap",
  "foxfire-acp",
  "foxfire-artifacts",
+ "foxfire-blocks",
  "foxfire-core",
  "foxfire-remote",
- "foxfire-shell",
  "foxfire-ui",
  "futures",
  "log",
@@ -3079,7 +3079,7 @@ dependencies = [
 name = "foxfire-mobile"
 version = "0.1.0"
 dependencies = [
- "foxfire-shell",
+ "foxfire-ui",
  "rouge",
  "rouge-widgets",
  "rustls",
@@ -3127,6 +3127,7 @@ dependencies = [
  "foxfire-runtime",
  "foxfire-runtime-macros",
  "futures",
+ "gloo-net",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -3149,28 +3150,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "foxfire-shell"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "clankerdiff-core",
- "clankerdiff-ui-core",
- "foxfire-acp",
- "foxfire-artifacts",
- "foxfire-blocks",
- "foxfire-core",
- "foxfire-runtime",
- "foxfire-shell",
- "foxfire-ui",
- "rouge",
- "rouge-widgets",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -3220,9 +3199,7 @@ dependencies = [
  "foxfire-blocks",
  "foxfire-core",
  "foxfire-runtime",
- "futures",
- "gloo-net",
- "gloo-timers",
+ "foxfire-ui",
  "rouge",
  "rouge-widgets",
  "serde",
@@ -3230,7 +3207,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-tungstenite 0.30.0",
  "tracing",
  "web-time",
 ]
@@ -3239,7 +3215,7 @@ dependencies = [
 name = "foxfire-web"
 version = "0.1.0"
 dependencies = [
- "foxfire-shell",
+ "foxfire-ui",
  "rouge",
  "rouge-widgets",
  "wasm-bindgen",
