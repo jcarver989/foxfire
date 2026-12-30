@@ -80,7 +80,7 @@ cargo doc -p foxfire-tui --open
 The primary public entry points are:
 
 - `run_tui` — connect to an ACP agent and launch Foxfire
-- `run_remote_tui` — attach Foxfire to an Aether remote host over an established transport
+- `run_remote_tui` — run Foxfire with the session configuration and driver from an attached remote runtime
 - `UiSettings` and the `settings` module — persistent UI configuration
 
 The `testing` feature exposes Foxfire's in-memory integration harness for project tests.

@@ -10,7 +10,7 @@ use foxfire_core::elicitation::Elicitation;
 use foxfire_core::session_core::{Effect, SessionCore};
 
 impl App {
-    pub(super) fn update_core<T>(&mut self, change: impl FnOnce(&mut SessionCore) -> T) -> T {
+    pub(crate) fn update_core<T>(&mut self, change: impl FnOnce(&mut SessionCore) -> T) -> T {
         let value = change(&mut self.core);
         for effect in self.core.take_effects() {
             self.apply_effect(effect);

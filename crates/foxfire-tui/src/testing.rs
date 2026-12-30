@@ -30,10 +30,11 @@ use foxfire_acp::testing::{
     Channel, FakeAgent, FakeAgentRequests, announced, idle_state, initialize_request, message_chunk, on_session,
     running_state, spawned,
 };
-use foxfire_core::runtime::SessionRuntime;
+use foxfire_core::command::Command as CoreCommand;
+use foxfire_core::runtime::{ReviewOverride, SessionRuntime};
 use foxfire_core::session_core::ForegroundOperation;
 use foxfire_core::session_core::Input;
-use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder, git_diff_agent};
+use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 use futures::FutureExt;
 use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
 use ratatui::buffer::{Buffer, Cell};
@@ -722,7 +723,7 @@ impl TestUiBuilder {
             std::fs::create_dir_all(path.parent().expect("a file has a parent")).expect("the directory is created");
             std::fs::write(path, contents).expect("the file is written");
         }
-        let mut session = if self.plain_acp { self.session.without_extensions() } else { self.session.git_diff() };
+        let mut session = if self.plain_acp { self.session.without_extensions() } else { self.session };
         if !self.files.is_empty() {
             session = session.working_dir(&root);
         }
@@ -742,7 +743,7 @@ impl TestUiBuilder {
         let git = if self.files.is_empty() { self.git } else { FakeGit::new(&root) };
         let git =
             self.files.iter().fold(git, |git, (path, contents)| git.with_untracked(path.to_string_lossy(), contents));
-        let server = git_diff_agent(agent, git);
+        let server = agent.agent();
         let (connection, client) = tokio.block_on(local.run_until(async {
             let (agent_end, client_end) = Channel::duplex();
             let connection = tokio::task::spawn_local(server.connect_to(agent_end));
@@ -750,6 +751,10 @@ impl TestUiBuilder {
             (connection, client)
         }));
 
+        let mut runtime = SessionRuntime::new(client.handle, client.event_rx);
+        if !self.plain_acp {
+            runtime.set_review_override(Some(ReviewOverride::InMemory(git)));
+        }
         let config = AppConfig { session: session.build(), settings: self.settings };
         let host = FakeTuiHost { themes: self.themes, review_themes: self.review_themes, ..FakeTuiHost::default() };
         let mut ui = TestUi {
@@ -759,14 +764,16 @@ impl TestUiBuilder {
             world: World {
                 tokio,
                 local,
-                runtimes: Runtimes { session: SessionRuntime::new(client.handle, client.event_rx), host },
+                runtimes: Runtimes { session: runtime, host },
                 agent: requests,
                 connection,
                 _workspace: workspace,
                 root,
             },
         };
-        let commands = ui.app.take_commands();
+        let mut commands = ui.app.take_commands();
+        // The builder supplies the initial workspace status, not the checkout running the tests.
+        commands.retain(|command| !matches!(command, Command::Core(CoreCommand::ReadWorkspaceStatus { .. })));
         ui.world.dispatch(commands);
         ui.settle_tasks();
         ui

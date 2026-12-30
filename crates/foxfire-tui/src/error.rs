@@ -1,3 +1,5 @@
+use foxfire_artifacts::store::StoreError;
+use foxfire_blocks::session::EmbeddedError;
 use foxfire_core::connection::ConnectionError;
 use thiserror::Error;
 
@@ -14,6 +16,10 @@ pub enum AppError {
     Io(#[from] std::io::Error),
     #[error("{0}")]
     Client(#[from] ConnectionError),
+    #[error("could not create local artifact store: {0}")]
+    ArtifactStore(#[from] StoreError),
+    #[error("could not open embedded session: {0}")]
+    Embedded(#[from] EmbeddedError),
     #[error(transparent)]
     Render(#[from] RenderError<std::io::Error>),
 }

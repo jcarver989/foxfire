@@ -19,7 +19,6 @@ pub enum UiOutput {
     MoveWorkspace(WorkspaceMoveTarget),
     AnswerElicitation { id: ElicitationId, answer: ElicitationAnswer },
     ArtifactReviewed(String),
-    SubmitReview(String),
     ReviewEvent(DiffReviewEvent),
     Host(HostCommand),
 }

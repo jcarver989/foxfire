@@ -6,7 +6,7 @@ use crate::platform::terminal::{TerminalSession, inline_viewport_height};
 use crate::renderer::Renderer;
 use crossterm::event::{Event, EventStream};
 use crossterm::terminal::size;
-use foxfire_core::runtime::SessionRuntime;
+use foxfire_core::runtime::{SessionDriver, SessionRuntime};
 use foxfire_core::session_core::Input;
 use futures::StreamExt;
 use ratatui::Viewport;
@@ -19,7 +19,7 @@ use super::{Host, TuiHost};
 
 const MAX_ACP_EVENTS_PER_FRAME: usize = 1_000;
 
-pub(crate) async fn run(mut app: App, mut renderer: Renderer, runtime: SessionRuntime) -> Result<(), AppError> {
+pub(crate) async fn run(mut app: App, mut renderer: Renderer, runtime: impl SessionDriver) -> Result<(), AppError> {
     let mut runtimes = Runtimes { session: runtime, host: TuiHost::default() };
     let result = async {
         let (_, terminal_height) = size()?;
@@ -34,12 +34,12 @@ pub(crate) async fn run(mut app: App, mut renderer: Renderer, runtime: SessionRu
     result
 }
 
-pub(crate) struct Runtimes<THost> {
-    pub(crate) session: SessionRuntime,
+pub(crate) struct Runtimes<THost, T = SessionRuntime> {
+    pub(crate) session: T,
     pub(crate) host: THost,
 }
 
-impl<THost: Host> Runtimes<THost> {
+impl<THost: Host, T: SessionDriver> Runtimes<THost, T> {
     pub(crate) fn deliver(&mut self, app: &mut App, message: Message) {
         let commands = app.update(message);
         self.dispatch(commands);
@@ -59,7 +59,7 @@ async fn run_event_loop(
     session: &mut TerminalSession,
     app: &mut App,
     renderer: &mut Renderer,
-    runtimes: &mut Runtimes<TuiHost>,
+    runtimes: &mut Runtimes<TuiHost, impl SessionDriver>,
 ) -> Result<(), AppError> {
     let mut terminal_events = EventStream::new();
     let mut tick_interval = {
@@ -94,8 +94,12 @@ async fn run_event_loop(
         runtimes.deliver(app, message);
         if agent_event {
             for _ in 1..MAX_ACP_EVENTS_PER_FRAME {
-                let Some(event) = runtimes.session.try_next_event() else { break };
-                runtimes.deliver(app, Message::Session(Box::new(Input::Event(event))));
+                let Some(input) = runtimes.session.try_next() else { break };
+                let is_event = matches!(input, Input::Event(_));
+                runtimes.deliver(app, Message::Session(Box::new(input)));
+                if !is_event {
+                    break;
+                }
             }
         }
 
@@ -107,3 +111,7 @@ async fn run_event_loop(
         renderer.draw(session.terminal_mut(), app)?;
     }
 }
+
+#[cfg(test)]
+#[path = "runner_test.rs"]
+mod tests;

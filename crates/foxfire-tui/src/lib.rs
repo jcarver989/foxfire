@@ -14,9 +14,14 @@ pub mod testing;
 pub mod theme;
 pub mod view;
 
-use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodId, Implementation, SessionId};
+use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodId, Implementation};
 use agent_client_protocol::{AcpAgent, Client, ConnectTo};
+use foxfire_artifacts::ArtifactHost;
+use foxfire_artifacts::store::TmpDir;
+use foxfire_blocks::session::BlockSession;
 use foxfire_core::connection::{Connection, ConnectionError, Session, agent_sign_in_methods};
+use foxfire_core::runtime::SessionDriver;
+use foxfire_core::session_core::SessionCoreConfig;
 
 use app::{App, AppConfig};
 use error::AppError;
@@ -38,8 +43,28 @@ pub async fn run_tui(agent_command: &str, settings: UiSettings, log_dir: Option<
     setup_logging(log_dir.map(Path::new));
     let agent = AcpAgent::from_str(agent_command).map_err(AppError::InvalidAgentCommand)?;
     let working_dir = current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let session = open_session(|| AcpAgent::new(agent.config().clone()), working_dir, stdin().lock(), stderr()).await?;
-    run_with_session(session, settings).await
+    let (app, runtime) = open_local_session(|| AcpAgent::new(agent.config().clone()), working_dir, settings).await?;
+    Box::pin(runtime::run(app, Renderer::new(), runtime)).await
+}
+
+async fn open_local_session<T: ConnectTo<Client> + 'static>(
+    start: impl Fn() -> T,
+    working_dir: PathBuf,
+    settings: UiSettings,
+) -> Result<(App, BlockSession), AppError> {
+    let session =
+        open_with_launcher(|| Ok(ArtifactHost::new(start(), TmpDir::new()?)), working_dir, stdin().lock(), stderr())
+            .await?;
+    let (session, mut runtime) = BlockSession::embed(session).await?;
+    Ok((attached_app(session, &mut runtime, settings), runtime))
+}
+
+fn attached_app(session: SessionCoreConfig, runtime: &mut impl SessionDriver, settings: UiSettings) -> App {
+    let mut app = App::new(AppConfig { session, settings });
+    while let Some(input) = runtime.try_next() {
+        app.update_core(|core| core.on_input(input));
+    }
+    app
 }
 
 /// Opens a new session on an agent that `start` launches. When the agent needs its user to sign in first, asks on
@@ -50,27 +75,36 @@ pub async fn open_session<T: ConnectTo<Client> + 'static>(
     input: impl BufRead,
     output: impl Write,
 ) -> Result<Session, AppError> {
-    let refused = match Connection::connect_to(client_info(), start()).await?.open(None, working_dir.clone()).await {
+    open_with_launcher(|| Ok(start()), working_dir, input, output).await
+}
+
+async fn open_with_launcher<T: ConnectTo<Client> + 'static>(
+    start: impl Fn() -> Result<T, AppError>,
+    working_dir: PathBuf,
+    input: impl BufRead,
+    output: impl Write,
+) -> Result<Session, AppError> {
+    let refused = match Connection::connect_to(client_info(), start()?).await?.open(None, working_dir.clone()).await {
         Err(ConnectionError::SignInRequired(methods)) => methods,
         opened => return Ok(opened?),
     };
     let Some(method) = choose_sign_in(&refused, input, output)? else {
         return Err(ConnectionError::SignInRequired(refused).into());
     };
-    let connection = Connection::connect_to(client_info(), start()).await?.sign_in(method).await?;
+    let connection = Connection::connect_to(client_info(), start()?).await?.sign_in(method).await?;
     Ok(connection.open(None, working_dir).await?)
 }
 
-/// Launch the TUI attached to an Aether remote host over an established transport.
+/// Run the TUI with a session already attached by the remote runtime client.
 pub async fn run_remote_tui(
-    transport: impl ConnectTo<Client> + 'static,
-    requested_session: Option<SessionId>,
+    session: SessionCoreConfig,
+    mut runtime: BlockSession,
     settings: UiSettings,
     log_dir: Option<&Path>,
 ) -> Result<(), AppError> {
     setup_logging(log_dir);
-    let connection = Connection::connect_to(client_info(), transport).await?;
-    run_with_session(connection.open_remote(requested_session).await?, settings).await
+    let app = attached_app(session, &mut runtime, settings);
+    Box::pin(runtime::run(app, Renderer::new(), runtime)).await
 }
 
 pub fn client_info() -> Implementation {
@@ -93,13 +127,6 @@ pub fn init_file_logging(dir: &Path, file_name: &str, default_filter: &str) {
         .with_ansi(false)
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter)))
         .try_init();
-}
-
-/// Run the TUI from an already-initialized ACP session.
-async fn run_with_session(session: Session, settings: UiSettings) -> Result<(), AppError> {
-    let (session, session_runtime) = session.into_core();
-    let app = App::new(AppConfig { session, settings });
-    runtime::run(app, Renderer::new(), session_runtime).await
 }
 
 fn setup_logging(log_dir: Option<&Path>) {

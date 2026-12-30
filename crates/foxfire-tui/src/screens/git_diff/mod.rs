@@ -95,8 +95,8 @@ impl GitDiffScreen {
             | InputOutcome::Emitted(DiffReviewEvent::CopyFormattedReview(_) | DiffReviewEvent::Lookup(_)) => Vec::new(),
             InputOutcome::ThemeSelected(id) => vec![theme_change(id)],
             InputOutcome::Emitted(DiffReviewEvent::Cancel) => vec![UiOutput::Close],
-            InputOutcome::Emitted(DiffReviewEvent::SubmitReview(submission)) => {
-                vec![UiOutput::SubmitReview(submission.formatted)]
+            InputOutcome::Emitted(event @ DiffReviewEvent::SubmitReview(_)) => {
+                vec![UiOutput::ReviewEvent(event)]
             }
             InputOutcome::Emitted(event) => {
                 self.state.set_repository_pending();

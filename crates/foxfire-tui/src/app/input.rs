@@ -306,7 +306,6 @@ impl App {
                 self.update_core(|core| core.notify(&summary));
                 self.close_active();
             }
-            UiOutput::SubmitReview(prompt) => self.update_core(|core| core.submit_review(None, &prompt)),
             UiOutput::ReviewEvent(event) => self.update_core(|core| core.send_review_event(None, event)),
             UiOutput::Host(command) => self.queue(command),
         }
