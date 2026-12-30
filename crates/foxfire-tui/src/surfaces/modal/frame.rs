@@ -5,8 +5,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Padding, Widget};
 
 use crate::theme::Theme;
+use crate::view::widgets::MODAL_HORIZONTAL_PADDING;
 
-pub(crate) const MODAL_HORIZONTAL_PADDING: u16 = 2;
 pub(crate) const MODAL_VERTICAL_PADDING: u16 = 1;
 
 const HEADER_FOOTER_VERTICAL_PADDING: u16 = MODAL_VERTICAL_PADDING;

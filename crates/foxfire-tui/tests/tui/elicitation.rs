@@ -1,5 +1,6 @@
 use super::support::*;
 use agent_client_protocol::v2::schema::{ElicitationPropertySchema, EnumOption, MultiSelectPropertySchema};
+use foxfire_tui::platform::PlatformError;
 use serde_json::json;
 
 const LOGIN: &str = "https://github.com/login";
@@ -31,6 +32,11 @@ fn keys_answer_a_form_and_enter_submits_it() {
         (tags(), &[Char('a')], json!({"tags": ["fast", "reliable", "cheap"]})),
         (tags(), &[Char('a'), Char('a')], json!({"tags": []})),
         (form([("name", StringPropertySchema::new().into())]), &[Char('4'), Char('2')], json!({"name": "42"})),
+        (
+            form([("name", StringPropertySchema::new().into())]),
+            &[Char('a'), Char(' '), Char('b')],
+            json!({"name": "a b"}),
+        ),
     ];
     for (schema, keys, expected) in cases {
         let (mut ui, reply) = ask("", schema);
@@ -192,8 +198,8 @@ fn a_failed_open_shows_the_error_and_keeps_asking() {
     let (mut ui, _reply) = authorize(LOGIN);
     ui.key(key(KeyCode::Enter));
 
-    ui.answer_url(Err("simulated failure".into()));
-    ui.assert_viewport_contains("Failed to open browser: simulated failure");
+    ui.answer_url(Err(PlatformError::Unsupported("opening URLs")));
+    ui.assert_viewport_contains("Failed to open browser: Unsupported platform for opening URLs");
     ui.key(key(KeyCode::Enter));
     assert_eq!(ui.opened_urls(), [LOGIN, LOGIN], "Enter retries");
 }
@@ -203,7 +209,7 @@ fn c_copies_the_url_and_shows_the_outcome() {
     let (mut ui, _reply) = authorize(LOGIN);
     for (result, shown) in [
         (Ok(()), "Copied URL to clipboard."),
-        (Err("simulated failure".into()), "Failed to copy URL: simulated failure"),
+        (Err(PlatformError::NoClipboardTool), "Failed to copy URL: No clipboard tool found"),
     ] {
         ui.key(key(KeyCode::Char('c')));
         assert_eq!(ui.answer_url(result), LOGIN);

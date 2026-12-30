@@ -1,108 +1,84 @@
 use agent_client_protocol::v2::schema::ElicitationContentValue;
 use crossterm::event::{KeyCode, KeyEvent};
 use foxfire_core::elicitation::{
-    ElicitationAnswer, FieldError, FieldInput, FormError, FormField, SelectOption, accept_content,
+    ElicitationAnswer, FieldError, FieldInput, FormError, FormField, FormFieldKind, accept_content,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::ops::Range;
 use unicode_width::UnicodeWidthStr;
 
 use crate::theme::Theme;
-use crate::view::edit_buffer::is_composed_char;
-use crate::view::edit_buffer::{EditBuffer, apply_edit_key};
+use crate::view::edit_buffer::{EditBuffer, apply_edit_key, is_composed_char};
 use crate::view::selection::{Direction, scroll_into_view, step_clamped};
-use crate::view::widgets::{KeyHint, render_rows, render_vertical_scrollbar, rows_and_track, visible_window};
-use crate::view::wrap::{as_u16, fit_line, wrap_line};
+use crate::view::widgets::{
+    KeyHint, SCROLLBAR_WIDTH, render_rows, render_vertical_scrollbar, rows_and_track, visible_window,
+};
+use crate::view::wrap::{as_u16, wrap_line};
 
 /// One question per page, with a tab strip tracking progress and a review
 /// page at the end. Forms of a single field skip the chrome: the question and
 /// its control stand alone and `Enter` submits.
 pub(super) struct FormModal {
-    server_name: String,
+    pub(super) server_name: String,
     message: String,
     fields: Vec<Question>,
     /// The question on screen; [`Self::review`] is the summary page.
     page: usize,
     confirming_cancel: bool,
     validation_error: Option<FieldError>,
-    body: BodyView,
-}
-
-/// The scrolling middle of the modal, where the page is drawn.
-///
-/// A frame records what it laid out here, so a click lands on the control the
-/// user actually pointed at and the next frame scrolls against rows that
-/// really exist — neither has to recompute how tall a row was drawn.
-#[derive(Default)]
-struct BodyView {
-    /// First body row on screen.
+    /// First row of the page on screen.
     scroll: usize,
-    /// Where the rows were drawn, for hit-testing a click.
-    area: Rect,
-    /// What each rendered row is: only option and review rows answer a click,
-    /// everything else is padding, headings, descriptions, the tab strip, and
-    /// input borders.
-    rows: Vec<RowSite>,
-    /// Where each tab cell was drawn and the page it picks, so a click can
-    /// jump between questions.
-    strip: Vec<(Rect, usize)>,
-}
-
-#[derive(Clone, Copy)]
-enum RowSite {
-    Inert,
-    Option { option: usize },
-    Review { field: usize },
+    /// Where the last frame drew which rows, so a click lands on the control
+    /// the user actually pointed at.
+    drawn: (Rect, Vec<Row>),
 }
 
 struct Question {
     field: FormField,
-    input: FieldInput,
-    /// Where a text answer is edited; `input` mirrors its text.
-    editor: EditBuffer,
-    /// The focused row of a multi-select, which roams without answering.
-    multi_cursor: usize,
+    control: Control,
     /// Whether the user answered, so tab state, the progress counter, and the
     /// discard guard can tell an answer from an untouched default.
     touched: bool,
 }
 
-/// The rows of one page, with everything a click or the terminal cursor needs
-/// to know about where they landed.
+/// What answers a question.
+enum Control {
+    Text(EditBuffer),
+    /// The option at `cursor`, or with `checked` every option it flags, over
+    /// which the cursor roams without answering. A boolean offers Yes and No.
+    Choice {
+        options: Vec<String>,
+        cursor: usize,
+        checked: Option<Vec<bool>>,
+    },
+}
+
+/// The rows of one page, laid out once per frame to size the modal and to draw it.
 #[derive(Default)]
-struct PageRows {
-    lines: Vec<Line<'static>>,
-    sites: Vec<RowSite>,
-    /// Row index of the tab strip, with each cell's column and page.
-    strip: Option<(usize, Vec<TabCell>)>,
-    /// Row index of the input's text row, with the cursor column inside it.
-    input: Option<(usize, usize)>,
+pub(super) struct Page {
+    pub(super) rows: Vec<Row>,
+    width: u16,
     /// The row to keep in view while scrolling.
     focus: Option<usize>,
+    /// Where the terminal cursor sits in the focused row.
+    cursor_column: Option<usize>,
 }
 
-#[derive(Clone, Copy)]
-struct TabCell {
-    page: usize,
-    column: u16,
-    width: u16,
+pub(super) struct Row {
+    pub(super) line: Line<'static>,
+    target: Target,
 }
 
-impl PageRows {
-    fn row(&mut self, line: Line<'static>) {
-        self.site(line, RowSite::Inert);
-    }
-
-    fn site(&mut self, line: Line<'static>, site: RowSite) {
-        self.lines.push(line);
-        self.sites.push(site);
-    }
-
-    fn blank(&mut self) {
-        self.row(Line::raw(""));
-    }
+/// What clicking a row does.
+enum Target {
+    Nothing,
+    Option(usize),
+    Page(usize),
+    /// The columns of each tab and the page it picks.
+    Tabs(Vec<(Range<usize>, usize)>),
 }
 
 impl FormModal {
@@ -114,12 +90,9 @@ impl FormModal {
             page: 0,
             confirming_cancel: false,
             validation_error: None,
-            body: BodyView::default(),
+            scroll: 0,
+            drawn: (Rect::ZERO, Vec::new()),
         }
-    }
-
-    pub(super) fn server_name(&self) -> &str {
-        &self.server_name
     }
 
     /// The summary page, which only a multi-question form has.
@@ -135,31 +108,6 @@ impl FormModal {
         self.wizard() && self.page == self.review()
     }
 
-    fn last_page(&self) -> usize {
-        if self.wizard() { self.review() } else { 0 }
-    }
-
-    fn choice_page(&self) -> bool {
-        self.fields.get(self.page).is_some_and(|question| !matches!(question.input, FieldInput::Text(_)))
-    }
-
-    fn multi_page(&self) -> bool {
-        self.fields.get(self.page).is_some_and(|question| matches!(question.input, FieldInput::Multi(_)))
-    }
-
-    fn focused(&mut self) -> Option<&mut Question> {
-        self.fields.get_mut(self.page)
-    }
-
-    /// Marks the focused field answered and retires any stale complaint
-    /// about it.
-    fn touch(&mut self) {
-        if let Some(field) = self.fields.get_mut(self.page) {
-            field.touched = true;
-        }
-        self.validation_error = None;
-    }
-
     fn touched_count(&self) -> usize {
         self.fields.iter().filter(|field| field.touched).count()
     }
@@ -169,11 +117,15 @@ impl FormModal {
         Some(self.fields.first()?.field.kind.options().get(*index)?.value.clone())
     }
 
-    fn answer(&mut self, edit: impl FnOnce(&mut Question) -> bool) -> Option<ElicitationAnswer> {
-        if self.focused().is_some_and(edit) {
-            self.touch();
+    /// Runs `edit` on the question on screen, which reports whether it answered,
+    /// and retires any stale complaint about it if so.
+    fn answer(&mut self, edit: impl FnOnce(&mut Question) -> bool) {
+        if let Some(question) = self.fields.get_mut(self.page)
+            && edit(question)
+        {
+            question.touched = true;
+            self.validation_error = None;
         }
-        None
     }
 
     pub(super) fn on_key(&mut self, key: KeyEvent) -> Option<ElicitationAnswer> {
@@ -181,84 +133,47 @@ impl FormModal {
         // else goes back to the form without side effects.
         if self.confirming_cancel {
             self.confirming_cancel = false;
-            return match key.code {
-                KeyCode::Esc | KeyCode::Char('y' | 'Y') => Some(ElicitationAnswer::Cancel),
-                _ => None,
-            };
+            return matches!(key.code, KeyCode::Esc | KeyCode::Char('y' | 'Y')).then_some(ElicitationAnswer::Cancel);
         }
         match key.code {
-            KeyCode::Esc => self.escape(),
-            KeyCode::Enter => self.advance(),
-            KeyCode::Tab => {
-                self.move_page(Direction::Forward);
-                None
-            }
-            KeyCode::BackTab => {
-                self.move_page(Direction::Backward);
-                None
-            }
+            KeyCode::Esc => return self.escape(),
+            KeyCode::Enter if !self.wizard() || self.on_review() => return self.submit(),
+            KeyCode::Enter | KeyCode::Tab => self.move_page(Direction::Forward),
+            KeyCode::BackTab => self.move_page(Direction::Backward),
             KeyCode::Up | KeyCode::Left => self.vertical(Direction::Backward),
             KeyCode::Down | KeyCode::Right => self.vertical(Direction::Forward),
-            KeyCode::Char(' ') if !is_composed_char(key) => self.answer(Question::toggle_at_cursor),
-            KeyCode::Char('a' | 'A') if !is_composed_char(key) && self.multi_page() => {
-                self.answer(Question::select_all)
-            }
-            KeyCode::Char(digit @ '1'..='9') if !is_composed_char(key) && self.choice_page() => self.pick_digit(digit),
-            _ => self.type_key(key),
+            _ => self.answer(|question| question.on_key(key)),
         }
+        None
     }
 
     fn escape(&mut self) -> Option<ElicitationAnswer> {
         // Losing several answered questions to a stray Escape deserves one
         // confirmation; a form barely started goes immediately.
-        if self.touched_count() > 1 {
-            self.confirming_cancel = true;
-            None
-        } else {
-            Some(ElicitationAnswer::Cancel)
-        }
-    }
-
-    fn advance(&mut self) -> Option<ElicitationAnswer> {
-        if self.wizard() && self.page < self.review() {
-            self.move_page(Direction::Forward);
-            return None;
-        }
-        self.submit()
+        self.confirming_cancel = self.touched_count() > 1;
+        (!self.confirming_cancel).then_some(ElicitationAnswer::Cancel)
     }
 
     fn move_page(&mut self, direction: Direction) {
-        self.goto_page(step_clamped(self.page, direction, 1, self.last_page()));
+        let last = if self.wizard() { self.review() } else { 0 };
+        self.goto_page(step_clamped(self.page, direction, 1, last));
     }
 
     fn goto_page(&mut self, page: usize) {
         self.page = page;
         self.validation_error = None;
-        self.body.scroll = 0;
+        self.scroll = 0;
     }
 
     /// Vertical motion — an arrow key or a mouse wheel — belongs to the
     /// control in focus: it answers on a choice page and walks questions
     /// everywhere else.
-    pub(super) fn vertical(&mut self, direction: Direction) -> Option<ElicitationAnswer> {
-        if self.choice_page() {
-            return self.answer(|question| question.step(direction));
+    pub(super) fn vertical(&mut self, direction: Direction) {
+        if let Some(Question { control: Control::Choice { .. }, .. }) = self.fields.get(self.page) {
+            self.answer(|question| question.step(direction));
+        } else {
+            self.move_page(direction);
         }
-        self.move_page(direction);
-        None
-    }
-
-    fn pick_digit(&mut self, digit: char) -> Option<ElicitationAnswer> {
-        let index = (digit.to_digit(10).unwrap_or(1) - 1) as usize;
-        self.answer(|question| question.pick(index))
-    }
-
-    fn type_key(&mut self, key: KeyEvent) -> Option<ElicitationAnswer> {
-        self.answer(|question| {
-            question.edit(|buffer| {
-                apply_edit_key(buffer, key);
-            })
-        })
     }
 
     pub(super) fn paste(&mut self, text: &str) {
@@ -268,32 +183,29 @@ impl FormModal {
     /// Focuses whatever the pointer lands on: a tab cell picks its page, an
     /// option row answers, a review row reopens its question.
     pub(super) fn click(&mut self, column: u16, row: u16) {
-        if let Some(page) =
-            self.body.strip.iter().find_map(|(cell, page)| cell.contains(Position::new(column, row)).then_some(*page))
-        {
-            self.goto_page(page);
+        let (area, rows) = &self.drawn;
+        if row >= area.bottom() {
             return;
         }
-        let Some(site) = self.site_at(row) else { return };
-        match site {
-            RowSite::Option { option } => {
-                self.answer(|question| question.pick(option));
+        let Some(row) = row.checked_sub(area.y).and_then(|row| rows.get(self.scroll + usize::from(row))) else {
+            return;
+        };
+        match &row.target {
+            Target::Nothing => {}
+            &Target::Option(option) => self.answer(|question| question.pick(option)),
+            &Target::Page(page) => self.goto_page(page),
+            Target::Tabs(tabs) => {
+                let hit = column.checked_sub(area.x).map(usize::from);
+                let tab = tabs.iter().find(|(columns, _)| hit.is_some_and(|column| columns.contains(&column)));
+                if let Some(&(_, page)) = tab {
+                    self.goto_page(page);
+                }
             }
-            RowSite::Review { field } => self.goto_page(field),
-            RowSite::Inert => {}
         }
-    }
-
-    fn site_at(&self, row: u16) -> Option<RowSite> {
-        let area = self.body.area;
-        if row < area.y || row >= area.bottom() {
-            return None;
-        }
-        self.body.rows.get(self.body.scroll + usize::from(row - area.y)).copied()
     }
 
     fn submit(&mut self) -> Option<ElicitationAnswer> {
-        match accept_content(self.fields.iter().map(|question| (&question.field, question.input.clone()))) {
+        match accept_content(self.fields.iter().map(|question| (&question.field, question.input()))) {
             Ok(answer) => Some(answer),
             Err(FormError { index, error }) => {
                 // Send the user to the first thing standing between them and
@@ -310,99 +222,73 @@ impl FormModal {
         if self.confirming_cancel {
             return vec![("y", "discard".into()), ("n", "keep".into())];
         }
-        let enter = if self.on_review() || !self.wizard() {
-            "submit"
-        } else if self.page + 1 == self.review() {
-            "review"
-        } else {
-            "next"
-        };
-        let mut hints = Vec::new();
-        if self.choice_page() {
-            hints.push(("↑↓", if self.multi_page() { "move" } else { "choose" }.into()));
-            if self.multi_page() {
-                hints.push(("Space", "toggle".into()));
-            } else if self.wizard() {
-                hints.push(("1-9", "pick".into()));
+        let mut hints: Vec<KeyHint> = Vec::new();
+        match self.fields.get(self.page).map(|question| &question.control) {
+            Some(Control::Choice { checked: Some(_), .. }) => {
+                hints.extend([("↑↓", "move".into()), ("Space", "toggle".into())]);
             }
+            Some(Control::Choice { .. }) if self.wizard() => {
+                hints.extend([("↑↓", "choose".into()), ("1-9", "pick".into())]);
+            }
+            Some(Control::Choice { .. }) => hints.push(("↑↓", "choose".into())),
+            Some(Control::Text(_)) | None => {}
         }
-        if self.wizard() && !self.on_review() {
-            hints.push(("Tab", "next".into()));
+        if !self.wizard() || self.on_review() {
+            hints.push(("Enter", "submit".into()));
+        } else {
+            let enter = if self.page + 1 == self.review() { "review" } else { "next" };
+            hints.extend([("Tab", "next".into()), ("Enter", enter.into())]);
         }
-        hints.push(("Enter", enter.into()));
         hints.push(("Esc", "cancel".into()));
         hints
     }
 
-    /// The rows the current page wants at `width`, for drawing and for
-    /// measuring the modal around them.
-    fn page_rows(&self, theme: &Theme, width: u16) -> PageRows {
-        let mut rows = PageRows::default();
+    /// The current page as it is drawn in an area `width` columns wide.
+    pub(super) fn layout(&self, theme: &Theme, width: u16) -> Page {
+        let mut page = Page { width: width.saturating_sub(SCROLLBAR_WIDTH + INDENT), ..Page::default() };
 
         if !self.message.is_empty() {
-            let headline = Line::styled(self.message.clone(), (theme.heading, Modifier::BOLD));
-            for line in wrap_line(headline, width) {
-                rows.row(line);
-            }
+            page.text(Line::styled(self.message.clone(), (theme.heading, Modifier::BOLD)));
         }
-
         if self.wizard() {
-            rows.blank();
-            let strip = self.strip_line(theme, width);
-            rows.row(strip.line);
-            rows.strip = Some((rows.lines.len() - 1, strip.cells));
-            rows.blank();
+            page.blank();
+            self.tab_strip(theme, &mut page);
+            page.blank();
         }
-
         if self.on_review() {
-            self.review_rows(theme, width, &mut rows);
-        } else if let Some(field) = self.fields.get(self.page) {
-            question_rows(field, theme, width, &mut rows);
+            self.review_rows(theme, &mut page);
+        } else if let Some(question) = self.fields.get(self.page) {
+            question.rows(theme, &mut page);
         }
-
         if let Some(error) = &self.validation_error {
-            rows.blank();
-            for line in wrap_line(Line::styled(error.to_string(), theme.error), width) {
-                rows.row(line);
-            }
+            page.blank();
+            page.text(Line::styled(error.to_string(), theme.error));
         }
-
         if self.confirming_cancel {
-            rows.blank();
-            let question = Span::styled(format!("Discard {} answers?", self.touched_count()), theme.warning);
-            let how = Span::styled("  y discard · any other key keep", theme.muted);
-            for line in wrap_line(Line::from(vec![question, how]), width) {
-                rows.row(line);
-            }
+            page.blank();
+            page.text(Line::from(vec![
+                Span::styled(format!("Discard {} answers?", self.touched_count()), theme.warning),
+                Span::styled("  y discard · any other key keep", theme.muted),
+            ]));
         }
-
-        rows.blank();
-        rows
+        page.blank();
+        page
     }
 
-    fn review_rows(&self, theme: &Theme, width: u16, rows: &mut PageRows) {
-        rows.blank();
-        let headline = Line::styled("Review your answers", (theme.text_primary, Modifier::BOLD));
-        for line in wrap_line(headline, width) {
-            rows.row(line);
-        }
-        rows.blank();
+    fn review_rows(&self, theme: &Theme, page: &mut Page) {
+        page.blank();
+        page.text(Line::styled("Review your answers", (theme.text_primary, Modifier::BOLD)));
+        page.blank();
 
-        let label_width = self
-            .fields
-            .iter()
-            .map(|question| question.field.label.width())
-            .max()
-            .unwrap_or(0)
-            .min(usize::from(width) * 2 / 5);
+        let label_width = self.fields.iter().map(|question| question.field.label.width()).max().unwrap_or(0);
+        let label_width = label_width.min(usize::from(page.width) * 2 / 5);
         for (index, question) in self.fields.iter().enumerate() {
-            let value = question.display_value();
+            let value = question.field.display_value(&question.input());
             let value = if value.is_empty() { "—".to_string() } else { value };
-            let style =
-                if question.value().is_err() { Style::from(theme.error) } else { Style::from(theme.text_primary) };
-            let prefix = vec![Span::styled(format!("{:<label_width$}  ", question.field.label), theme.text_secondary)];
-            for line in wrapped_row(&prefix, &value, style, width) {
-                rows.site(line, RowSite::Review { field: index });
+            let color = if question.value().is_err() { theme.error } else { theme.text_primary };
+            let label = Span::styled(format!("{:<label_width$}  ", question.field.label), theme.text_secondary);
+            for line in hanging_lines(label, Span::styled(value, color), page.width) {
+                page.push(line, Target::Page(index));
             }
         }
     }
@@ -410,373 +296,282 @@ impl FormModal {
     /// The tab strip: every page a same-width cell on one grid, the current
     /// page filled with the accent, answered pages brighter than untouched
     /// ones, and the progress counter right-aligned in whatever is left.
-    fn strip_line(&self, theme: &Theme, width: u16) -> Strip {
+    fn tab_strip(&self, theme: &Theme, page: &mut Page) {
         const TITLED_CELL_LIMIT: usize = 6;
+        /// Columns a cut end's ellipsis and the space beside it take.
+        const CUT: usize = 2;
+
         let pages = self.fields.len();
-        let titled = pages <= TITLED_CELL_LIMIT;
-        let counter = format!("{} / {}", self.touched_count(), pages);
-        let counter_width = counter.width();
+        let counter = format!("{} / {pages}", self.touched_count());
+        let available = usize::from(page.width);
+        let show_counter = counter.width() + 1 < available;
+        let budget = if show_counter { available - counter.width() - 1 } else { available };
 
-        let attempt = |numbered: bool| {
-            (0..=pages)
-                .map(|page| {
-                    if page == pages {
-                        "✓".to_string()
-                    } else if numbered {
-                        (page + 1).to_string()
-                    } else {
-                        self.fields[page].field.label.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
-
-        let available = usize::from(width);
-        let show_counter = counter_width + 1 < available;
-        let budget = if show_counter { available - counter_width - 1 } else { available };
-
-        let mut chosen = attempt(!titled);
-        if strip_width(&chosen) > budget {
-            chosen = attempt(true);
+        let cell_width = |labels: &[String]| labels.iter().map(|label| label.width()).max().unwrap_or(0).max(1) + 2;
+        let strip_width = |cell: usize| pages + (pages + 1) * cell;
+        let mut labels: Vec<_> = self.fields.iter().map(|question| question.field.label.clone()).collect();
+        if pages > TITLED_CELL_LIMIT || strip_width(cell_width(&labels)) > budget {
+            labels = (1..=pages).map(|number| number.to_string()).collect();
         }
+        let cell = cell_width(&labels);
+        labels.push("✓".to_string());
 
-        let cell = cell_width(&chosen);
-        let full_width = strip_width(&chosen);
-        let shown = if full_width <= budget {
+        // Keep the current page in view with a neighbour either side when the
+        // budget allows, marking both cut ends with an ellipsis.
+        let shown = if strip_width(cell) <= budget {
             0..pages + 1
         } else {
-            // Keep the current page in view with a neighbour either side when
-            // the budget allows, marking both cut ends with an ellipsis.
-            let ellipses = 4;
-            let capacity = (budget.saturating_sub(ellipses) + 1) / (cell + 1);
-            let capacity = capacity.clamp(1, pages + 1);
+            let capacity = ((budget.saturating_sub(2 * CUT) + 1) / (cell + 1)).clamp(1, pages + 1);
             let start = self.page.saturating_sub(capacity / 2).min(pages + 1 - capacity);
             start..start + capacity
         };
 
-        let mut spans = Vec::new();
-        let mut cells = Vec::new();
-        let mut column: usize = 0;
-        let dots = Style::from(theme.muted);
-
-        let left_cut = shown.start > 0;
-        if left_cut {
-            spans.push(Span::styled("…", dots));
-            spans.push(Span::raw(" "));
-            column += 2;
-        }
-        for page in shown.clone() {
-            if page != shown.start {
-                spans.push(Span::raw(" "));
-                column += 1;
-            }
-            let style = if page == self.page {
+        let left = if shown.start > 0 { CUT } else { 0 };
+        let cut_right = shown.end <= pages;
+        let label_width = cell - 2;
+        let mut spans = vec![Span::styled(if left > 0 { "… " } else { "" }, theme.muted)];
+        let mut tabs = Vec::new();
+        for (index, tab) in shown.enumerate() {
+            let question = self.fields.get(tab);
+            let style = if tab == self.page {
                 Style::from((theme.background, theme.accent, Modifier::BOLD))
-            } else if page < pages && self.fields[page].value().is_err() {
+            } else if question.is_some_and(|question| question.value().is_err()) {
                 Style::from(theme.error)
-            } else if page < pages && self.fields[page].touched {
+            } else if question.is_some_and(|question| question.touched) {
                 Style::from(theme.text_secondary)
             } else {
                 Style::from(theme.muted)
             };
-            let label_width = cell - 2;
-            spans.push(Span::styled(format!(" {:^label_width$} ", chosen[page]), style));
-            cells.push(TabCell { page, column: as_u16(column), width: as_u16(cell) });
-            column += cell;
+            if index > 0 {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(format!(" {:^label_width$} ", labels[tab]), style));
+            let column = left + index * (cell + 1);
+            tabs.push((column..column + cell, tab));
         }
-        let right_cut = shown.end <= pages;
-        if right_cut {
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled("…", dots));
-            column += 2;
+        if cut_right {
+            spans.push(Span::styled(" …", theme.muted));
         }
         if show_counter {
-            let pad = available.saturating_sub(column + counter_width + 1);
-            spans.push(Span::raw(" ".repeat(pad)));
-            spans.push(Span::raw(" "));
-            spans.push(Span::styled(counter, theme.muted));
+            let used: usize = spans.iter().map(Span::width).sum();
+            let rest = available.saturating_sub(used).max(counter.width() + 1);
+            spans.push(Span::styled(format!("{counter:>rest$}"), theme.muted));
         }
-
-        Strip { line: Line::from(spans), cells }
+        page.push(Line::from(spans), Target::Tabs(tabs));
     }
 
-    /// The rows the current page wants, so the modal can be sized to its
-    /// content before anything is drawn.
-    pub(super) fn content_height(&self, theme: &Theme, width: u16) -> usize {
-        self.page_rows(theme, width).lines.len()
-    }
-
-    pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) -> Option<Position> {
+    pub(super) fn draw(&mut self, page: Page, area: Rect, buf: &mut Buffer) -> Option<Position> {
         let (rows_area, track_area) = rows_and_track(area, true);
-        let rows_area =
-            Rect { x: rows_area.x.saturating_add(1), width: rows_area.width.saturating_sub(1), ..rows_area };
-
-        let page = self.page_rows(theme, rows_area.width);
-        let height = usize::from(rows_area.height);
-        let scroll = page
+        let area =
+            Rect { x: rows_area.x.saturating_add(INDENT), width: rows_area.width.saturating_sub(INDENT), ..rows_area };
+        let height = usize::from(area.height);
+        let len = page.rows.len();
+        self.scroll = page
             .focus
-            .map_or(self.body.scroll, |focus| scroll_into_view(self.body.scroll, focus, height))
-            .min(page.lines.len().saturating_sub(height));
+            .map_or(self.scroll, |focus| scroll_into_view(self.scroll, focus, height))
+            .min(len.saturating_sub(height));
 
-        self.body.area = rows_area;
-        self.body.rows = page.sites;
-        self.body.scroll = scroll;
-        self.body.strip = Vec::new();
-        if let Some((row, cells)) = page.strip
-            && let Some(y) = row.checked_sub(scroll).filter(|y| *y < height)
-        {
-            self.body.strip = cells
-                .into_iter()
-                .map(|cell| {
-                    let area =
-                        Rect::new(rows_area.x.saturating_add(cell.column), rows_area.y + as_u16(y), cell.width, 1);
-                    (area, cell.page)
-                })
-                .collect();
+        render_rows(page.rows.iter().skip(self.scroll).map(|row| &row.line), area, buf);
+        if len > height {
+            render_vertical_scrollbar(track_area, buf, len, self.scroll);
         }
+        self.drawn = (area, page.rows);
 
-        render_rows(page.lines.iter().skip(scroll), rows_area, buf);
-        if page.lines.len() > height {
-            render_vertical_scrollbar(track_area, buf, page.lines.len(), scroll);
-        }
-
-        let (row, column) = page.input?;
-        let y = row.checked_sub(scroll).filter(|y| *y < height)?;
-        Some(Position::new(rows_area.x.saturating_add(as_u16(column)), rows_area.y + as_u16(y)))
+        let y = page.focus?.checked_sub(self.scroll).filter(|y| *y < height)?;
+        Some(Position::new(area.x.saturating_add(as_u16(page.cursor_column?)), area.y + as_u16(y)))
     }
 }
 
-struct Strip {
-    line: Line<'static>,
-    cells: Vec<TabCell>,
-}
+/// Columns between the modal's edge and the page, level with its title.
+const INDENT: u16 = 1;
 
-/// Total width of every cell plus the gutters between them.
-fn strip_width(labels: &[String]) -> usize {
-    labels.len().saturating_sub(1) + labels.len() * cell_width(labels)
-}
-
-/// Every cell is as wide as the widest label, padded one column either side.
-fn cell_width(labels: &[String]) -> usize {
-    labels.iter().map(|label| label.width()).max().unwrap_or(0) + 2
-}
-
-/// The question on screen: its label (marked when required), its description,
-/// and the control that answers it.
-fn question_rows(question: &Question, theme: &Theme, width: u16, rows: &mut PageRows) {
-    let field = &question.field;
-    rows.blank();
-    let mut headline = Line::styled(field.label.clone(), (theme.text_primary, Modifier::BOLD));
-    if field.required {
-        headline.spans.push(Span::styled(" *", theme.error));
+impl Page {
+    fn push(&mut self, line: Line<'static>, target: Target) {
+        self.rows.push(Row { line, target });
     }
-    for line in wrap_line(headline, width) {
-        rows.row(line);
-    }
-    if let Some(description) = &field.description {
-        for line in wrap_line(Line::styled(description.clone(), theme.muted), width) {
-            rows.row(line);
+
+    fn text(&mut self, line: Line<'static>) {
+        for line in wrap_line(line, self.width) {
+            self.push(line, Target::Nothing);
         }
     }
 
-    match &question.input {
-        FieldInput::Text(_) => input_rows(&question.editor, theme, width, rows),
-        FieldInput::Boolean(_) => option_rows(&boolean_options(), question, theme, width, rows),
-        FieldInput::Single(_) | FieldInput::Multi(_) => option_rows(field.kind.options(), question, theme, width, rows),
+    fn blank(&mut self) {
+        self.push(Line::default(), Target::Nothing);
     }
 }
 
-/// The option rows of a choice page: an ordinal column, the checkbox column
-/// for multi-selects, and the cursor row filled with the accent across the
-/// full grid width.
-fn option_rows(options: &[SelectOption], question: &Question, theme: &Theme, width: u16, rows: &mut PageRows) {
-    rows.blank();
-    let number_width = options.len().max(1).to_string().len();
-    let cursor = question.cursor();
-    for (index, option) in options.iter().enumerate() {
-        let focused = index == cursor;
-        if focused {
-            rows.focus = rows.focus.or(Some(rows.lines.len()));
-        }
-
-        let tail = match &question.input {
-            FieldInput::Multi(_) if question.input.is_selected(index) => format!("[x] {}", option.title),
-            FieldInput::Multi(_) => format!("[ ] {}", option.title),
-            _ => option.title.clone(),
-        };
-
-        let prefix = vec![Span::styled(format!("{:>number_width$}  ", index + 1), theme.muted)];
-        for mut line in wrapped_row(&prefix, &tail, Style::from(theme.text_primary), width) {
-            if focused {
-                let highlight = Style::from((theme.background, theme.accent, Modifier::BOLD));
-                for span in &mut line.spans {
-                    span.style = highlight;
-                }
-                line = fit_line(line, usize::from(width), highlight);
-            }
-            rows.site(line, RowSite::Option { option: index });
-        }
+impl From<Vec<Line<'static>>> for Page {
+    fn from(lines: Vec<Line<'static>>) -> Self {
+        let rows = lines.into_iter().map(|line| Row { line, target: Target::Nothing }).collect();
+        Self { rows, ..Self::default() }
     }
-}
-
-/// A text or number answer: an inset one-line input with a real terminal
-/// cursor, sized to the page.
-fn input_rows(buffer: &EditBuffer, theme: &Theme, width: u16, rows: &mut PageRows) {
-    rows.blank();
-    let border = Style::from(theme.muted);
-    let rule = "─".repeat(usize::from(width.saturating_sub(2)));
-    rows.row(Line::from(vec![
-        Span::styled("╭", border),
-        Span::styled(rule.clone(), border),
-        Span::styled("╮", border),
-    ]));
-
-    let content = usize::from(width.saturating_sub(4));
-    let (visible, cursor_column) = visible_window(buffer, content.max(1));
-    let text_style = Style::from((theme.text_primary, theme.code_bg));
-    let padding = content.saturating_sub(visible.width());
-    rows.row(Line::from(vec![
-        Span::styled("│ ", border),
-        Span::styled(visible, text_style),
-        Span::styled(" ".repeat(padding), text_style),
-        Span::styled(" │", border),
-    ]));
-    rows.input = Some((rows.lines.len() - 1, 2 + cursor_column));
-    rows.focus = Some(rows.lines.len() - 1);
-    rows.row(Line::from(vec![Span::styled("╰", border), Span::styled(rule, border), Span::styled("╯", border)]));
-}
-
-/// A row whose first columns are fixed (an ordinal, a checkbox, a label) and
-/// whose tail wraps onto continuation rows aligned under where the tail
-/// began, so every wrapped row still hits what it describes.
-fn wrapped_row(prefix: &[Span<'static>], tail: &str, tail_style: Style, width: u16) -> Vec<Line<'static>> {
-    let prefix_width: usize = prefix.iter().map(Span::width).sum();
-    let tail_width = usize::from(width).saturating_sub(prefix_width).max(1);
-    let indent = " ".repeat(prefix_width);
-    wrap_line(Line::from(Span::styled(tail.to_string(), tail_style)), as_u16(tail_width))
-        .into_iter()
-        .enumerate()
-        .map(|(index, mut tail_row)| {
-            let mut spans = if index == 0 { prefix.to_vec() } else { vec![Span::raw(indent.clone())] };
-            spans.append(&mut tail_row.spans);
-            Line::from(spans)
-        })
-        .collect()
-}
-
-/// A boolean as the two options it really is.
-fn boolean_options() -> Vec<SelectOption> {
-    vec![
-        SelectOption { value: "true".into(), title: "Yes".into() },
-        SelectOption { value: "false".into(), title: "No".into() },
-    ]
-}
-
-fn boolean_index(value: bool) -> usize {
-    usize::from(!value)
 }
 
 impl Question {
     fn new(field: FormField) -> Self {
-        let editor = match &field.default_input {
-            FieldInput::Text(text) => text.clone().into(),
-            _ => EditBuffer::default(),
+        let choice = |cursor, checked| {
+            let options = match &field.kind {
+                FormFieldKind::Boolean => vec!["Yes".to_string(), "No".to_string()],
+                kind => kind.options().iter().map(|option| option.title.clone()).collect(),
+            };
+            Control::Choice { options, cursor, checked }
         };
-        Self { input: field.default_input.clone(), field, editor, multi_cursor: 0, touched: false }
+        let control = match &field.default_input {
+            FieldInput::Text(text) => Control::Text(text.clone().into()),
+            FieldInput::Boolean(yes) => choice(usize::from(!yes), None),
+            FieldInput::Single(chosen) => choice(*chosen, None),
+            FieldInput::Multi(checked) => choice(0, Some(checked.clone())),
+        };
+        Self { field, control, touched: false }
     }
 
-    fn value(&self) -> Result<Option<ElicitationContentValue>, FieldError> {
-        self.field.value(&self.input)
-    }
-
-    fn display_value(&self) -> String {
-        self.field.display_value(&self.input)
-    }
-
-    /// The option row in focus: the chosen one, except on a multi-select.
-    fn cursor(&self) -> usize {
-        match &self.input {
-            FieldInput::Boolean(value) => boolean_index(*value),
-            FieldInput::Single(selected) => *selected,
-            FieldInput::Multi(_) => self.multi_cursor,
-            FieldInput::Text(_) => 0,
+    fn input(&self) -> FieldInput {
+        match &self.control {
+            Control::Text(buffer) => FieldInput::Text(buffer.text().to_string()),
+            Control::Choice { checked: Some(checked), .. } => FieldInput::Multi(checked.clone()),
+            Control::Choice { cursor, .. } if self.is_boolean() => FieldInput::Boolean(*cursor == 0),
+            Control::Choice { cursor, .. } => FieldInput::Single(*cursor),
         }
     }
 
-    fn option_count(&self) -> usize {
-        match self.input {
-            FieldInput::Boolean(_) => 2,
-            _ => self.field.kind.options().len(),
+    fn value(&self) -> Result<Option<ElicitationContentValue>, FieldError> {
+        self.field.value(&self.input())
+    }
+
+    fn is_boolean(&self) -> bool {
+        self.field.kind == FormFieldKind::Boolean
+    }
+
+    fn on_key(&mut self, key: KeyEvent) -> bool {
+        let (cursor, checked) = match &mut self.control {
+            Control::Text(_) => {
+                return self.edit(|buffer| {
+                    apply_edit_key(buffer, key);
+                });
+            }
+            Control::Choice { cursor, checked, .. } => (*cursor, checked),
+        };
+        match key.code {
+            _ if is_composed_char(key) => false,
+            KeyCode::Char(' ') if checked.is_some() => self.pick(cursor),
+            KeyCode::Char('a' | 'A') if let Some(checked) = checked => {
+                let all = !checked.is_empty() && checked.iter().all(|flag| *flag);
+                checked.fill(!all);
+                true
+            }
+            KeyCode::Char(digit @ '1'..='9') => self.pick(usize::from(digit as u8 - b'1')),
+            _ => false,
         }
     }
 
     /// Edits a text answer; reports whether the text changed.
     fn edit(&mut self, edit: impl FnOnce(&mut EditBuffer)) -> bool {
-        let FieldInput::Text(text) = &mut self.input else { return false };
-        edit(&mut self.editor);
-        let changed = self.editor.text() != text.as_str();
-        if changed {
-            *text = self.editor.text().to_string();
-        }
-        changed
+        let Control::Text(buffer) = &mut self.control else { return false };
+        let before = buffer.text().len();
+        edit(buffer);
+        buffer.text().len() != before
     }
 
     /// Steps a choice control's cursor; reports whether the answer moved with
     /// it, since a multi-select's cursor roams without answering.
     fn step(&mut self, direction: Direction) -> bool {
-        let Some(last) = self.option_count().checked_sub(1) else { return false };
-        match self.input {
-            FieldInput::Multi(_) => {
-                self.multi_cursor = step_clamped(self.multi_cursor, direction, 1, last);
-                false
-            }
-            // Yes/No is a pair: any step flips it.
-            FieldInput::Boolean(_) => {
-                self.input.pick(0);
-                true
-            }
-            FieldInput::Single(selected) => {
-                self.input.pick(step_clamped(selected, direction, 1, last));
-                true
-            }
-            FieldInput::Text(_) => false,
-        }
+        let is_boolean = self.is_boolean();
+        let Control::Choice { options, cursor, checked } = &mut self.control else { return false };
+        let Some(last) = options.len().checked_sub(1) else { return false };
+        // Yes/No is a pair: any step flips it.
+        *cursor = if is_boolean { last - *cursor } else { step_clamped(*cursor, direction, 1, last) };
+        checked.is_none()
     }
 
     /// Picks `index` outright: single answers jump to it, multi-selects land
     /// their cursor on it and toggle it, so a number key always does what it
     /// shows. Reports whether the answer changed.
     fn pick(&mut self, index: usize) -> bool {
-        if index >= self.option_count() {
+        let Control::Choice { options, cursor, checked } = &mut self.control else { return false };
+        if index >= options.len() {
             return false;
         }
-        match self.input {
-            FieldInput::Multi(_) => {
-                self.multi_cursor = index;
-                self.input.pick(index);
-                true
-            }
-            // `pick` flips a boolean, so only picking the other option does.
-            FieldInput::Boolean(_) | FieldInput::Single(_) if self.cursor() != index => {
-                self.input.pick(index);
-                true
-            }
-            _ => false,
+        let moved = *cursor != index;
+        *cursor = index;
+        let Some(checked) = checked else { return moved };
+        if let Some(flag) = checked.get_mut(index) {
+            flag.toggle();
         }
-    }
-
-    fn toggle_at_cursor(&mut self) -> bool {
-        let multi = matches!(self.input, FieldInput::Multi(_));
-        if multi {
-            self.input.pick(self.multi_cursor);
-        }
-        multi
-    }
-
-    fn select_all(&mut self) -> bool {
-        let FieldInput::Multi(selected) = &mut self.input else { return false };
-        let all = !selected.is_empty() && selected.iter().all(|flag| *flag);
-        selected.fill(!all);
         true
     }
+
+    /// The question on screen: its label (marked when required), its
+    /// description, and the control that answers it.
+    fn rows(&self, theme: &Theme, page: &mut Page) {
+        page.blank();
+        let mut headline = Line::styled(self.field.label.clone(), (theme.text_primary, Modifier::BOLD));
+        if self.field.required {
+            headline.spans.push(Span::styled(" *", theme.error));
+        }
+        page.text(headline);
+        if let Some(description) = &self.field.description {
+            page.text(Line::styled(description.clone(), theme.muted));
+        }
+        page.blank();
+        match &self.control {
+            Control::Text(buffer) => input_rows(buffer, theme, page),
+            Control::Choice { options, cursor, checked } => {
+                option_rows(options, *cursor, checked.as_deref(), theme, page);
+            }
+        }
+    }
+}
+
+/// The option rows of a choice page: an ordinal column, the checkbox column
+/// for multi-selects, and the cursor row filled with the accent across the
+/// full grid width.
+fn option_rows(options: &[String], cursor: usize, checked: Option<&[bool]>, theme: &Theme, page: &mut Page) {
+    let highlight = Style::from((theme.background, theme.accent, Modifier::BOLD));
+    let number_width = options.len().to_string().len();
+    for (index, title) in options.iter().enumerate() {
+        let (row_style, number_style, title_style) = if index == cursor {
+            page.focus = Some(page.rows.len());
+            (highlight, highlight, highlight)
+        } else {
+            (Style::default(), theme.muted.into(), theme.text_primary.into())
+        };
+        let checkbox = checked.map_or("", |checked| if checked.get(index) == Some(&true) { "[x] " } else { "[ ] " });
+        let number = Span::styled(format!("{:>number_width$}  ", index + 1), number_style);
+        for line in hanging_lines(number, Span::styled(format!("{checkbox}{title}"), title_style), page.width) {
+            page.push(line.style(row_style), Target::Option(index));
+        }
+    }
+}
+
+/// A text or number answer: an inset one-line input with a real terminal
+/// cursor, sized to the page.
+fn input_rows(buffer: &EditBuffer, theme: &Theme, page: &mut Page) {
+    let rule = "─".repeat(usize::from(page.width.saturating_sub(2)));
+    let content = usize::from(page.width.saturating_sub(4));
+    let (visible, cursor_column) = visible_window(buffer, content.max(1));
+    let padding = " ".repeat(content.saturating_sub(visible.width()));
+
+    page.push(Line::styled(format!("╭{rule}╮"), theme.muted), Target::Nothing);
+    page.focus = Some(page.rows.len());
+    page.cursor_column = Some(2 + cursor_column);
+    let input = Line::from(vec![
+        Span::styled("│ ", theme.muted),
+        Span::styled(format!("{visible}{padding}"), (theme.text_primary, theme.code_bg)),
+        Span::styled(" │", theme.muted),
+    ]);
+    page.push(input, Target::Nothing);
+    page.push(Line::styled(format!("╰{rule}╯"), theme.muted), Target::Nothing);
+}
+
+/// `prefix` followed by `tail`, wrapped onto rows aligned under where the tail
+/// began.
+fn hanging_lines(prefix: Span<'static>, tail: Span<'static>, width: u16) -> Vec<Line<'static>> {
+    let indent = " ".repeat(prefix.width());
+    let mut lines = wrap_line(Line::from(tail), width.saturating_sub(as_u16(prefix.width())));
+    for line in &mut lines[1..] {
+        line.spans.insert(0, Span::raw(indent.clone()));
+    }
+    lines[0].spans.insert(0, prefix);
+    lines
 }

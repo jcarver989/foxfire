@@ -1,3 +1,5 @@
+use crate::platform::PlatformError;
+use crate::view::selection::scroll_direction;
 mod form;
 pub(crate) mod frame;
 mod url;
@@ -9,16 +11,14 @@ use foxfire_core::elicitation::{
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Position, Rect};
-use ratatui::text::Text;
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::Widget;
 
-use self::form::FormModal;
-use self::frame::{MODAL_HORIZONTAL_PADDING, MODAL_VERTICAL_CHROME, ModalFrame};
+use self::form::{FormModal, Page};
+use self::frame::{MODAL_VERTICAL_CHROME, ModalFrame};
 use self::url::UrlModal;
 use crate::surfaces::input::UiOutput;
 use crate::theme::Theme;
-use crate::view::input::scroll_direction;
-use crate::view::widgets::{KeyHint, SCROLLBAR_WIDTH, key_hints};
+use crate::view::widgets::{KeyHint, MODAL_HORIZONTAL_PADDING, key_hints, render_rows};
 use crate::view::wrap::as_u16;
 
 pub struct ElicitationModal {
@@ -53,7 +53,7 @@ impl ElicitationModal {
     ) -> Self {
         let choices = options.into_iter().map(|choice| SelectOption { value: choice.id, title: choice.name }).collect();
         let field = FormField {
-            name: PERMISSION_FIELD.to_owned(),
+            name: "option".to_owned(),
             label: title,
             description,
             required: true,
@@ -69,10 +69,22 @@ impl ElicitationModal {
     }
 
     pub fn render_inline(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) -> Option<Position> {
+        let page = self.layout(theme, area.width);
+        self.draw(page, area, buf)
+    }
+
+    fn layout(&self, theme: &Theme, width: u16) -> Page {
+        match &self.kind {
+            ModalKind::Form { form, .. } => form.layout(theme, width),
+            ModalKind::Url(url) => url.body_lines(theme, width).into(),
+        }
+    }
+
+    fn draw(&mut self, page: Page, area: Rect, buf: &mut Buffer) -> Option<Position> {
         match &mut self.kind {
-            ModalKind::Form { form, .. } => form.render(area, buf, theme),
-            ModalKind::Url(url) => {
-                Paragraph::new(Text::from(url.body_lines(theme, area.width))).render(area, buf);
+            ModalKind::Form { form, .. } => form.draw(page, area, buf),
+            ModalKind::Url(_) => {
+                render_rows(page.rows.iter().map(|row| &row.line), area, buf);
                 None
             }
         }
@@ -83,7 +95,7 @@ impl ElicitationModal {
     pub fn inline_height(&self, theme: &Theme, width: u16) -> u16 {
         match &self.kind {
             ModalKind::Form { .. } => u16::MAX,
-            ModalKind::Url(url) => as_u16(url.body_lines(theme, width).len()),
+            ModalKind::Url(_) => as_u16(self.layout(theme, width).rows.len()),
         }
     }
 
@@ -107,7 +119,7 @@ impl ElicitationModal {
             Event::Mouse(mouse) if mouse.kind != MouseEventKind::Moved => {
                 if let ModalKind::Form { form, .. } = &mut self.kind {
                     match scroll_direction(mouse.kind) {
-                        Some(direction) => drop(form.vertical(direction)),
+                        Some(direction) => form.vertical(direction),
                         None => form.click(mouse.column, mouse.row),
                     }
                 }
@@ -118,14 +130,14 @@ impl ElicitationModal {
     }
 
     /// The host's answer to [`HostCommand::OpenUrl`](crate::command::HostCommand::OpenUrl).
-    pub(crate) fn on_url_opened(&mut self, result: Result<(), String>) -> Option<ElicitationAnswer> {
+    pub(crate) fn on_url_opened(&mut self, result: Result<(), PlatformError>) -> Option<ElicitationAnswer> {
         match &mut self.kind {
             ModalKind::Url(url) => url.on_opened(result),
             ModalKind::Form { .. } => None,
         }
     }
 
-    pub(crate) fn on_url_copied(&mut self, result: Result<(), String>) {
+    pub(crate) fn on_url_copied(&mut self, result: Result<(), PlatformError>) {
         if let ModalKind::Url(url) = &mut self.kind {
             url.on_copied(result);
         }
@@ -141,29 +153,22 @@ impl ElicitationModal {
         // about (plus a scroll bar when a long page cannot fit).
         let width = area.width.min(76).min(area.width.saturating_mul(92) / 100);
         let content_width = width.saturating_sub(MODAL_HORIZONTAL_PADDING * 2);
-        let (title, footer, body_rows) = match &self.kind {
-            ModalKind::Form { form, permission } => (
-                if *permission { "Permission" } else { "Request" },
-                key_hints(&form.hints(), cx.theme),
-                form.content_height(cx.theme, content_width.saturating_sub(SCROLLBAR_WIDTH + 1)),
-            ),
-            ModalKind::Url(url) => {
-                ("Authorization", key_hints(&url::HINTS, cx.theme), url.body_lines(cx.theme, content_width).len())
-            }
-        };
-        let height = as_u16(body_rows + usize::from(MODAL_VERTICAL_CHROME))
+        let page = self.layout(cx.theme, content_width);
+        let height = as_u16(page.rows.len() + usize::from(MODAL_VERTICAL_CHROME))
             .min(area.height.saturating_mul(70) / 100)
             .clamp(3.min(area.height), area.height);
-        let server_name = match &self.kind {
-            ModalKind::Form { form, .. } => form.server_name(),
-            ModalKind::Url(url) => url.server_name.as_str(),
+        let (title, server_name) = match &self.kind {
+            ModalKind::Form { form, permission: true } => ("Permission", &form.server_name),
+            ModalKind::Form { form, .. } => ("Request", &form.server_name),
+            ModalKind::Url(url) => ("Authorization", &url.server_name),
         };
+        let footer = key_hints(&self.key_hints(), cx.theme);
         let frame =
             ModalFrame::new(title, Some(footer), Constraint::Length(width), Constraint::Length(height), cx.theme)
                 .title_right(server_name);
         let inner = frame.inner(area);
         (&frame).render(area, buf);
-        self.render_inline(inner, buf, cx.theme)
+        self.draw(page, inner, buf)
     }
 
     fn on_key(&mut self, key: KeyEvent) -> Option<UiOutput> {
@@ -183,5 +188,3 @@ impl ElicitationModal {
         UiOutput::AnswerElicitation { id: self.id, answer }
     }
 }
-
-const PERMISSION_FIELD: &str = "option";
