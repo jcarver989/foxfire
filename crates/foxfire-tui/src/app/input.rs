@@ -1,68 +1,50 @@
 use super::{App, ExitState, Overlay, Route};
 use crate::screens::git_diff::GitDiffScreen;
 use crate::settings::KeyAction;
-use crate::settings::overlay::ProviderLoginStatus;
+use crate::settings::overlay::{ProviderLoginStatus, THEME_CONFIG_ID};
 use crate::surfaces::composer::ComposerOutcome;
 use crate::surfaces::dropped_files::parse_dropped_file_paths;
 use crate::surfaces::input::{UiOutput, one};
 use crate::surfaces::picker::{Builtin, SlashCommand};
-use crate::view::input::UiEvent;
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
-use foxfire_acp::config_option_id::THEME_CONFIG_ID;
+use agent_client_protocol::v2::schema::SetSessionConfigOptionRequest;
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 use foxfire_core::native::classify_paths;
 use foxfire_core::session_config_view::LocalConfigView;
-use foxfire_core::session_core::SessionCore;
+use foxfire_core::session_core::SessionView;
 use std::time::{Duration, Instant};
 
 pub(super) const CTRL_C_CONFIRM_WINDOW: Duration = Duration::from_secs(1);
 
 impl App {
-    pub(super) fn on_terminal_event(&mut self, event: Event) {
-        let event = match event {
-            Event::Key(key) => UiEvent::Key(key),
-            Event::Paste(text) => UiEvent::Paste(text),
+    pub(super) fn on_terminal_event(&mut self, event: &Event) {
+        match event {
+            Event::Key(key) => {
+                self.swallow_next_click = false;
+                if let Some(key) = normalize_key(*key) {
+                    self.on_ui_event(&Event::Key(key));
+                }
+            }
+            Event::Paste(_) => {
+                self.swallow_next_click = false;
+                self.on_ui_event(event);
+            }
             Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::Down(_) if std::mem::take(&mut self.swallow_next_click) => {}
                 MouseEventKind::ScrollUp
                 | MouseEventKind::ScrollDown
                 | MouseEventKind::Down(_)
-                | MouseEventKind::Moved => UiEvent::Mouse(mouse),
-                _ => return,
+                | MouseEventKind::Moved => self.on_ui_event(event),
+                _ => {}
             },
-            Event::FocusLost => {
-                self.swallow_next_click = true;
-                return;
-            }
-            Event::Resize(width, _) => {
-                self.composer.on_resize(width);
-                return;
-            }
-            Event::FocusGained => return,
-        };
-        if self.is_refocusing_click(&event) {
-            return;
-        }
-        self.on_ui_event(event);
-    }
-
-    fn is_refocusing_click(&mut self, event: &UiEvent) -> bool {
-        match event {
-            UiEvent::Mouse(MouseEvent { kind: MouseEventKind::Down(_), .. }) => {
-                std::mem::take(&mut self.swallow_next_click)
-            }
-            UiEvent::Key(_) | UiEvent::Paste(_) => {
-                self.swallow_next_click = false;
-                false
-            }
-            UiEvent::Mouse(..) => false,
+            Event::FocusLost => self.swallow_next_click = true,
+            Event::Resize(width, _) => self.composer.on_resize(*width),
+            Event::FocusGained => {}
         }
     }
 
-    fn on_ui_event(&mut self, event: UiEvent) {
-        let Some(event) = normalize_ui_event(event) else {
-            return;
-        };
+    fn on_ui_event(&mut self, event: &Event) {
         // Exit handling must precede route and overlay dispatch so no modal can swallow it.
-        if let UiEvent::Key(key) = &event
+        if let Event::Key(key) = event
             && self.ui.keybindings.matches(KeyAction::Exit, *key)
         {
             self.arm_or_confirm_exit();
@@ -71,15 +53,15 @@ impl App {
 
         if let Some(overlay) = self.overlay.as_mut() {
             let outputs = match overlay {
-                Overlay::Settings(overlay) => overlay.on_ui_event(&event, self.core.session()),
-                Overlay::Sessions(picker) => picker.on_ui_event(&event),
-                Overlay::Workspaces(picker) => picker.on_ui_event(&event),
-                Overlay::Elicitation(modal) => one(modal.on_ui_event(&event)),
+                Overlay::Settings(overlay) => overlay.on_ui_event(event, self.core.session()),
+                Overlay::Sessions(picker) => picker.on_ui_event(event),
+                Overlay::Workspaces(picker) => picker.on_ui_event(event),
+                Overlay::Elicitation(modal) => one(modal.on_ui_event(event)),
             };
             self.dispatch_outputs(outputs);
             return;
         }
-        if let UiEvent::Key(key) = &event
+        if let Event::Key(key) = event
             && self.ui.keybindings.matches(KeyAction::ToggleGitDiff, *key)
             && matches!(&self.route, Route::GitReview(screen) if screen.is_browsing())
         {
@@ -87,13 +69,13 @@ impl App {
             return;
         }
         let outputs = match &mut self.route {
-            Route::GitReview(screen) => screen.on_ui_event(&event),
-            Route::ArtifactReview(screen) => screen.on_ui_event(&event),
+            Route::GitReview(screen) => screen.on_ui_event(event),
+            Route::ArtifactReview(screen) => screen.on_ui_event(event),
             Route::Conversation => {
-                return match &event {
-                    UiEvent::Key(key) => self.dispatch_key(*key),
-                    UiEvent::Paste(text) => self.on_composer_paste(text),
-                    UiEvent::Mouse(..) => self.composer.on_overlay_mouse(&event, self.core.prompt_search()),
+                return match event {
+                    Event::Key(key) => self.dispatch_key(*key),
+                    Event::Paste(text) => self.on_composer_paste(text),
+                    _ => self.composer.on_overlay_mouse(event, self.core.prompt_search()),
                 };
             }
         };
@@ -132,7 +114,7 @@ impl App {
     fn on_composer_key(&mut self, key: KeyEvent) {
         if self.ui.keybindings.matches(KeyAction::OpenPromptSearch, key)
             && self.core.session().capabilities().prompt_search
-            && !self.composer.has_completion()
+            && self.composer.completion().is_none()
         {
             self.composer.open_prompt_search();
             self.update_core(|core| core.search_prompts(""));
@@ -142,7 +124,7 @@ impl App {
         if self.ui.keybindings.matches(KeyAction::ToggleGitDiff, key) {
             let screen = GitDiffScreen::new();
             self.open_route(Route::GitReview(Box::new(screen)));
-            self.update_core(SessionCore::open_git_review);
+            self.update_core(SessionView::open_git_review);
             return;
         }
 
@@ -174,11 +156,7 @@ impl App {
         }
 
         if self.ui.keybindings.matches(KeyAction::Cancel, key) {
-            self.update_core(|core| {
-                core.cancel(agent_client_protocol::v2::schema::CancelSessionNotification::new(
-                    core.session_id().clone(),
-                ));
-            });
+            self.update_core(SessionView::cancel);
             return;
         }
 
@@ -194,7 +172,7 @@ impl App {
                     self.composer.open_command_picker(builtins.chain(advertised).collect());
                 } else {
                     self.composer.open_file_picker();
-                    self.update_core(SessionCore::ensure_files);
+                    self.update_core(SessionView::ensure_files);
                     self.composer.on_files_listed(self.core.files());
                 }
                 return;
@@ -219,14 +197,14 @@ impl App {
     fn apply_config_cycle(&mut self, next: impl FnOnce(LocalConfigView<'_>) -> Option<(&str, &str)>) {
         let view = LocalConfigView::new(self.core.session().config_options());
         if let Some((id, value)) = next(view).map(|(id, value)| (id.to_owned(), value.to_owned())) {
-            self.update_core(|core| {
-                core.set_config_option(agent_client_protocol::v2::schema::SetSessionConfigOptionRequest::new(
-                    core.session_id().clone(),
-                    id.as_str(),
-                    value.as_str(),
-                ));
-            });
+            self.set_config_option(&id, &value);
         }
+    }
+
+    fn set_config_option(&mut self, id: &str, value: &str) {
+        self.update_core(|core| {
+            core.set_config_option(SetSessionConfigOptionRequest::new(core.session_id().clone(), id, value));
+        });
     }
 
     /// Builtin commands run as soon as they are accepted; commands taking input
@@ -275,13 +253,7 @@ impl App {
                 if change.config_id == THEME_CONFIG_ID {
                     self.apply_theme_change(&change.new_value);
                 } else {
-                    self.update_core(|core| {
-                        core.set_config_option(agent_client_protocol::v2::schema::SetSessionConfigOptionRequest::new(
-                            core.session_id().clone(),
-                            change.config_id.as_str(),
-                            change.new_value.as_str(),
-                        ));
-                    });
+                    self.set_config_option(&change.config_id, &change.new_value);
                 }
             }
             UiOutput::AuthenticateServer(server_name) => {
@@ -314,28 +286,21 @@ impl App {
     fn run_builtin(&mut self, builtin: Builtin) {
         self.composer.clear();
         match builtin {
-            Builtin::Clear => self.update_core(SessionCore::new_session),
-            Builtin::Resume => self.update_core(SessionCore::list_sessions),
+            Builtin::Clear => self.update_core(SessionView::new_session),
+            Builtin::Resume => self.update_core(SessionView::list_sessions),
             Builtin::Settings => self.open_settings(),
-            Builtin::Move => self.update_core(SessionCore::begin_workspace_move),
+            Builtin::Move => self.update_core(SessionView::begin_workspace_move),
         }
     }
 }
 
-/// Normalizes terminal key delivery once at the application boundary. Repeats
-/// have press semantics, releases never reach feature routing, and all other
-/// event kinds pass through unchanged. Features may then apply their own exact
-/// versus contained modifier policy to the normalized key.
-fn normalize_ui_event(event: UiEvent) -> Option<UiEvent> {
-    match event {
-        UiEvent::Key(mut key) => match key.kind {
-            KeyEventKind::Press | KeyEventKind::Repeat => {
-                key.kind = KeyEventKind::Press;
-                Some(UiEvent::Key(key))
-            }
-            KeyEventKind::Release if matches!(key.code, KeyCode::Modifier(_)) => Some(UiEvent::Key(key)),
-            KeyEventKind::Release => None,
-        },
-        event => Some(event),
+/// Normalizes terminal key delivery once at the application boundary: repeats
+/// have press semantics, and releases never reach feature routing, except those
+/// of a modifier held on its own. Features may then apply their own exact versus
+/// contained modifier policy to the normalized key.
+fn normalize_key(key: KeyEvent) -> Option<KeyEvent> {
+    match key.kind {
+        KeyEventKind::Press | KeyEventKind::Repeat => Some(KeyEvent { kind: KeyEventKind::Press, ..key }),
+        KeyEventKind::Release => matches!(key.code, KeyCode::Modifier(_)).then_some(key),
     }
 }

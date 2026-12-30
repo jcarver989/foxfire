@@ -11,11 +11,10 @@ use ratatui::{
 };
 
 use crate::renderer::DrawContext;
-use crate::screens::reviewer::{crossterm_event, theme_change};
-use crate::settings::builtin_review_theme_choices;
+use crate::screens::reviewer::theme_change;
+use crate::settings::review_theme_choices;
 use crate::surfaces::input::UiOutput;
 use crate::view::generation::Generation;
-use crate::view::input::UiEvent;
 use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
 use clankerdiff_ratatui::ReviewCapabilities;
 use clankerdiff_ratatui::diff::DiffDocument;
@@ -29,7 +28,7 @@ pub struct GitDiffScreen {
 impl GitDiffScreen {
     pub fn new() -> Self {
         let mut state = DiffReviewState::loading();
-        state.set_theme_choices(builtin_review_theme_choices());
+        state.set_theme_choices(review_theme_choices(&[]));
         state.set_capabilities(ReviewCapabilities { clipboard: false, ..ReviewCapabilities::default() });
 
         Self { installed: None, state, theme_generation: None }
@@ -43,8 +42,25 @@ impl GitDiffScreen {
         self.state.interaction_phase() == InteractionPhase::Browse
     }
 
-    pub fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
-        self.handle_event(crossterm_event(event))
+    pub fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
+        let outcome = clankerdiff_ratatui::handle_crossterm_event(&mut self.state, event.clone());
+        let mut outputs = match outcome {
+            InputOutcome::Ignored
+            | InputOutcome::Consumed
+            | InputOutcome::ViewModeSelected(_)
+            | InputOutcome::Emitted(DiffReviewEvent::CopyFormattedReview(_) | DiffReviewEvent::Lookup(_)) => Vec::new(),
+            InputOutcome::ThemeSelected(id) => vec![theme_change(id)],
+            InputOutcome::Emitted(DiffReviewEvent::Cancel) => vec![UiOutput::Close],
+            InputOutcome::Emitted(event @ DiffReviewEvent::SubmitReview(_)) => {
+                vec![UiOutput::ReviewEvent(event)]
+            }
+            InputOutcome::Emitted(event) => {
+                self.state.set_repository_pending();
+                vec![UiOutput::ReviewEvent(event)]
+            }
+        };
+        outputs.extend(self.lookups());
+        outputs
     }
 
     pub fn install(&mut self, current: &ClientState) {
@@ -84,27 +100,6 @@ impl GitDiffScreen {
         let title = format!("Git Diff · {:?}", self.state.scope());
         DiffReviewWidget::new().title(title).render(area, buf, &mut self.state);
         self.state.cursor_position()
-    }
-
-    fn handle_event(&mut self, event: Event) -> Vec<UiOutput> {
-        let outcome = clankerdiff_ratatui::handle_crossterm_event(&mut self.state, event);
-        let mut outputs = match outcome {
-            InputOutcome::Ignored
-            | InputOutcome::Consumed
-            | InputOutcome::ViewModeSelected(_)
-            | InputOutcome::Emitted(DiffReviewEvent::CopyFormattedReview(_) | DiffReviewEvent::Lookup(_)) => Vec::new(),
-            InputOutcome::ThemeSelected(id) => vec![theme_change(id)],
-            InputOutcome::Emitted(DiffReviewEvent::Cancel) => vec![UiOutput::Close],
-            InputOutcome::Emitted(event @ DiffReviewEvent::SubmitReview(_)) => {
-                vec![UiOutput::ReviewEvent(event)]
-            }
-            InputOutcome::Emitted(event) => {
-                self.state.set_repository_pending();
-                vec![UiOutput::ReviewEvent(event)]
-            }
-        };
-        outputs.extend(self.lookups());
-        outputs
     }
 }
 

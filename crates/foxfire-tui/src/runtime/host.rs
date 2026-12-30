@@ -1,49 +1,47 @@
 use crate::command::{HostCommand, HostCommandResult};
 use crate::platform::{open_url, ring_bell, write_clipboard};
-use crate::settings::{UiSettings, list_theme_files, review_theme_choices, save_settings};
+use crate::settings::{UiSettings, list_theme_files, save_settings};
 use crate::theme::{Theme, ThemeApplicationError};
-use std::collections::HashMap;
 use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
 
 pub trait Host {
     fn execute(&mut self, command: HostCommand);
 }
 
-/// Runs host work off the UI thread. A newer read of the same kind supersedes
-/// the one in flight, so a slow read never overwrites a fresher result.
+/// Runs host work off the UI thread. A newer theme listing supersedes the one in
+/// flight, so a slow read never overwrites a fresher result.
 #[derive(Default)]
 pub struct TuiHost {
-    tasks: JoinSet<(Option<HostRead>, HostCommandResult)>,
-    reads: HashMap<HostRead, AbortHandle>,
+    tasks: JoinSet<HostCommandResult>,
+    listing_themes: Option<AbortHandle>,
 }
 
 impl Host for TuiHost {
     fn execute(&mut self, command: HostCommand) {
         match command {
             HostCommand::ListThemes => {
-                self.read(HostRead::Themes, || HostCommandResult::ThemesListed(list_theme_files()));
-            }
-            HostCommand::ListReviewThemes => {
-                self.read(HostRead::ReviewThemes, || HostCommandResult::ReviewThemesListed(review_theme_choices()));
+                let listing = self.tasks.spawn_blocking(|| HostCommandResult::ThemesListed(list_theme_files()));
+                if let Some(superseded) = self.listing_themes.replace(listing) {
+                    superseded.abort();
+                }
             }
             HostCommand::ApplyTheme { settings } => {
-                self.tasks.spawn(async move { (None, apply_theme(settings).await) });
+                self.tasks.spawn(apply_theme(settings));
             }
             // Rung inline: a write from another task could land inside a frame
             // the renderer is still writing.
             HostCommand::RingBell => {
                 if let Err(error) = ring_bell() {
-                    self.tasks.spawn(async move { (None, HostCommandResult::BellFailed(error)) });
+                    self.tasks.spawn(async move { HostCommandResult::BellFailed(error) });
                 }
             }
             HostCommand::OpenUrl { elicitation, url } => {
-                self.tasks.spawn_blocking(move || {
-                    (None, HostCommandResult::UrlOpened { elicitation, result: open_url(&url) })
-                });
+                self.tasks.spawn_blocking(move || HostCommandResult::UrlOpened { elicitation, result: open_url(&url) });
             }
             HostCommand::CopyUrl { elicitation, url } => {
-                self.tasks.spawn_blocking(move || {
-                    (None, HostCommandResult::UrlCopied { elicitation, result: write_clipboard(&url) })
+                self.tasks.spawn_blocking(move || HostCommandResult::UrlCopied {
+                    elicitation,
+                    result: write_clipboard(&url),
                 });
             }
         }
@@ -54,13 +52,12 @@ impl TuiHost {
     pub async fn next(&mut self) -> HostCommandResult {
         loop {
             match self.tasks.join_next_with_id().await {
-                Some(Ok((id, (Some(read), result)))) => {
-                    if self.reads.get(&read).is_some_and(|handle| handle.id() == id) {
-                        self.reads.remove(&read);
-                        return result;
+                Some(Ok((id, HostCommandResult::ThemesListed(files)))) => {
+                    if self.listing_themes.take_if(|listing| listing.id() == id).is_some() {
+                        return HostCommandResult::ThemesListed(files);
                     }
                 }
-                Some(Ok((_, (None, result)))) => return result,
+                Some(Ok((_, result))) => return result,
                 Some(Err(error)) if error.is_cancelled() => {}
                 Some(Err(error)) => return HostCommandResult::from(error),
                 None => return std::future::pending().await,
@@ -69,8 +66,8 @@ impl TuiHost {
     }
 
     pub async fn shutdown(&mut self) {
-        for (_, handle) in self.reads.drain() {
-            handle.abort();
+        if let Some(listing) = self.listing_themes.take() {
+            listing.abort();
         }
         while let Some(result) = self.tasks.join_next().await {
             if let Err(error) = result
@@ -80,19 +77,6 @@ impl TuiHost {
             }
         }
     }
-
-    fn read(&mut self, key: HostRead, work: impl FnOnce() -> HostCommandResult + Send + 'static) {
-        let handle = self.tasks.spawn_blocking(move || (Some(key), work()));
-        if let Some(superseded) = self.reads.insert(key, handle) {
-            superseded.abort();
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum HostRead {
-    Themes,
-    ReviewThemes,
 }
 
 async fn apply_theme(settings: Box<UiSettings>) -> HostCommandResult {

@@ -13,14 +13,13 @@ pub use crate::renderer::RenderStats;
 use crate::renderer::{DrawContext, Renderer};
 use crate::runtime::Host;
 use crate::runtime::runner::Runtimes;
-use crate::settings::{UiSettings, builtin_review_theme_choices};
-use crate::surfaces::composer::ComposerLayout;
+use crate::settings::{ThemeFile, UiSettings};
 use crate::theme::Theme;
 use crate::view::generation::Generation;
 use agent_client_protocol::v2::schema::{self as acp, CreateElicitationResponse, SessionId};
 use agent_client_protocol::{Error, JsonRpcRequest, JsonRpcResponse, Responder};
 use clankerdiff_core::git_patch_from_texts;
-use clankerdiff_ratatui::ThemeChoice;
+use clankerdiff_ratatui::theme::{ReviewTheme, ThemeId};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use foxfire_acp::aether::{
     ContextClearedParams, PromptSearchParams, SessionPreviewParams, WorkspaceListParams, WorkspaceMoveParams,
@@ -32,10 +31,9 @@ use foxfire_acp::testing::{
     running_state, spawned,
 };
 use foxfire_blocks::session::BlockSession;
-use foxfire_core::command::Command as CoreCommand;
 use foxfire_core::connection::Session;
 use foxfire_core::runtime::ReviewOverride;
-use foxfire_core::session_core::ForegroundOperation;
+use foxfire_core::session_core::{ForegroundOperation, Intent};
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
 use ratatui::buffer::{Buffer, Cell};
@@ -65,7 +63,6 @@ pub enum BackendEvent {
 pub struct BackendStats {
     pub draws: u64,
     pub cells_drawn: u64,
-    pub scrolls: u64,
 }
 
 #[derive(Debug)]
@@ -164,13 +161,11 @@ impl Backend for InstrumentedBackend {
 
     fn scroll_region_up(&mut self, region: std::ops::Range<u16>, lines: u16) -> Result<(), Self::Error> {
         self.events.push(BackendEvent::Scroll);
-        self.stats.scrolls += 1;
         self.inner.scroll_region_up(region, lines)
     }
 
     fn scroll_region_down(&mut self, region: std::ops::Range<u16>, lines: u16) -> Result<(), Self::Error> {
         self.events.push(BackendEvent::Scroll);
-        self.stats.scrolls += 1;
         self.inner.scroll_region_down(region, lines)
     }
 }
@@ -218,11 +213,6 @@ where
 
     pub fn settle_tasks(&mut self) {
         self.world.settle(&mut self.app);
-    }
-
-    pub fn advance(&mut self, duration: Duration) {
-        self.world.tokio.block_on(self.world.local.run_until(tokio::time::advance(duration)));
-        self.settle_tasks();
     }
 
     pub fn deliver_host_result(&mut self, result: HostCommandResult) {
@@ -324,14 +314,6 @@ where
         self.terminal.get_frame().area().height
     }
 
-    /// Measures the composer at `width` with the active theme.
-    pub fn composer_layout(&mut self, width: u16) -> ComposerLayout {
-        let theme = self.app.theme().clone();
-        let composer = self.app.composer_mut();
-        composer.on_resize(width);
-        composer.layout(width, &theme)
-    }
-
     /// Draws one frame, like the event loop does after each message.
     pub fn draw(&mut self) {
         self.renderer.draw(&mut self.terminal, &mut self.app).unwrap();
@@ -345,6 +327,18 @@ where
     /// them instead of spawning a browser, so no test touches the host.
     pub fn opened_urls(&self) -> Vec<String> {
         self.world.runtimes.host.opened_urls.clone()
+    }
+
+    /// Answers the oldest URL command kept back by [`TestUiBuilder::hold_urls`], returning its URL.
+    pub fn answer_url(&mut self, result: Result<(), String>) -> String {
+        let held = self.world.runtimes.host.held_urls.as_mut().and_then(VecDeque::pop_front);
+        let (url, result) = match held.expect("the app asked for a URL") {
+            HostCommand::OpenUrl { elicitation, url } => (url, HostCommandResult::UrlOpened { elicitation, result }),
+            HostCommand::CopyUrl { elicitation, url } => (url, HostCommandResult::UrlCopied { elicitation, result }),
+            other => panic!("only URL commands are held, got {other:?}"),
+        };
+        self.deliver_host_result(result);
+        url
     }
 
     pub fn bells(&self) -> usize {
@@ -476,27 +470,29 @@ impl World {
 
 #[derive(Default)]
 struct FakeTuiHost {
-    themes: Vec<String>,
-    review_themes: Vec<ThemeChoice>,
+    themes: Vec<ThemeFile>,
     results: VecDeque<HostCommandResult>,
     applying: VecDeque<Box<UiSettings>>,
     opened_urls: Vec<String>,
+    held_urls: Option<VecDeque<HostCommand>>,
     bells: usize,
 }
 
 impl Host for FakeTuiHost {
     fn execute(&mut self, command: HostCommand) {
+        if let HostCommand::OpenUrl { url, .. } = &command {
+            self.opened_urls.push(url.clone());
+        }
+        if let (Some(held), HostCommand::OpenUrl { .. } | HostCommand::CopyUrl { .. }) = (&mut self.held_urls, &command)
+        {
+            held.push_back(command);
+            return;
+        }
         match command {
             HostCommand::ListThemes => self.results.push_back(HostCommandResult::ThemesListed(self.themes.clone())),
-            HostCommand::ListReviewThemes => {
-                let mut choices = builtin_review_theme_choices();
-                choices.extend(self.review_themes.iter().cloned());
-                self.results.push_back(HostCommandResult::ReviewThemesListed(choices));
-            }
             HostCommand::ApplyTheme { settings } => self.applying.push_back(settings),
             HostCommand::RingBell => self.bells += 1,
-            HostCommand::OpenUrl { elicitation, url } => {
-                self.opened_urls.push(url);
+            HostCommand::OpenUrl { elicitation, .. } => {
                 self.results.push_back(HostCommandResult::UrlOpened { elicitation, result: Ok(()) });
             }
             HostCommand::CopyUrl { elicitation, .. } => {
@@ -630,11 +626,11 @@ pub struct TestUiBuilder {
     session: SessionCoreConfigBuilder,
     agent: Vec<Box<dyn FnOnce(FakeAgent) -> FakeAgent>>,
     settings: UiSettings,
-    themes: Vec<String>,
-    review_themes: Vec<ThemeChoice>,
+    themes: Vec<ThemeFile>,
     git: FakeGit,
     files: Vec<(PathBuf, Vec<u8>)>,
     plain_acp: bool,
+    hold_urls: bool,
 }
 
 impl Default for TestUiBuilder {
@@ -646,10 +642,10 @@ impl Default for TestUiBuilder {
             agent: Vec::new(),
             settings: UiSettings::default(),
             themes: Vec::new(),
-            review_themes: Vec::new(),
             git: FakeGit::default(),
             files: Vec::new(),
             plain_acp: false,
+            hold_urls: false,
         }
     }
 }
@@ -686,13 +682,17 @@ impl TestUiBuilder {
         self
     }
 
-    pub fn themes(mut self, themes: &[&str]) -> Self {
-        self.themes = themes.iter().map(|theme| (*theme).to_owned()).collect();
+    /// Theme files in the user's theme directory, each holding the default colors.
+    pub fn themes(mut self, files: &[&str]) -> Self {
+        let bytes = ReviewTheme::default().to_bytes().expect("the default theme serializes");
+        let theme = |file: &str| ReviewTheme::from_bytes(ThemeId::Custom(file.to_owned()), &bytes).ok();
+        self.themes = files.iter().map(|file| ThemeFile { name: (*file).to_owned(), theme: theme(file) }).collect();
         self
     }
 
-    pub fn review_themes(mut self, themes: Vec<ThemeChoice>) -> Self {
-        self.review_themes = themes;
+    /// Leaves URL commands unanswered until [`TestUi::answer_url`], like a browser still starting.
+    pub fn hold_urls(mut self) -> Self {
+        self.hold_urls = true;
         self
     }
 
@@ -777,7 +777,8 @@ impl TestUiBuilder {
             let app = attached_app(config, &mut runtime, self.settings);
             (connection, runtime, app)
         }));
-        let host = FakeTuiHost { themes: self.themes, review_themes: self.review_themes, ..FakeTuiHost::default() };
+        let held_urls = self.hold_urls.then(VecDeque::new);
+        let host = FakeTuiHost { themes: self.themes, held_urls, ..FakeTuiHost::default() };
         let mut ui = TestUi {
             app,
             renderer: Renderer::new(),
@@ -795,7 +796,7 @@ impl TestUiBuilder {
         };
         let mut commands = ui.app.take_commands();
         // The builder supplies the initial workspace status, not the checkout running the tests.
-        commands.retain(|command| !matches!(command, Command::Core(CoreCommand::ReadWorkspaceStatus { .. })));
+        commands.retain(|command| !matches!(command, Command::Session(Intent::RefreshWorkspace { .. })));
         ui.world.dispatch(commands);
         ui.settle_tasks();
         ui

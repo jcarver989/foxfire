@@ -6,13 +6,14 @@ use crate::conversation::progress_indicator::{ProgressIndicator, ProgressPhase};
 use crate::conversation::status_line::{ContextUsageDisplay, StatusLineModel};
 use crate::settings::{
     ResolvedStatusLineSettings, SettingsModel, UiSettings, resolve_content_padding, resolve_status_line_settings,
+    review_theme_choices,
 };
 use crate::surfaces::composer::Composer;
 use crate::theme::Theme;
 use crate::view::generation::Generation;
 use agent_client_protocol::v2::schema::PlanEntry;
 use foxfire_acp::conversation::Activity;
-use foxfire_core::session_core::{ForegroundOperation, Input, SessionCore, SessionViewConfig};
+use foxfire_core::session_core::{ForegroundOperation, SessionView, SessionViewConfig, ViewInput};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use std::collections::VecDeque;
@@ -31,7 +32,7 @@ use config::build_theme_entries;
 use input::CTRL_C_CONFIRM_WINDOW;
 
 pub struct App {
-    core: SessionCore,
+    core: SessionView,
     plan_tracker: PlanTracker,
     ui: UiConfig,
     route: Route,
@@ -60,11 +61,7 @@ pub enum ExitState {
 }
 
 impl App {
-    pub fn new(config: AppConfig) -> Self {
-        Self::with_initial_inputs(config, [])
-    }
-
-    pub(crate) fn with_initial_inputs(config: AppConfig, inputs: impl IntoIterator<Item = Input>) -> Self {
+    pub(crate) fn with_initial_inputs(config: AppConfig, inputs: impl IntoIterator<Item = ViewInput>) -> Self {
         let (theme, theme_error) = match Theme::load_selection(&config.settings.theme) {
             Ok(theme) => (theme, None),
             Err(error) => (Theme::default(), Some(error)),
@@ -78,7 +75,7 @@ impl App {
             settings: SettingsModel::new(config.settings.clone()),
         };
         let mut app = Self {
-            core: SessionCore::new(config.session),
+            core: SessionView::new(config.session),
             plan_tracker: PlanTracker::default(),
             ui,
             route: Route::Conversation,
@@ -97,14 +94,14 @@ impl App {
         if let Some(error) = theme_error {
             app.update_core(|core| core.notify(&format!("Could not load selected theme: {error}")));
         }
-        app.update_core(SessionCore::refresh_workspace_status);
-        app.update_core(SessionCore::refresh_auth_status);
+        app.update_core(SessionView::refresh_workspace_status);
+        app.update_core(SessionView::refresh_auth_status);
         app
     }
 
     pub fn update(&mut self, message: Message) -> Vec<Command> {
         match message {
-            Message::Terminal(event) => self.on_terminal_event(event),
+            Message::Terminal(event) => self.on_terminal_event(&event),
             Message::Session(input) => self.update_core(|core| core.on_input(*input)),
             Message::Host(result) => self.on_host_result(*result),
             Message::Tick(now) => self.on_tick(now),
@@ -119,7 +116,7 @@ impl App {
         self.commands.drain(..).collect()
     }
 
-    pub fn core(&self) -> &SessionCore {
+    pub fn core(&self) -> &SessionView {
         &self.core
     }
 
@@ -230,16 +227,15 @@ impl App {
     fn on_host_result(&mut self, result: HostCommandResult) {
         match result {
             HostCommandResult::ThemesListed(files) => {
-                let entries = build_theme_entries(self.ui.settings.ui(), &files);
                 if let Some(Overlay::Settings(overlay)) = self.overlay.as_mut() {
-                    overlay.upsert_local_entries(entries);
+                    overlay.set_local_entries(build_theme_entries(self.ui.settings.ui(), &files));
+                }
+                match &mut self.route {
+                    Route::GitReview(screen) => screen.set_theme_choices(review_theme_choices(&files)),
+                    Route::ArtifactReview(screen) => screen.set_theme_choices(review_theme_choices(&files)),
+                    Route::Conversation => {}
                 }
             }
-            HostCommandResult::ReviewThemesListed(choices) => match &mut self.route {
-                Route::GitReview(screen) => screen.set_theme_choices(choices),
-                Route::ArtifactReview(screen) => screen.set_theme_choices(choices),
-                Route::Conversation => {}
-            },
             HostCommandResult::ThemeApplied(result) => self.finish_theme_change(result),
             HostCommandResult::BellFailed(error) => self.update_core(|core| core.report_error(&error)),
             HostCommandResult::UrlOpened { elicitation, result } => {

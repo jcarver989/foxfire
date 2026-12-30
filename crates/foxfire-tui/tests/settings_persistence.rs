@@ -1,4 +1,6 @@
-use foxfire_tui::settings::{UiSettings, list_theme_files, load_or_create_settings, save_settings};
+use clankerdiff_ratatui::theme::ReviewTheme;
+use foxfire_tui::settings::{ThemeSettings, UiSettings, list_theme_files, load_or_create_settings, save_settings};
+use foxfire_tui::theme::Theme;
 use serde_json::{Value, json};
 use std::fs;
 use std::io;
@@ -89,7 +91,12 @@ fn custom_themes_are_found_in_the_foxfire_home() -> io::Result<()> {
         let themes = home.join("themes");
         fs::create_dir_all(&themes)?;
         fs::write(themes.join("custom.json"), "{}")?;
-        assert_eq!(list_theme_files(), ["custom.json"]);
+        let nord = ReviewTheme::builtin("nord").and_then(|theme| theme.to_bytes()).map_err(io::Error::other)?;
+        fs::write(themes.join("working.json"), nord)?;
+        let listed: Vec<_> = list_theme_files().into_iter().map(|file| (file.name, file.theme.is_some())).collect();
+        assert_eq!(listed, [("custom.json".to_owned(), false), ("working.json".to_owned(), true)]);
+        let selection = ThemeSettings::File { file: "custom.json".into() };
+        assert!(Theme::load_selection(&selection).is_err(), "choosing the unloadable file reports why");
         Ok(())
     })
 }

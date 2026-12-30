@@ -1,11 +1,5 @@
 use crate::view::selection::Direction;
-use crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
-
-pub enum UiEvent {
-    Key(KeyEvent),
-    Paste(String),
-    Mouse(MouseEvent),
-}
+use crossterm::event::MouseEventKind;
 
 /// What a navigation event asked of the pane hosting a list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

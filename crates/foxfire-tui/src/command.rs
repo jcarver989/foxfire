@@ -1,18 +1,18 @@
-use crate::settings::UiSettings;
+use crate::settings::{ThemeFile, UiSettings};
 use crate::theme::{Theme, ThemeApplicationError};
 use foxfire_core::elicitation::ElicitationId;
+use foxfire_core::session_core::Intent;
 use tokio::task::JoinError;
 
 #[derive(Debug, Clone)]
 pub enum Command {
-    Core(foxfire_core::command::Command),
+    Session(Intent),
     Host(HostCommand),
 }
 
 #[derive(Debug, Clone)]
 pub enum HostCommand {
     ListThemes,
-    ListReviewThemes,
     ApplyTheme {
         settings: Box<UiSettings>,
     },
@@ -31,8 +31,7 @@ pub enum HostCommand {
 
 #[derive(Debug)]
 pub enum HostCommandResult {
-    ThemesListed(Vec<String>),
-    ReviewThemesListed(Vec<clankerdiff_ratatui::ThemeChoice>),
+    ThemesListed(Vec<ThemeFile>),
     ThemeApplied(Result<(Box<UiSettings>, Theme), ThemeApplicationError>),
     BellFailed(String),
     UrlOpened { elicitation: ElicitationId, result: Result<(), String> },
@@ -40,9 +39,9 @@ pub enum HostCommandResult {
     TaskFailed(JoinError),
 }
 
-impl From<foxfire_core::command::Command> for Command {
-    fn from(command: foxfire_core::command::Command) -> Self {
-        Self::Core(command)
+impl From<Intent> for Command {
+    fn from(intent: Intent) -> Self {
+        Self::Session(intent)
     }
 }
 

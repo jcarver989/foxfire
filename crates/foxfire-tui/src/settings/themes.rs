@@ -1,24 +1,29 @@
-use clankerdiff_ratatui::theme::ThemeChoice;
+use clankerdiff_ratatui::theme::{ReviewTheme, ThemeChoice};
 
 use crate::theme::{Theme, ThemeLoadError};
 use std::path::{Path, PathBuf};
 
-pub(crate) fn builtin_review_theme_choices() -> Vec<ThemeChoice> {
-    ThemeChoice::catalog().to_vec()
+/// A file in the user's theme directory. One that does not load is still listed,
+/// so choosing it can say what is wrong with it.
+#[derive(Debug, Clone)]
+pub struct ThemeFile {
+    pub name: String,
+    pub theme: Option<ReviewTheme>,
 }
 
-pub(crate) fn review_theme_choices() -> Vec<ThemeChoice> {
-    let mut choices = builtin_review_theme_choices();
-    for file in list_theme_files() {
-        match load_theme_file(&file) {
-            Ok(theme) => choices.push(ThemeChoice::new(file.trim_end_matches(".json"), theme.review().clone())),
-            Err(error) => tracing::warn!(%file, %error, "Could not load review theme choice"),
-        }
+impl ThemeFile {
+    pub fn label(&self) -> &str {
+        self.name.trim_end_matches(".json")
     }
-    choices
 }
 
-pub fn list_theme_files() -> Vec<String> {
+/// The themes a review can preview: the built-in ones and every file that loads.
+pub(crate) fn review_theme_choices(files: &[ThemeFile]) -> Vec<ThemeChoice> {
+    let custom = files.iter().filter_map(|file| Some(ThemeChoice::new(file.label(), file.theme.clone()?)));
+    ThemeChoice::catalog().iter().cloned().chain(custom).collect()
+}
+
+pub fn list_theme_files() -> Vec<ThemeFile> {
     let Some(directory) = themes_dir_path() else {
         return Vec::new();
     };
@@ -38,6 +43,15 @@ pub fn list_theme_files() -> Vec<String> {
         .collect::<Vec<_>>();
     files.sort_unstable();
     files
+        .into_iter()
+        .map(|name| {
+            let theme = load_theme_file(&name)
+                .inspect_err(|error| tracing::warn!(%name, %error, "Could not load theme file"))
+                .ok()
+                .map(|theme| theme.review().clone());
+            ThemeFile { name, theme }
+        })
+        .collect()
 }
 
 pub fn load_theme_file(file: &str) -> Result<Theme, ThemeLoadError> {

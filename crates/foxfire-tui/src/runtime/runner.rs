@@ -45,7 +45,7 @@ impl<T: Host> Runtimes<T> {
     pub(crate) fn dispatch(&mut self, commands: Vec<Command>) {
         for command in commands {
             match command {
-                Command::Core(command) => self.session.dispatch(command),
+                Command::Session(intent) => self.session.dispatch(intent),
                 Command::Host(command) => self.host.execute(command),
             }
         }

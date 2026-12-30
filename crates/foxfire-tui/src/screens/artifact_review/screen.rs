@@ -1,9 +1,8 @@
-use crate::screens::reviewer::{crossterm_event, theme_change};
+use crate::screens::reviewer::theme_change;
 use crate::surfaces::input::UiOutput;
 use crate::surfaces::modal::frame::ModalFrame;
 use crate::view::generation::Generation;
-use crate::view::input::UiEvent;
-use crate::{renderer::DrawContext, settings::builtin_review_theme_choices};
+use crate::{renderer::DrawContext, settings::review_theme_choices};
 use clankerdiff_ratatui::ReviewCapabilities;
 use clankerdiff_ratatui::markdown::{MarkdownDocument, MarkdownReviewEvent};
 use clankerdiff_ratatui::{InputOutcome, MarkdownReviewState, MarkdownReviewWidget};
@@ -32,7 +31,7 @@ impl ArtifactReviewScreen {
         let document = MarkdownDocument::parse(meta.markdown)
             .with_metadata(meta.path.as_ref().map(|path| path.display().to_string()), Some(meta.title.clone()));
         let mut state = MarkdownReviewState::new(Arc::new(document));
-        state.set_theme_choices(builtin_review_theme_choices());
+        state.set_theme_choices(review_theme_choices(&[]));
         state.set_capabilities(ReviewCapabilities { submit: true, ..ReviewCapabilities::NONE });
         Self { id, title: meta.title, state, error: None, confirming_approval: false, theme_generation: None }
     }
@@ -41,8 +40,46 @@ impl ArtifactReviewScreen {
         self.state.set_theme_choices(choices);
     }
 
-    pub fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
-        self.handle_event(crossterm_event(event))
+    pub fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
+        if self.confirming_approval {
+            if let Event::Key(key) = event
+                && key.kind == KeyEventKind::Press
+                && key.modifiers.is_empty()
+            {
+                match key.code {
+                    KeyCode::Enter => return self.submit(ArtifactReviewSubmission::Approved),
+                    KeyCode::Esc => self.confirming_approval = false,
+                    _ => {}
+                }
+            }
+            return Vec::new();
+        }
+        let outcome = match clankerdiff_ratatui::handle_markdown_crossterm_event(&mut self.state, event.clone()) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return Vec::new();
+            }
+        };
+        match outcome {
+            InputOutcome::Ignored | InputOutcome::Consumed | InputOutcome::ViewModeSelected(_) => Vec::new(),
+            InputOutcome::ThemeSelected(id) => vec![theme_change(id)],
+            InputOutcome::Emitted(MarkdownReviewEvent::CopyFormatted(_)) => {
+                self.error = Some("Clipboard is disabled".into());
+                Vec::new()
+            }
+            InputOutcome::Emitted(MarkdownReviewEvent::Cancel) => {
+                vec![UiOutput::AnswerElicitation { id: self.id, answer: ElicitationAnswer::Cancel }, UiOutput::Close]
+            }
+            InputOutcome::Emitted(MarkdownReviewEvent::Submit(submission)) => {
+                if submission.comments.is_empty() {
+                    self.confirming_approval = true;
+                    Vec::new()
+                } else {
+                    self.submit(ArtifactReviewSubmission::Feedback { feedback: submission.formatted })
+                }
+            }
+        }
     }
 
     pub fn id(&self) -> ElicitationId {
@@ -86,47 +123,5 @@ impl ArtifactReviewScreen {
                 ArtifactReviewSubmission::Feedback { feedback } => feedback,
             }),
         ]
-    }
-
-    fn handle_event(&mut self, event: Event) -> Vec<UiOutput> {
-        if self.confirming_approval {
-            if let Event::Key(key) = event
-                && key.kind == KeyEventKind::Press
-                && key.modifiers.is_empty()
-            {
-                match key.code {
-                    KeyCode::Enter => return self.submit(ArtifactReviewSubmission::Approved),
-                    KeyCode::Esc => self.confirming_approval = false,
-                    _ => {}
-                }
-            }
-            return Vec::new();
-        }
-        let outcome = match clankerdiff_ratatui::handle_markdown_crossterm_event(&mut self.state, event) {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return Vec::new();
-            }
-        };
-        match outcome {
-            InputOutcome::Ignored | InputOutcome::Consumed | InputOutcome::ViewModeSelected(_) => Vec::new(),
-            InputOutcome::ThemeSelected(id) => vec![theme_change(id)],
-            InputOutcome::Emitted(MarkdownReviewEvent::CopyFormatted(_)) => {
-                self.error = Some("Clipboard is disabled".into());
-                Vec::new()
-            }
-            InputOutcome::Emitted(MarkdownReviewEvent::Cancel) => {
-                vec![UiOutput::AnswerElicitation { id: self.id, answer: ElicitationAnswer::Cancel }, UiOutput::Close]
-            }
-            InputOutcome::Emitted(MarkdownReviewEvent::Submit(submission)) => {
-                if submission.comments.is_empty() {
-                    self.confirming_approval = true;
-                    Vec::new()
-                } else {
-                    self.submit(ArtifactReviewSubmission::Feedback { feedback: submission.formatted })
-                }
-            }
-        }
     }
 }

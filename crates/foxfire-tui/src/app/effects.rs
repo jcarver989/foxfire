@@ -7,10 +7,10 @@ use crate::surfaces::session_picker::SessionPicker;
 use crate::surfaces::workspace_picker::WorkspacePicker;
 use foxfire_core::command::Reply;
 use foxfire_core::elicitation::Elicitation;
-use foxfire_core::session_core::{Effect, SessionCore};
+use foxfire_core::session_core::{Effect, SessionView};
 
 impl App {
-    pub(crate) fn update_core<T>(&mut self, change: impl FnOnce(&mut SessionCore) -> T) -> T {
+    pub(crate) fn update_core<T>(&mut self, change: impl FnOnce(&mut SessionView) -> T) -> T {
         let value = change(&mut self.core);
         for effect in self.core.take_effects() {
             self.apply_effect(effect);
@@ -24,7 +24,7 @@ impl App {
 
     fn apply_effect(&mut self, effect: Effect) {
         match effect {
-            Effect::Dispatch(command) => self.queue(command),
+            Effect::Dispatch(intent) => self.queue(intent),
             Effect::ElicitationRequested => self.show_elicitation(),
             Effect::ElicitationDismissed => self.close_elicitation_owner(),
             Effect::TurnFinished => self.queue(HostCommand::RingBell),

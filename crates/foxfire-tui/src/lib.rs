@@ -18,8 +18,9 @@ use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodId, Implementation
 use agent_client_protocol::{AcpAgent, Client, ConnectTo};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_blocks::session::BlockSession;
-use foxfire_core::connection::{Connection, ConnectionError, Session, agent_sign_in_methods};
+use foxfire_core::connection::{Connection, ConnectionError, Session};
 use foxfire_core::session_core::SessionViewConfig;
+use foxfire_core::session_model::agent_sign_in_methods;
 
 use app::{App, AppConfig};
 use error::AppError;

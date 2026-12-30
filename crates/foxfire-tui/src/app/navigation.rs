@@ -9,7 +9,7 @@ use crate::surfaces::modal::ElicitationModal;
 use crate::surfaces::session_picker::SessionPicker;
 use crate::surfaces::workspace_picker::WorkspacePicker;
 use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
-use foxfire_core::session_core::SessionCore;
+use foxfire_core::session_core::SessionView;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 
@@ -73,12 +73,12 @@ impl App {
 
     pub(super) fn open_route(&mut self, route: Route) {
         match &self.route {
-            Route::GitReview(_) => self.update_core(SessionCore::close_git_review),
+            Route::GitReview(_) => self.update_core(SessionView::close_git_review),
             Route::ArtifactReview(screen) => self.cancel_elicitation(screen.id()),
             Route::Conversation => {}
         }
         if route.is_fullscreen() {
-            self.queue(HostCommand::ListReviewThemes);
+            self.queue(HostCommand::ListThemes);
         }
         self.close_overlay();
         self.route = route;
@@ -95,7 +95,7 @@ impl App {
     pub(super) fn close_overlay(&mut self) {
         self.cancel_overlay_elicitation();
         if let Some(Overlay::Workspaces(_)) = self.overlay.take() {
-            self.update_core(SessionCore::cancel_workspace_pick);
+            self.update_core(SessionView::cancel_workspace_pick);
         }
     }
 
@@ -145,8 +145,7 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self) {
-        let mut overlay = SettingsOverlay::new(self.core.session());
-        overlay.upsert_local_entries(build_theme_entries(self.ui.settings.ui(), &[]));
+        let overlay = SettingsOverlay::new(self.core.session(), build_theme_entries(self.ui.settings.ui(), &[]));
         self.open_overlay(Overlay::Settings(Box::new(overlay)));
         self.queue(HostCommand::ListThemes);
     }

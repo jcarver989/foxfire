@@ -1,10 +1,9 @@
 use super::App;
 use crate::command::HostCommand;
-use crate::settings::overlay::{SettingsChange, SettingsMenuEntry};
-use crate::settings::{ThemeSettings, UiSettings};
+use crate::settings::overlay::{SettingsChange, SettingsMenuEntry, THEME_CONFIG_ID};
+use crate::settings::{ThemeFile, ThemeSettings, UiSettings};
 use crate::theme::{Theme, ThemeApplicationError};
 use clankerdiff_ratatui::theme::ReviewTheme;
-use foxfire_acp::config_option_id::THEME_CONFIG_ID;
 use foxfire_core::session_config_view::{LocalConfigSelect, LocalConfigValue};
 
 impl App {
@@ -46,7 +45,7 @@ impl App {
     }
 }
 
-pub(super) fn build_theme_entries(settings: &UiSettings, files: &[String]) -> Vec<SettingsMenuEntry> {
+pub(super) fn build_theme_entries(settings: &UiSettings, files: &[ThemeFile]) -> Vec<SettingsMenuEntry> {
     let builtin = ReviewTheme::catalog().into_iter().map(|descriptor| LocalConfigValue {
         value: format!("builtin:{}", descriptor.id),
         name: descriptor.name,
@@ -54,8 +53,8 @@ pub(super) fn build_theme_entries(settings: &UiSettings, files: &[String]) -> Ve
         ..LocalConfigValue::default()
     });
     let custom = files.iter().map(|file| LocalConfigValue {
-        value: format!("file:{file}"),
-        name: file.trim_end_matches(".json").to_string(),
+        value: format!("file:{}", file.name),
+        name: file.label().to_string(),
         ..LocalConfigValue::default()
     });
     let values: Vec<LocalConfigValue> = builtin.chain(custom).collect();
@@ -66,6 +65,5 @@ pub(super) fn build_theme_entries(settings: &UiSettings, files: &[String]) -> Ve
         config_id: THEME_CONFIG_ID.to_string(),
         title: "Theme".to_string(),
         select: LocalConfigSelect { current_value: current_file, values, multi_select: false },
-        local: true,
     }]
 }
