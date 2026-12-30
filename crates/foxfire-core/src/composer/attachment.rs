@@ -40,7 +40,9 @@ pub struct AttachmentOutcome {
 
 impl PromptAttachment {
     pub fn new(path: PathBuf, root: &Path) -> Self {
-        let name = path.strip_prefix(root).ok().or_else(|| path.file_name().map(Path::new)).unwrap_or(&path);
+        // A remote workspace may have no client-side root. Never use the full local path as its label.
+        let relative = if root.as_os_str().is_empty() { None } else { path.strip_prefix(root).ok() };
+        let name = relative.or_else(|| path.file_name().map(Path::new)).unwrap_or(&path);
         let display_name = name.to_string_lossy().replace('\\', "/");
         Self { path, display_name, origin: AttachmentOrigin::Client }
     }

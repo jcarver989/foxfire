@@ -3,7 +3,7 @@ pub mod fs;
 mod git;
 pub mod settings;
 
-pub use attachments::{build_attachments, classify_paths};
+pub use attachments::{PreparedAttachment, build_attachments, classify_paths, prepare_client_attachment};
 
 use crate::path::home_relative_path;
 use crate::session_model::WorkspaceStatus;

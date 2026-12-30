@@ -2,7 +2,7 @@ use agent_client_protocol::v2::schema as acp;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use foxfire_core::composer::attachment::{AttachmentKind, AttachmentOutcome, PromptAttachment, classify_attachment};
-use foxfire_core::native::build_attachments;
+use foxfire_core::native::{PreparedAttachment, build_attachments, prepare_client_attachment};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_core::testing::TestWorkspace;
 use std::path::Path;
@@ -119,6 +119,22 @@ fn a_remote_agents_own_file_is_linked_for_it_to_read_instead_of_read_here() {
     let link = acp::ResourceLink::new("docs/My Notes.md", "file:///srv/repo/docs/My%20Notes.md");
     assert_eq!(outcome.blocks, [acp::ContentBlock::ResourceLink(link)]);
     assert!(outcome.warnings.is_empty(), "nothing is read from this machine");
+}
+
+#[test]
+fn client_preparation_returns_only_complete_contents_and_never_reads_agent_paths() -> Result<(), String> {
+    let workspace = TestWorkspace::new();
+    let file = |name: &str, bytes: &[u8]| PromptAttachment::new(workspace.write(name, bytes), workspace.root());
+    let note = file("note.xyz", b"hello");
+    assert!(matches!(prepare_client_attachment(&note)?, PreparedAttachment::Text { text, .. } if text == "hello"));
+    let image = file("photo.png", b"png");
+    assert!(matches!(prepare_client_attachment(&image)?, PreparedAttachment::Image { mime_type, data }
+        if mime_type == "image/png" && data == "cG5n"));
+    let large = file("large.txt", &vec![b'x'; ONE_MIB + 1]);
+    assert_eq!(prepare_client_attachment(&large).err().as_deref(), Some("Truncated large.txt to 1048576 bytes"));
+    let agent_file = PromptAttachment::in_workspace(note.path, workspace.root());
+    assert!(prepare_client_attachment(&agent_file).is_err());
+    Ok(())
 }
 
 fn encode(files: &[(&str, impl AsRef<[u8]>)]) -> AttachmentOutcome {

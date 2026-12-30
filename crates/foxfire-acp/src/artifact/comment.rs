@@ -43,7 +43,7 @@ pub enum Target {
 impl Eq for Target {}
 
 /// A comment as a prompt carries it.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactComment {
     pub number: u32,

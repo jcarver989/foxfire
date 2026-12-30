@@ -1,5 +1,5 @@
 use crate::composer::attachment::{
-    AttachedFile, AttachmentKind, AttachmentOutcome, PromptAttachment, classify_attachment,
+    AttachedFile, AttachmentKind, AttachmentOrigin, AttachmentOutcome, PromptAttachment, classify_attachment,
 };
 use crate::session_model::WorkspaceAccess;
 use agent_client_protocol::v2::schema as acp;
@@ -43,6 +43,28 @@ fn file_uri(path: &Path, display_name: &str) -> Result<String, String> {
         .map_err(|()| format!("Failed to build file URI for {display_name}"))
 }
 
+/// File contents without a filesystem path or transport-specific resource URI.
+pub enum PreparedAttachment {
+    /// UTF-8 text, including files with unrecognized extensions.
+    Text { mime_type: String, text: String },
+    /// An image encoded as standard padded base64.
+    Image { mime_type: String, data: String },
+    /// Audio encoded as standard padded base64.
+    Audio { mime_type: String, data: String },
+}
+
+/// Prepares a client file for upload, rejecting agent paths and partial contents.
+pub fn prepare_client_attachment(file: &PromptAttachment) -> Result<PreparedAttachment, String> {
+    if file.origin != AttachmentOrigin::Client {
+        return Err("Cannot upload an agent workspace file".into());
+    }
+    let (contents, warning) = prepare_file(file)?;
+    match warning {
+        Some(message) => Err(message),
+        None => Ok(contents),
+    }
+}
+
 /// Encodes local or agent-owned attachments for the active workspace.
 pub fn build_attachments(attachments: &[PromptAttachment], access: WorkspaceAccess) -> AttachmentOutcome {
     let mut outcome = AttachmentOutcome::default();
@@ -51,8 +73,8 @@ pub fn build_attachments(attachments: &[PromptAttachment], access: WorkspaceAcce
             outcome.blocks.push(link);
             continue;
         }
-        let encoded = read_capped(&attachment.path, &attachment.display_name, MAX_MEDIA_BYTES + 1)
-            .and_then(|bytes| encode_attachment(attachment, access, bytes));
+        let encoded = prepare_file(attachment)
+            .and_then(|(contents, warning)| contents.into_block(attachment, access).map(|block| (block, warning)));
         match encoded {
             Ok((block, warning)) => {
                 outcome.blocks.push(block);
@@ -66,51 +88,52 @@ pub fn build_attachments(attachments: &[PromptAttachment], access: WorkspaceAcce
 
 const MAX_EMBED_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_MEDIA_BYTES: usize = 5 * 1024 * 1024;
-/// Pure encoding of one attachment from its capped bytes.
-fn encode_attachment(
-    attachment: &PromptAttachment,
-    access: WorkspaceAccess,
-    bytes: Vec<u8>,
-) -> Result<(acp::ContentBlock, Option<String>), String> {
-    let PromptAttachment { path, display_name, .. } = attachment;
-    let mime_type = mime_guess::from_path(path).first_or_octet_stream().to_string();
-    match classify_attachment(path) {
-        kind @ (AttachmentKind::Image | AttachmentKind::Audio) => {
-            encode_media_block(&bytes, display_name, &mime_type, kind).map(|block| (block, None))
-        }
-        AttachmentKind::Text | AttachmentKind::Unsupported => {
-            let uri = match access {
-                WorkspaceAccess::Local => file_uri(path, display_name)?,
-                WorkspaceAccess::Remote => attached_uri(display_name),
-            };
-            encode_text_block(bytes, uri, display_name, &mime_type)
-        }
-    }
-}
 
-fn encode_media_block(
-    bytes: &[u8],
-    display_name: &str,
-    mime_type: &str,
-    kind: AttachmentKind,
-) -> Result<acp::ContentBlock, String> {
+fn prepare_file(file: &PromptAttachment) -> Result<(PreparedAttachment, Option<String>), String> {
+    let PromptAttachment { path, display_name, .. } = file;
+    let mime_type = mime_guess::from_path(path).first_or_octet_stream().to_string();
+    let kind = classify_attachment(path);
+    let limit = match kind {
+        AttachmentKind::Image | AttachmentKind::Audio => MAX_MEDIA_BYTES,
+        AttachmentKind::Text | AttachmentKind::Unsupported => MAX_EMBED_TEXT_BYTES,
+    };
+    let bytes = read_capped(path, display_name, limit + 1)?;
+    if matches!(kind, AttachmentKind::Text | AttachmentKind::Unsupported) {
+        let (text, warning) = prepare_text(bytes, display_name)?;
+        return Ok((PreparedAttachment::Text { mime_type, text }, warning));
+    }
     if bytes.len() > MAX_MEDIA_BYTES {
         return Err(format!("Skipped {display_name}: file too large (max {MAX_MEDIA_BYTES})"));
     }
     let data = BASE64.encode(bytes);
-    Ok(if kind == AttachmentKind::Image {
-        acp::ContentBlock::Image(acp::ImageContent::new(data, mime_type))
+    let media = if kind == AttachmentKind::Image {
+        PreparedAttachment::Image { mime_type, data }
     } else {
-        acp::ContentBlock::Audio(acp::AudioContent::new(data, mime_type))
-    })
+        PreparedAttachment::Audio { mime_type, data }
+    };
+    Ok((media, None))
 }
 
-fn encode_text_block(
-    mut bytes: Vec<u8>,
-    uri: String,
-    display_name: &str,
-    mime_type: &str,
-) -> Result<(acp::ContentBlock, Option<String>), String> {
+impl PreparedAttachment {
+    fn into_block(self, file: &PromptAttachment, access: WorkspaceAccess) -> Result<acp::ContentBlock, String> {
+        Ok(match self {
+            Self::Image { mime_type, data } => acp::ContentBlock::Image(acp::ImageContent::new(data, mime_type)),
+            Self::Audio { mime_type, data } => acp::ContentBlock::Audio(acp::AudioContent::new(data, mime_type)),
+            Self::Text { mime_type, text } => {
+                let uri = match access {
+                    WorkspaceAccess::Local => file_uri(&file.path, &file.display_name)?,
+                    WorkspaceAccess::Remote => attached_uri(&file.display_name),
+                };
+                let content = acp::TextResourceContents::new(text, uri).mime_type(mime_type);
+                acp::ContentBlock::Resource(acp::EmbeddedResource::new(
+                    acp::EmbeddedResourceResource::TextResourceContents(content),
+                ))
+            }
+        })
+    }
+}
+
+fn prepare_text(mut bytes: Vec<u8>, display_name: &str) -> Result<(String, Option<String>), String> {
     let truncated = bytes.len() > MAX_EMBED_TEXT_BYTES;
     if truncated {
         bytes.truncate(MAX_EMBED_TEXT_BYTES);
@@ -128,12 +151,7 @@ fn encode_text_block(
     };
 
     let warning = truncated.then(|| format!("Truncated {display_name} to {MAX_EMBED_TEXT_BYTES} bytes"));
-    Ok((
-        acp::ContentBlock::Resource(acp::EmbeddedResource::new(acp::EmbeddedResourceResource::TextResourceContents(
-            acp::TextResourceContents::new(text, uri).mime_type(mime_type),
-        ))),
-        warning,
-    ))
+    Ok((text, warning))
 }
 
 fn attached_uri(display_name: &str) -> String {
