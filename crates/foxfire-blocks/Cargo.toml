@@ -1,6 +1,6 @@
 [package]
 name = "foxfire-blocks"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -15,33 +15,37 @@ workspace = true
 
 [features]
 default = ["host"]
-client = ["foxfire-runtime/client", "dep:futures"]
+client = [
+    "foxfire-runtime/client", "dep:futures", "dep:clankerdiff-core", "dep:agent-client-protocol",
+    "foxfire-acp/client", "foxfire-artifacts/client", "dep:foxfire-core", "dep:tokio",
+]
 host = [
-    "client", "foxfire-runtime/host", "dep:cap-std", "dep:clankerdiff-core",
-    "dep:agent-client-protocol", "foxfire-acp/client", "dep:foxfire-artifacts",
-    "dep:clankerdiff-git", "dep:foxfire-core", "dep:tokio", "dep:uuid",
+    "client", "foxfire-runtime/host", "dep:cap-std", "dep:base64", "foxfire-artifacts/host",
+    "dep:clankerdiff-git", "dep:clankerdiff-server", "dep:uuid",
 ]
 
 [dependencies]
-foxfire-acp.workspace = true
+clankerdiff-client.workspace = true
+serde_json.workspace = true
+foxfire-acp = { workspace = true, features = ["protocol"] }
 foxfire-runtime = { workspace = true, features = ["authoring"] }
 schemars.workspace = true
 serde.workspace = true
 futures = { workspace = true, optional = true }
 thiserror.workspace = true
+agent-client-protocol = { workspace = true, optional = true }
+foxfire-artifacts = { workspace = true, optional = true }
+clankerdiff-core = { workspace = true, optional = true }
+foxfire-core = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["sync", "macros"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-agent-client-protocol = { workspace = true, optional = true }
-foxfire-artifacts = { workspace = true, optional = true, features = ["host"] }
+base64 = { workspace = true, optional = true }
 cap-std = { version = "4.0.3", optional = true }
-clankerdiff-core = { workspace = true, optional = true }
 clankerdiff-git = { workspace = true, optional = true }
-foxfire-core = { workspace = true, optional = true }
+clankerdiff-server = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["rt", "macros", "fs", "sync", "process"] }
 uuid = { workspace = true, optional = true }
-
-[dev-dependencies]
-serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread"] }

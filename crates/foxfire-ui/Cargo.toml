@@ -39,9 +39,21 @@ tracing = { workspace = true }
 web-time = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+foxfire-blocks = { workspace = true, features = ["host"] }
+foxfire-runtime = { workspace = true, features = ["websocket"] }
+tokio-tungstenite.workspace = true
+tokio = { workspace = true, features = ["time"] }
 rouge = { workspace = true, features = ["tokio-rt"] }
 
 [dev-dependencies]
+foxfire-core = { workspace = true, features = ["testing"] }
 foxfire-ui = { path = ".", features = ["testing"] }
 foxfire-acp = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+foxfire-blocks = { workspace = true, features = ["client"] }
+foxfire-runtime = { workspace = true, features = ["client"] }
+futures.workspace = true
+gloo-net = { version = "0.8", default-features = false, features = ["websocket"] }
+gloo-timers = { version = "0.4", features = ["futures"] }

@@ -1,6 +1,6 @@
 [package]
 name = "foxfire-runtime"
-version = "0.2.0"
+version = "0.2.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,7 +16,7 @@ workspace = true
 [features]
 default = ["host", "authoring"]
 authoring = ["dep:foxfire-runtime-macros"]
-client = ["foxfire-runtime-macros?/client", "dep:futures", "dep:tokio", "dep:tokio-util"]
+client = ["foxfire-runtime-macros?/client", "dep:futures", "dep:tokio", "dep:tokio-util", "dep:wasm-bindgen-futures"]
 host = ["foxfire-runtime-macros?/host", "client", "dep:uuid", "dep:tracing", "tokio-util/join-map", "tokio/time", "dep:tokio-stream"]
 websocket = ["client", "dep:tokio-tungstenite"]
 
@@ -43,3 +43,7 @@ tokio = { workspace = true, optional = true, features = ["rt", "macros"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "test-util"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = { version = "0.4", optional = true }
+tokio = { workspace = true, optional = true, features = ["macros"] }

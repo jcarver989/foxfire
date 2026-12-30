@@ -2916,7 +2916,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire"
-version = "0.1.16"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
  "clankerdiff-lspd",
@@ -2938,12 +2938,11 @@ dependencies = [
 
 [[package]]
 name = "foxfire-acp"
-version = "0.1.14"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
  "base64 0.23.1",
  "bytes",
- "clankerdiff-protocol",
  "foxfire-acp",
  "futures",
  "gloo-net",
@@ -2964,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-artifacts"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-conductor",
@@ -2987,12 +2986,15 @@ dependencies = [
 
 [[package]]
 name = "foxfire-blocks"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "agent-client-protocol",
+ "base64 0.23.1",
  "cap-std",
+ "clankerdiff-client",
  "clankerdiff-core",
  "clankerdiff-git",
+ "clankerdiff-server",
  "foxfire-acp",
  "foxfire-artifacts",
  "foxfire-core",
@@ -3008,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-core"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
  "base64 0.23.1",
@@ -3034,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-desktop"
-version = "0.1.14"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
  "chrono",
@@ -3076,7 +3078,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-docker"
-version = "0.1.12"
+version = "0.2.0"
 dependencies = [
  "clankerdiff-git",
  "clap",
@@ -3100,36 +3102,29 @@ dependencies = [
 
 [[package]]
 name = "foxfire-relay"
-version = "0.1.16"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
- "chrono",
- "clankerdiff-core",
- "clankerdiff-git",
  "clankerdiff-lspd",
- "clankerdiff-protocol",
- "clankerdiff-server",
  "clap",
  "foxfire-acp",
- "foxfire-artifacts",
  "foxfire-blocks",
- "foxfire-core",
  "foxfire-runtime",
  "futures",
+ "libtest-mimic",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
- "tokio-util",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "foxfire-remote"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "humantime",
  "serde",
@@ -3140,7 +3135,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-runtime"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "derive_more",
  "foxfire-runtime-macros",
@@ -3156,6 +3151,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -3185,7 +3181,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-tui"
-version = "0.1.15"
+version = "0.2.0"
 dependencies = [
  "agent-client-protocol",
  "clankerdiff-client",
@@ -3195,6 +3191,8 @@ dependencies = [
  "clap",
  "crossterm",
  "foxfire-acp",
+ "foxfire-artifacts",
+ "foxfire-blocks",
  "foxfire-core",
  "futures",
  "log",
@@ -3226,8 +3224,13 @@ dependencies = [
  "clankerdiff-ui-core",
  "foxfire-acp",
  "foxfire-artifacts",
+ "foxfire-blocks",
  "foxfire-core",
+ "foxfire-runtime",
  "foxfire-ui",
+ "futures",
+ "gloo-net",
+ "gloo-timers",
  "indexmap 2.14.2",
  "rouge",
  "rouge-widgets",
@@ -3235,6 +3238,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "tracing",
  "web-time",
 ]
@@ -3243,8 +3247,11 @@ dependencies = [
 name = "foxfire-web"
 version = "0.1.0"
 dependencies = [
+ "agent-client-protocol",
  "foxfire-acp",
- "foxfire-relay",
+ "foxfire-blocks",
+ "foxfire-core",
+ "foxfire-runtime",
  "foxfire-shell",
  "foxfire-ui",
  "rouge",
@@ -3252,6 +3259,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "wasm-bindgen",
 ]
 

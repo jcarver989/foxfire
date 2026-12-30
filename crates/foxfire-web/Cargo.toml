@@ -27,7 +27,11 @@ foxfire-ui = { workspace = true, features = ["testing"] }
 rouge = { workspace = true, features = ["persist"] }
 rouge-widgets = { workspace = true }
 foxfire-acp = { workspace = true, features = ["testing", "websocket"] }
-foxfire-relay = { path = "../foxfire-relay" }
+agent-client-protocol.workspace = true
+foxfire-blocks = { workspace = true, features = ["host"] }
+foxfire-core.workspace = true
+foxfire-runtime = { workspace = true, features = ["host", "websocket"] }
+tokio-tungstenite.workspace = true
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt"] }
