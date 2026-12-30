@@ -28,12 +28,47 @@ The default `host` feature includes the embedded native runtime. For a portable
 client, disable defaults and enable `client`. Import `foxfire_blocks::prelude::*`
 for generated handle methods. With no features only the contracts are needed.
 
+## Embedding a local conversation
+
+Desktop and the terminal client pass an authenticated `Session` to
+`session::BlockSession::embed`. Construct the view's `SessionCore` with the
+returned configuration and drain `SessionDriver::try_next` before accepting input.
+Forward dispatch effects to the driver and process `next` on the application
+loop. The agent owns the upstream session, responders and request execution;
+the native view receives incremental conversation patches. Native-only integrations
+(such as sign-in, local resource links and external review endpoints) stay inside
+the embedded host rather than becoming remotely callable operations. Call `shutdown` when
+the conversation ends. No RPC connection or separate server is needed.
+
+`session::ReviewDriver` creates a private `FileTree` and `Diff` for each
+review. The live Clankerdiff renderer needs the repository root. A subtree grant
+still supports scoped patch reads but cannot open a whole-repository review.
+Review drafts stay in the renderer; submission sends anchored comments through
+`Review` and preserves Clankerdiff's formatted feedback for the agent.
+
+## Attaching a remote view
+
+Pass `remote.client()` and `None` to `session::BlockSession::open` for the same
+`SessionDriver` interface over one authenticated runtime connection. It watches
+`workspace` and attaches to `agent/default` if available. An agent failure does
+not prevent browsing changes. Keep the result of `session.detach()` separately
+from the rotating runtime credential. Pass it back when reconnecting to the same
+workspace. The driver reuses private review IDs only for the same session and
+creates new instances after expiry. Recover conversation state from history;
+never resend unanswered prompts or review submissions. Use `detach` only for
+handoff; `shutdown` explicitly closes the private pair. Remote views apply changed
+transcript slots directly and use the completed-turn counter for notifications,
+without inferring turn boundaries from replayed history.
+
 ## Hosting an agent
 
 Register `agent::AgentHost::new(absolute_root, command)` with `.register(builder)`
 before building a workspace runtime. `agent::AgentHost::ensure(&runtime).await?`
 returns the runtime-owned `agent/default` handle. Other clients attach by ID.
 `prompt` accepts work without waiting for completion; `enqueue` submits a follow-up.
+`submit` accepts ordered workspace-relative UTF-8 files, inline text, and
+base64-encoded images, and comments pinned to artifacts. The host refuses paths outside the workspace and limits
+attachments to 32 per prompt, 1 MiB per text item and 5 MiB in total.
 Watch state for activity and unresolved questions, including child session requests.
 
 Use `agent::TranscriptSync::attach(&handle).await?` to subscribe before reading

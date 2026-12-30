@@ -6,6 +6,8 @@ pub mod diff;
 pub mod file_tree;
 pub mod files;
 pub mod review;
+#[cfg(feature = "client")]
+pub mod session;
 pub mod workspace;
 
 #[cfg(feature = "client")]
