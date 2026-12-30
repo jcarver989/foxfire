@@ -41,6 +41,11 @@ pub struct AgentConnector {
 pub type TransportFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ConnectError>> + Send + 'a>>;
 
 pub trait Transport: Send + Sync + 'static {
+    #[cfg(feature = "testing")]
+    fn review(&self, _target: &SessionTarget) -> Option<ReviewOverride> {
+        None
+    }
+
     fn stdio<'a>(&'a self, line: &'a CommandLine, dir: &'a Path) -> TransportFuture<'a, DynConnectTo<Client>>;
 
     fn websocket<'a>(&'a self, endpoint: &'a Endpoint, startup: Duration) -> TransportFuture<'a, DynConnectTo<Client>>;
@@ -82,8 +87,6 @@ pub enum ConnectError {
     Remote(#[from] RemoteError),
     #[error("{remote} serves no agent")]
     NoAgent { remote: String },
-    #[error("{remote}'s agent needs an `acp.cwd` to work in, since it does not report one of its own")]
-    NoCwd { remote: String },
     #[error("the thread's instance has not been launched")]
     NotLaunched,
     #[error("the remote's command was interrupted: {0}")]
@@ -158,6 +161,18 @@ impl AgentConnector {
         }
     }
 
+    /// Resolve a fresh endpoint for each runtime attachment, including reconnects.
+    pub async fn runtime_endpoint(&self, target: &SessionTarget) -> Result<Option<Endpoint>, ConnectError> {
+        let SessionTarget::Remote { remote, instance } = target else {
+            return Ok(None);
+        };
+        let instance = instance.as_deref().ok_or(ConnectError::NotLaunched)?;
+        match remote.runtime(Some(instance))? {
+            Some(invocation) => self.endpoint(&invocation).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
     pub async fn connect(&self, target: &SessionTarget, opening: Opening) -> Result<Session, ConnectError> {
         let Opening { resume: session_id, sign_in } = opening;
         match target {
@@ -183,16 +198,10 @@ impl AgentConnector {
                 };
                 let connection = signed_in(initialize(agent).await?, sign_in).await?;
                 let started = Instant::now();
-                let session = match cwd {
-                    Some(cwd) => connection
-                        .open_with_access(session_id, cwd.into(), WorkspaceAccess::Remote)
-                        .await
-                        .map_err(ConnectError::from),
-                    None => connection.open_remote(session_id).await.map_err(|error| match error {
-                        ConnectionError::MissingRemoteContract => ConnectError::NoCwd { remote: remote.name.clone() },
-                        error @ (ConnectionError::SignInRequired(_) | ConnectionError::Acp(_)) => error.into(),
-                    }),
-                };
+                let session = connection
+                    .open_with_access(session_id, cwd.into(), WorkspaceAccess::Remote)
+                    .await
+                    .map_err(ConnectError::from);
                 tracing::debug!(target: "foxfire_startup", elapsed_ms = started.elapsed().as_millis(), ok = session.is_ok(), "ACP session open finished");
                 session
             }
@@ -213,6 +222,10 @@ impl AgentConnector {
     }
 
     pub async fn review_override(&self, target: &SessionTarget) -> Result<Option<ReviewOverride>, ConnectError> {
+        #[cfg(feature = "testing")]
+        if let Some(source) = self.transport.review(target) {
+            return Ok(Some(source));
+        }
         match target {
             SessionTarget::Agent { agent, .. } => match &agent.config.diff {
                 Some(source) => Ok(Some(review_at(self.resolve(source, agent).await?)?)),

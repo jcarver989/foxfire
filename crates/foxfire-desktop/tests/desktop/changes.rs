@@ -4,7 +4,22 @@ use foxfire_core::testing::FakeGit;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::Thread;
+use rouge::core::testing::TestError;
 use serde_json::json;
+
+#[test]
+fn a_local_review_reaches_the_embedded_agent_once_without_a_diff_endpoint() -> Result<(), TestError> {
+    let repo = TestWorkspace::new().git_init().file("src/main.rs", "fn main() {}\n");
+    let (mut harness, thread) =
+        DesktopHarnessBuilder::default().agent(repo.root(), replying("local", "reply")).start(repo.root());
+    wait_for_changes(&mut harness, thread, 1);
+    harness.click("tab-files")?;
+    comment(&mut harness, "rename this");
+    harness.click("review-submit")?;
+    assert_review_sent(&mut harness, thread, "rename this");
+    assert_eq!(texts(thread).iter().filter(|text| text.contains("rename this")).count(), 1);
+    Ok(())
+}
 
 #[test]
 fn the_files_tab_counts_the_files_the_agent_reports_as_they_change() {

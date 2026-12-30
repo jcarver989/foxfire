@@ -1,8 +1,7 @@
 use crate::support::texts;
 use agent_client_protocol::v2::schema as acp;
-use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests};
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
+use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, static_remote};
 use foxfire_desktop::threads::Thread;
 use std::fs;
 use std::path::PathBuf;
@@ -149,9 +148,12 @@ fn an_image_the_agent_cannot_take_comes_back_to_the_composer() {
 #[test]
 fn a_dropped_folder_is_refused_for_a_remote_agent() {
     let workspace = TempDir::new().unwrap();
-    let remote = RemoteServerInfo { cwd: "/vm/workspace".into(), session_id: None };
-    let agent = FakeAgent::new("vm-session").remote_server(&remote);
-    let (mut harness, thread) = DesktopHarnessBuilder::default().agent(workspace.path(), agent).start(workspace.path());
+    let mut harness = DesktopHarnessBuilder::default()
+        .script("/devbox", FakeAgent::new("vm-session"))
+        .remote(static_remote("devbox", "/devbox"))
+        .build();
+    harness.hover_and_click("remote-devbox-new-thread").unwrap();
+    let thread = harness.connected_thread();
     let folder = workspace.path().join("assets");
     fs::create_dir_all(&folder).unwrap();
 

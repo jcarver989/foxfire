@@ -84,8 +84,11 @@ impl Fleet {
         self.state.update(|state| match read {
             Ok(remotes) => {
                 state.file_problem = None;
-                let remotes: Vec<RemoteSpec> =
-                    remotes.unwrap_or_default().into_iter().filter(|remote| remote.acp.is_some()).collect();
+                let remotes: Vec<RemoteSpec> = remotes
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|remote| remote.runtime.is_some() || remote.acp.is_some())
+                    .collect();
                 if remotes != state.inventory.remotes() {
                     state.inventory.set_remotes(remotes);
                 }

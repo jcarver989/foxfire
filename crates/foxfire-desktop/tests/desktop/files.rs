@@ -1,7 +1,6 @@
 use crate::support::{files_mode, replying, texts};
 use agent_client_protocol::v2::schema as acp;
 use clankerdiff_core::FilesMode;
-use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_core::testing::FakeGit;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, static_remote};
@@ -51,8 +50,7 @@ fn a_file_picked_after_switching_threads_opens_in_the_thread_it_was_listed_for()
 
 #[test]
 fn a_cloud_thread_browses_and_mentions_the_files_of_its_remote_checkout() {
-    let remote = RemoteServerInfo { cwd: "/devbox".into(), session_id: None };
-    let (agent, mut requests) = FakeAgent::new("cloud-session-0").remote_server(&remote).capture();
+    let (agent, mut requests) = FakeAgent::new("cloud-session-0").capture();
     let mut harness = DesktopHarnessBuilder::default()
         .script("/devbox", agent)
         .git("/devbox", FakeGit::new("/devbox").with_committed("src/util.rs", UTIL))

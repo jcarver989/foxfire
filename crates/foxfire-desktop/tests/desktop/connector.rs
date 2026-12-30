@@ -1,6 +1,5 @@
 use crate::support::{define_agent, serve_websocket, serve_websocket_refusing, serve_websocket_stalling};
 use agent_client_protocol::v2::schema::{Implementation, McpServer, SessionId};
-use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_acp::websocket::{self, Endpoint};
 use foxfire_core::connection::Connection;
@@ -116,21 +115,6 @@ async fn a_stalled_websocket_is_retried_on_a_fresh_connection() -> Result<(), Te
 }
 
 #[tokio::test]
-async fn an_aether_remote_server_opens_its_live_session_in_its_own_workspace() {
-    let workspace = tempfile::tempdir().unwrap();
-    let remote = RemoteServerInfo { cwd: "/vm/workspace".into(), session_id: Some("live".into()) };
-    let server = serve_websocket(FakeAgent::default().remote_server(&remote)).await;
-    let agent = define_agent(workspace.path(), "vm", &json!({ "type": "websocket", "url": server.url }));
-
-    let (session, _) =
-        connector().connect(&target(workspace.path(), agent), Opening::default()).await.unwrap().into_core();
-
-    assert_eq!(session.session_response.session_id, SessionId::new("live"));
-    assert_eq!(session.working_dir, PathBuf::from("/vm/workspace"));
-    assert_eq!(session.workspace_access, WorkspaceAccess::Remote);
-}
-
-#[tokio::test]
 async fn a_thread_on_a_remote_launches_an_instance_and_reaches_its_agent_where_the_command_says() {
     let remotes = FakeRemotes::default();
     let url = serve_websocket_refusing(FakeAgent::new("vm-session"), 1, StatusCode::BAD_GATEWAY).await.url;
@@ -139,7 +123,7 @@ async fn a_thread_on_a_remote_launches_an_instance_and_reaches_its_agent_where_t
     let acp = ["sh", "-c", script, "sh", "${ID}", &endpoint].map(str::to_owned).to_vec();
     let remote = RemoteSpec {
         dir: None,
-        acp: Some(Acp { cwd: Some("/vm/patchwave".to_owned()), ..Acp::websocket(acp) }),
+        acp: Some(Acp::websocket(acp, "/vm/patchwave")),
         ..launching_remote("patchwave", "/patchwave")
     };
     let connector = AgentConnector::new(Arc::new(remotes.clone()), Arc::new(ProcessTransport));
@@ -164,10 +148,7 @@ async fn a_static_remotes_agent_runs_over_stdio_in_the_remotes_directory_without
     let remotes = FakeRemotes::default();
     let remote = RemoteSpec {
         dir: Some(dir.path().to_owned()),
-        acp: Some(Acp {
-            cwd: Some("/home/me/code".to_owned()),
-            ..Acp::stdio(vec![env!("CARGO_BIN_EXE_fake-acp-agent").to_owned()])
-        }),
+        acp: Some(Acp::stdio(vec![env!("CARGO_BIN_EXE_fake-acp-agent").to_owned()], "/home/me/code")),
         ..RemoteSpec::named("devbox")
     };
     let connector = AgentConnector::new(Arc::new(remotes.clone()), Arc::new(ProcessTransport));
@@ -194,34 +175,27 @@ fn a_thread_on_a_remote_has_no_local_directory_to_mention_files_from() {
 }
 
 #[tokio::test]
-async fn a_remotes_agent_without_a_cwd_must_pick_its_own() {
-    let server = serve_websocket(FakeAgent::new("vm-session")).await;
-    let endpoint = json!({ "url": server.url }).to_string();
+async fn a_runtime_endpoint_is_resolved_for_the_launched_instance() -> Result<(), TestError> {
+    let output = json!({"url": "ws://host/${ID}", "headers": {"Authorization": "Bearer minted"}}).to_string();
     let remote = RemoteSpec {
-        acp: Some(Acp::websocket(["printf", "%s", &endpoint].map(str::to_owned).to_vec())),
+        list: Some(words(&["list"])),
+        runtime: Some(words(&["printf", "%s", &output])),
         ..RemoteSpec::named("devbox")
     };
-
-    let error = connector().connect(&SessionTarget::remote(&remote, None), Opening::default()).await.err();
-
-    assert!(matches!(error, Some(ConnectError::NoCwd { ref remote }) if remote == "devbox"), "{error:?}");
+    let mut target = SessionTarget::remote(&remote, None);
+    assert!(matches!(connector().runtime_endpoint(&target).await, Err(ConnectError::NotLaunched)));
+    target.set_instance("vm-1".to_owned());
+    let endpoint = connector().runtime_endpoint(&target).await?.expect("runtime endpoint");
+    assert_eq!(endpoint.url, "ws://host/vm-1");
+    assert_eq!(endpoint.headers, [("Authorization".to_owned(), "Bearer minted".to_owned())]);
+    Ok(())
 }
 
 #[tokio::test]
-async fn an_aether_server_on_a_remote_without_a_cwd_works_in_its_own_workspace() {
-    let info = RemoteServerInfo { cwd: "/vm/workspace".into(), session_id: Some("live".into()) };
-    let server = serve_websocket(FakeAgent::default().remote_server(&info)).await;
-    let endpoint = json!({ "url": server.url }).to_string();
-    let remote = RemoteSpec {
-        acp: Some(Acp::websocket(["printf", "%s", &endpoint].map(str::to_owned).to_vec())),
-        ..RemoteSpec::named("devbox")
-    };
-
-    let (session, _) =
-        connector().connect(&SessionTarget::remote(&remote, None), Opening::default()).await.unwrap().into_core();
-
-    assert_eq!(session.working_dir, PathBuf::from("/vm/workspace"));
-    assert_eq!(session.workspace_access, WorkspaceAccess::Remote);
+async fn invalid_runtime_output_is_not_treated_as_an_acp_target() {
+    let remote = RemoteSpec { runtime: Some(words(&["printf", "starting"])), ..RemoteSpec::named("devbox") };
+    let result = connector().runtime_endpoint(&SessionTarget::remote(&remote, None)).await;
+    assert!(matches!(result, Err(ConnectError::CommandOutput { .. })));
 }
 
 #[tokio::test]

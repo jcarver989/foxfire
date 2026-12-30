@@ -30,7 +30,11 @@ fn main() -> ExitCode {
     }
     if std::env::var_os(ROUGE_PROFILE).is_none() {
         tracing_subscriber::fmt()
-            .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()))
+            .with_env_filter(
+                EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| DEFAULT_LOG_FILTER.into())
+                    .add_directive("tungstenite=off".parse().expect("static filter")),
+            )
             .with_writer(std::io::stderr)
             .init();
     }

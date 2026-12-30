@@ -3,6 +3,7 @@ use foxfire_desktop::remotes::{InstanceState, RemoteSpec};
 use foxfire_desktop::target::SessionTarget;
 use foxfire_desktop::testing::{DesktopHarnessBuilder, launching_remote, static_remote};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
+use foxfire_ui::backend::ConnectFailure;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -35,13 +36,27 @@ fn the_cloud_section_is_hidden_without_remotes() {
 }
 
 #[test]
-fn only_remotes_that_serve_an_agent_are_listed() {
+fn runtime_and_external_agent_remotes_are_listed() {
     let terminal_only =
         RemoteSpec { shell: Some(vec!["ssh".to_owned(), "box".to_owned()]), ..RemoteSpec::named("box") };
-    let mut harness = patchwave(0).remote(terminal_only).build();
+    let runtime = RemoteSpec { runtime: Some(vec!["endpoint".to_owned()]), ..RemoteSpec::named("runtime") };
+    let mut harness = patchwave(0).remote(terminal_only).remote(runtime).build();
+
+    assert!(harness.bounds("remote-runtime").is_some());
 
     assert!(harness.bounds("remote-patchwave").is_some());
     assert!(harness.bounds("remote-box").is_none(), "a remote with no agent has nothing to start a thread on");
+}
+
+#[test]
+fn a_failed_runtime_command_never_falls_back_to_acp() {
+    let remote = RemoteSpec { runtime: Some(Vec::new()), ..static_remote("devbox", "/devbox") };
+    let mut harness = DesktopHarnessBuilder::default().remote(remote).build();
+    harness.hover_and_click("remote-devbox-new-thread").expect("start a runtime thread");
+    let thread = harness.selected_thread().expect("the new thread");
+    harness.run_until(|_| thread.status() != ThreadStatus::Connecting);
+
+    assert!(matches!(thread.error(), Some(ConnectFailure::Other(message)) if message.contains("`runtime` command")));
 }
 
 #[test]

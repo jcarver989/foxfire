@@ -7,7 +7,7 @@ use crate::registry::{self, Registry, STATE_KEY, State};
 use crate::remotes::REMOTES_SECTION;
 use crate::remotes::{Acp, Fleet, InstanceState, RemoteSpec};
 use crate::sessions::{ListFuture, SessionSource};
-use crate::target::{AgentConnector, ConnectError, Transport, TransportFuture};
+use crate::target::{AgentConnector, ConnectError, SessionTarget, Transport, TransportFuture};
 use crate::threads::{Thread, ThreadManager, ThreadStatus};
 use crate::ui::KINDLED_AFTER;
 use crate::ui::tokens::BASE_SIZE;
@@ -18,8 +18,9 @@ use chrono::{DateTime, Utc};
 use clankerdiff_ui_core::ReviewTheme;
 use foxfire_acp::testing::{Channel, FakeAgent, FakeAgentRequests, QueuedTurns};
 use foxfire_acp::websocket::Endpoint;
+use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::settings::{SETTINGS_FILE, SettingsFile};
-use foxfire_core::testing::{FakeGit, git_diff_agent};
+use foxfire_core::testing::FakeGit;
 use foxfire_remote::testing::FakeRemotes;
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Clipboard, ClipboardMedia, PasteRequest, Point, Rect, Size, window_focused, zoom};
@@ -120,7 +121,7 @@ pub fn static_remote(name: &str, root: impl Into<PathBuf>) -> RemoteSpec {
     let cwd = root.to_string_lossy().into_owned();
     RemoteSpec {
         dir: Some(root),
-        acp: Some(Acp { cwd: Some(cwd), ..Acp::stdio(vec!["agent".to_owned(), "${ID}".to_owned()]) }),
+        acp: Some(Acp::stdio(vec!["agent".to_owned(), "${ID}".to_owned()], cwd)),
         ..RemoteSpec::named(name)
     }
 }
@@ -345,12 +346,8 @@ impl FakeConnector {
         let mut state = self.lock();
         let id = state.next_agent;
         state.next_agent += 1;
-        let git = state.gits.get(cwd).cloned();
         let task = tokio::spawn(async move {
-            let _ = match git {
-                Some(git) => git_diff_agent(agent, git).connect_to(transport).await,
-                None => agent.agent().connect_to(transport).await,
-            };
+            let _ = agent.agent().connect_to(transport).await;
             served.lock().disconnected(&served_cwd, id);
         });
         state.live.entry(cwd.to_path_buf()).or_default().push(ServedAgent { id, task: task.abort_handle() });
@@ -362,6 +359,16 @@ impl FakeConnector {
 }
 
 impl Transport for FakeConnector {
+    fn review(&self, target: &SessionTarget) -> Option<ReviewOverride> {
+        let dir = match target {
+            SessionTarget::Agent { agent, .. } if agent.config.diff.is_some() => return None,
+            SessionTarget::Remote { remote, .. } if remote.diff.is_some() => return None,
+            SessionTarget::Agent { cwd, .. } => cwd,
+            SessionTarget::Remote { remote, .. } => remote.dir.as_ref()?,
+        };
+        self.lock().gits.get(dir).cloned().map(ReviewOverride::InMemory)
+    }
+
     fn stdio<'a>(&'a self, line: &'a CommandLine, dir: &'a Path) -> TransportFuture<'a, DynConnectTo<Client>> {
         Box::pin(async move {
             let agent = self.lock().take(dir).ok_or_else(|| ConnectError::Spawn {

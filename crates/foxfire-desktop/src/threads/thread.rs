@@ -4,6 +4,7 @@ use crate::target::{AgentConnector, SessionTarget};
 use agent_client_protocol::v2::schema::SessionId;
 use chrono::{DateTime, Utc};
 use foxfire_shell::UNTITLED;
+use foxfire_ui::driver::RuntimeLease;
 use foxfire_ui::thread::Thread as ChatThread;
 pub use foxfire_ui::thread::{ThreadEvent, ThreadStatus};
 use rouge::core::window_focused;
@@ -33,8 +34,9 @@ impl Thread {
         let project = cwd.as_deref().map(git_root);
         let outlives_connections = target.outlives_connections();
         let target = signal(target);
+        let lease = RuntimeLease::default();
         let chat = ChatThread::connect(number, cwd, session_id, move |opening| {
-            super::driver::open(number, connector.clone(), target.get_untracked(), opening)
+            super::driver::open(number, connector.clone(), target.get_untracked(), opening, lease.clone())
         });
         if outlives_connections {
             let focused = window_focused();
