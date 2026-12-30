@@ -8,7 +8,7 @@ use agent_client_protocol::v2::schema::{
     PromptRequest, ResumeSessionResponse, SessionId, SessionInfo, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse,
 };
-use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
+use clankerdiff_client::{ClientError, ClientState, ConnectionState, DiffReviewEvent, LookupReply};
 use foxfire_acp::aether::{
     PromptSearchParams, PromptSearchResponse, SessionPreviewResponse, WorkspaceListResponse, WorkspaceMoveResponse,
     WorkspaceMoveTarget,
@@ -132,6 +132,23 @@ pub enum Reply {
     SubmissionRestored(Submission),
     ReviewSubmitted,
     ArtifactLoaded(ArtifactContent),
+}
+
+/// Terminal publication for both workspace and configured review providers.
+pub fn failed_review(error: ClientError) -> Arc<ClientState> {
+    Arc::new(ClientState { connection: ConnectionState::Failed(error), ..ClientState::default() })
+}
+
+impl Reply {
+    /// Preserve lookup identity even when a review connection is unavailable.
+    pub fn disconnected_review(event: DiffReviewEvent) -> Self {
+        match event {
+            DiffReviewEvent::Lookup(lookup) => {
+                Self::GitReviewLookup(LookupReply::new(lookup, Err(ClientError::Disconnected.to_string())))
+            }
+            _ => Self::GitReviewAction(Err(ClientError::Disconnected)),
+        }
+    }
 }
 
 impl From<Loaded> for CommandResult {

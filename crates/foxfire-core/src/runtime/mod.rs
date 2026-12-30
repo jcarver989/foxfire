@@ -5,7 +5,7 @@ mod git_review;
 #[cfg(not(target_arch = "wasm32"))]
 mod native_host;
 
-pub use git_review::ReviewOverride;
+pub use git_review::{ReviewOverride, ReviewProvider};
 
 #[cfg(target_arch = "wasm32")]
 use browser_host as host;
@@ -26,7 +26,6 @@ use futures::future::BoxFuture;
 use futures::future::LocalBoxFuture;
 use futures::future::{AbortHandle, Abortable, abortable};
 use futures::stream::FuturesUnordered;
-use git_review::GitReviewRuntime;
 use std::collections::VecDeque;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -93,7 +92,7 @@ pub struct SessionRuntime {
     tasks: FuturesUnordered<Abortable<Task>>,
     preparing: Option<AbortHandle>,
     watching: Option<AbortHandle>,
-    git_review: GitReviewRuntime,
+    git_review: ReviewProvider,
     artifacts: ArtifactLoader,
     ready: VecDeque<CommandResult>,
 }
@@ -101,7 +100,7 @@ pub struct SessionRuntime {
 impl SessionRuntime {
     pub fn new(handle: AcpClientHandle, events: UnboundedReceiver<AcpEvent>) -> Self {
         Self {
-            git_review: GitReviewRuntime::new(),
+            git_review: ReviewProvider::default(),
             artifacts: ArtifactLoader::new(handle.clone()),
             handle,
             events,
@@ -116,14 +115,14 @@ impl SessionRuntime {
 
     /// Sets the host override for subsequent review opens, or clears it to use the session default.
     pub fn set_review_override(&mut self, source: Option<ReviewOverride>) {
-        self.git_review.set_review_override(source);
+        self.git_review.source = source;
     }
 
     pub fn dispatch(&mut self, command: Command) {
         let result = match command {
             Command::View(_) => unreachable!("view intents are routed to the session owner"),
             Command::Agent(command) => agent::execute(&self.handle, command, &mut self.requests),
-            Command::GitReview(command) => self.git_review.dispatch(command, &mut self.requests),
+            Command::GitReview(command) => self.git_review.dispatch(command),
             Command::PrepareSubmission { attachments, access } => {
                 let preparing = self.start(host::prepare_submission(attachments, access));
                 if let Some(superseded) = self.preparing.replace(preparing) {
@@ -153,10 +152,7 @@ impl SessionRuntime {
                     };
                     return Input::Event(self.route(event));
                 }
-                state = self.git_review.changed() => match state {
-                    Some(state) => return Input::Result(CommandResult::GitReview(state)),
-                    None => self.git_review.close(),
-                },
+                result = self.git_review.next() => return Input::Result(result),
                 Some(result) = self.requests.next(), if !self.requests.is_empty() => {
                     return Input::Result(result);
                 }

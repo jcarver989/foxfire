@@ -1,5 +1,5 @@
 use super::Task;
-use super::git_review::{Opening, ReviewConnection, ReviewOverride};
+use super::git_review::{ReviewConnection, ReviewOverride};
 use crate::command::CommandResult;
 use crate::composer::attachment::PromptAttachment;
 use crate::native::{build_attachments, local_status};
@@ -9,7 +9,6 @@ use crate::testing::ReviewTransport;
 use clankerdiff_client::transport::StreamTransport;
 use clankerdiff_client::{ClientError, ClientOptions, ConnectionHeader, DiffClient};
 use foxfire_remote::Invocation;
-use std::future::ready;
 use std::path::PathBuf;
 use std::process::Stdio;
 use tokio::process::Command;
@@ -23,16 +22,16 @@ pub(super) fn resolve_workspace(cwd: PathBuf) -> Task {
     blocking(move || CommandResult::WorkspaceResolved { status: local_status(&cwd), cwd })
 }
 
-pub(super) fn open_review(source: ReviewOverride) -> Opening {
+pub(super) async fn open_review(source: ReviewOverride) -> Result<ReviewConnection, ClientError> {
     match source {
         #[cfg(feature = "testing")]
-        ReviewOverride::InMemory(git) => Box::pin(async move {
+        ReviewOverride::InMemory(git) => {
             let client = DiffClient::from_messages(ReviewTransport::new(git), ClientOptions::default()).await?;
             Ok(ReviewConnection::new(client, None))
-        }),
-        ReviewOverride::Stdio(invocation) => Box::pin(open_process(invocation)),
-        ReviewOverride::WebSocket { url, headers } => Box::pin(connect(url, headers)),
-        ReviewOverride::Unavailable(reason) => Box::pin(ready(Err(ClientError::Transport(reason)))),
+        }
+        ReviewOverride::Stdio(invocation) => open_process(invocation).await,
+        ReviewOverride::WebSocket { url, headers } => connect(url, headers).await,
+        ReviewOverride::Unavailable(reason) => Err(ClientError::Transport(reason)),
     }
 }
 
