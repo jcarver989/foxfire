@@ -3062,6 +3062,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "foxfire-runtime"
+version = "0.1.0"
+dependencies = [
+ "derive_more",
+ "foxfire-runtime-macros",
+ "futures",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "foxfire-runtime-macros"
+version = "0.1.0"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "foxfire-shell"
 version = "0.1.0"
 dependencies = [
@@ -8020,6 +8048,7 @@ dependencies = [
  "futures-io",
  "futures-sink",
  "futures-util",
+ "hashbrown 0.15.5",
  "libc",
  "pin-project-lite",
  "tokio",

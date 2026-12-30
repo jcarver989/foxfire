@@ -33,6 +33,7 @@ foxfire-artifacts = { path = "crates/foxfire-artifacts", version = "0.1.10" }
 foxfire-acp = { path = "crates/foxfire-acp", version = "0.1.14" }
 foxfire-core = { path = "crates/foxfire-core", version = "0.1.15" }
 foxfire-remote = { path = "crates/foxfire-remote", version = "0.1.0" }
+foxfire-runtime-macros = { path = "crates/foxfire-runtime-macros", version = "0.1.0" }
 foxfire-shell = { path = "crates/foxfire-shell" }
 foxfire-ui = { path = "crates/foxfire-ui" }
 foxfire-tui = { path = "crates/foxfire-tui", version = "0.1.15" }
