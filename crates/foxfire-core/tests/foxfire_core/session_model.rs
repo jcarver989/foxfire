@@ -6,7 +6,7 @@ use foxfire_acp::testing::{model_choice, model_picker, option_group};
 use foxfire_core::command::CommandResult;
 use foxfire_core::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use foxfire_core::composer::submission::Submission;
-use foxfire_core::session_core::SessionCore;
+use foxfire_core::session_core::AgentSession;
 use foxfire_core::testing::SessionCoreConfigBuilder;
 use std::path::Path;
 
@@ -32,7 +32,7 @@ fn media_is_sent_unless_the_agent_or_a_selected_model_says_it_cannot_take_it() {
     let attachment = PromptAttachment::new("/workspace/attached".into(), Path::new("/workspace"));
     for (capabilities, config_options, block, expected) in cases {
         let config = SessionCoreConfigBuilder::new().prompt_capabilities(capabilities).config_options(config_options);
-        let mut core = SessionCore::new(config.build());
+        let mut core = AgentSession::new(config.build());
         core.submit(None, Submission { media: vec![attachment.clone()], ..Submission::from("look") });
 
         let prepared = AttachmentOutcome { blocks: vec![block.clone()], warnings: vec![] };

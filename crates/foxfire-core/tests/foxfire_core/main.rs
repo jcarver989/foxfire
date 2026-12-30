@@ -3,6 +3,7 @@
 
 mod support;
 
+mod agent_session;
 mod attachments;
 mod completion_token;
 mod connection;
@@ -13,6 +14,6 @@ mod prompt_history;
 mod prompt_search;
 mod runtime;
 mod session_config_view;
-mod session_core;
 mod session_model;
+mod session_view;
 mod settings;

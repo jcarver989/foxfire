@@ -4,56 +4,25 @@ use agent_client_protocol::v2::schema::{
     ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, ImageContent, NewSessionResponse,
     SessionConfigOption, SessionId, SessionUpdate, StopReason,
 };
-use clankerdiff_core::RepoPath;
 use foxfire_acp::aether::{WorkspaceEntry, WorkspaceListResponse, WorkspaceMoveResponse, WorkspaceMoveTarget};
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::{Conversation, ConversationItem, NoticeLevel};
+use foxfire_acp::conversation::{ConversationItem, NoticeLevel};
 use foxfire_acp::testing::{
-    FakeAgent, Question, idle_notification, message_chunk, mode_select, model_select, on_session, pricing_content,
+    ExtensionMethod, FakeAgent, Question, idle_notification, message_chunk, mode_select, model_select, on_session,
     running_notification, test_connection, texts, user_message,
 };
-use foxfire_core::command::{
-    AgentCommand, Command, CommandResult, GitReviewCommand, PromptRejection, Reply as CallerReply, RequestId,
-    ReviewSource,
-};
+use foxfire_core::command::{AgentCommand, CommandResult, PromptRejection, Reply as CallerReply, RequestId};
 use foxfire_core::composer::attachment::{AttachmentOutcome, PromptAttachment};
-use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{Elicitation, ElicitationAnswer};
 use foxfire_core::session_config_view::LocalConfigOption;
 use foxfire_core::session_core::{
-    Effect, ForegroundOperation, Input, Projection, QueuedPrompt, SessionCore, ViewAction, prompt_suggestion_text,
+    AgentSession, Effect, ForegroundOperation, QueuedPrompt, SessionView, prompt_suggestion_text,
 };
-use foxfire_core::session_model::{SessionSetting, WorkspaceAccess};
-use foxfire_core::testing::TestWorkspace;
-use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
+use foxfire_core::session_model::{SessionSetting, WorkspaceAccess, initial_workspace_status};
+use foxfire_core::testing::{SessionCoreConfigBuilder, TestWorkspace};
 use std::path::{Path, PathBuf};
 use tokio::sync::oneshot;
-
-#[test]
-fn a_view_recovers_missing_edits_without_replaying_local_notices() {
-    let mut view = core();
-    let mut host = Conversation::new("shared");
-    let snapshot = |host: &Conversation| {
-        Input::Projection(Box::new(Projection { snapshot: Some(host.clone()), ..Projection::default() }))
-    };
-    view.on_input(snapshot(&host));
-    view.notify("local");
-    assert!(view.take_effects().is_empty());
-    host.apply_event(&on_session("shared", message_chunk("reply", "one")));
-    let base = (host.id(), host.revision());
-    host.apply_event(&on_session("shared", message_chunk("reply", " two")));
-    view.on_input(Input::Projection(Box::new(Projection {
-        edits: vec![host.patch_since(Some(base))],
-        ..Projection::default()
-    })));
-    assert!(matches!(view.take_effects().as_slice(), [Effect::Dispatch(Command::View(ViewAction::Resync))]));
-    assert_eq!(texts(view.conversation()), ["local"]);
-    view.on_input(snapshot(&host));
-    view.on_input(snapshot(&host));
-    assert_eq!(texts(view.conversation()), ["local", "one two"]);
-    assert!(view.take_effects().is_empty());
-}
 
 #[test]
 fn media_the_agent_cannot_take_gives_the_submission_back() {
@@ -80,13 +49,13 @@ fn attachments_are_prepared_for_where_the_agent_runs() {
         (SessionCoreConfigBuilder::new(), WorkspaceAccess::Local),
         (SessionCoreConfigBuilder::new().remote_workspace(), WorkspaceAccess::Remote),
     ] {
-        let mut core = SessionCore::new(config.build());
+        let mut core = AgentSession::new(config.build());
         let notes = PromptAttachment::new("/workspace/notes.md".into(), Path::new("/workspace"));
 
         core.submit(None, Submission { mentions: vec![notes.clone()], ..Submission::from("read @notes.md") });
 
-        let prepared = core.take_effects().into_iter().find_map(|effect| match effect {
-            Effect::Dispatch(Command::PrepareSubmission { attachments, access }) => Some((attachments, access)),
+        let prepared = core.take_commands().into_iter().find_map(|command| match command {
+            AgentCommand::PrepareSubmission { attachments, access } => Some((attachments, access)),
             _ => None,
         });
         assert_eq!(prepared, Some((vec![notes], expected)));
@@ -100,19 +69,12 @@ fn a_prompt_sends_its_text_before_its_attachments_and_leaves_blank_text_out() {
         [("describe this", vec![ContentBlock::from("describe this"), image()]), (" \n ", vec![image()])]
     {
         let images = acp::PromptCapabilities::new().image(acp::PromptImageCapabilities::new());
-        let mut core = SessionCore::new(SessionCoreConfigBuilder::new().prompt_capabilities(images).build());
+        let mut core = AgentSession::new(SessionCoreConfigBuilder::new().prompt_capabilities(images).build());
         core.submit(None, Submission { media: vec![photo.clone()], ..Submission::from(text) });
 
         deliver(&mut core, prepared(vec![image()]));
 
-        let sent: Vec<_> = agent_commands(&mut core)
-            .into_iter()
-            .filter_map(|command| match command {
-                AgentCommand::Prompt { request, .. } => Some(request.prompt),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(sent, [expected], "{text:?}");
+        assert_eq!(sent_prompts(&mut core), [expected], "{text:?}");
     }
 }
 
@@ -147,7 +109,7 @@ fn a_rejected_prompt_gives_its_submission_back() {
 #[test]
 fn known_skills_are_referenced_before_prompt_text_when_the_agent_takes_skill_references() {
     let takes_skills = acp::PromptCapabilities::new().skill(acp::PromptSkillCapabilities::new());
-    let mut skilled = SessionCore::new(SessionCoreConfigBuilder::new().prompt_capabilities(takes_skills).build());
+    let mut skilled = AgentSession::new(SessionCoreConfigBuilder::new().prompt_capabilities(takes_skills).build());
     let mut plain = core();
     for core in [&mut skilled, &mut plain] {
         receive(core, commands(vec![skill("review"), skill("open-pull-request"), command("compact")]));
@@ -223,7 +185,7 @@ fn the_latest_prompt_suggestions_are_offered_and_one_is_sent_exactly_as_the_agen
 #[test]
 fn a_prompt_interrupted_by_disconnect_is_restored_not_requeued() {
     for config in [SessionCoreConfigBuilder::new(), SessionCoreConfigBuilder::new().without_session_capabilities()] {
-        let mut core = SessionCore::new(config.build());
+        let mut core = AgentSession::new(config.build());
         let id = submit(&mut core, "first");
         deliver(&mut core, answered(id, Err(PromptRejection::Interrupted)));
         assert_eq!(core.queued_prompts(), []);
@@ -281,30 +243,9 @@ fn a_turn_is_announced_only_once_the_prompt_queued_behind_it_finishes_too() {
 }
 
 #[test]
-fn a_loaded_artifact_is_handed_to_whoever_asked_for_it_and_not_kept() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().build());
-    let page = pricing_content(1);
-    let caller = RequestId::next();
-    core.load_artifact(Some(caller), page.id());
-    assert!(matches!(
-        &core.take_effects()[..],
-        [Effect::Dispatch(Command::LoadArtifact { session_id, id })] if session_id == core.session_id() && *id == page.id()
-    ));
-
-    deliver(&mut core, CommandResult::ArtifactLoaded { id: page.id(), result: Ok(page.clone()) });
-    assert!(matches!(
-        &core.take_effects()[..],
-        [Effect::Reply(origin, CallerReply::ArtifactLoaded(loaded))] if *origin == Some(caller) && *loaded == page
-    ));
-    deliver(&mut core, CommandResult::ArtifactLoaded { id: page.id(), result: Ok(page) });
-    assert!(core.take_effects().is_empty());
-    assert_eq!(core.conversation().items(), []);
-}
-
-#[test]
 fn a_new_session_starts_empty_and_keeps_the_previous_selections() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).build());
-    core.notify("old notice");
+    let mut core = AgentSession::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).build());
+    receive(&mut core, on_session("test-session", message_chunk("old", "old message")));
     core.new_session();
     assert_eq!(core.conversation().items(), []);
 
@@ -313,9 +254,9 @@ fn a_new_session_starts_empty_and_keeps_the_previous_selections() {
 
     assert_eq!(core.session_id(), &SessionId::new("fresh"));
     assert!(core.foreground().is_idle());
-    assert!(core.take_effects().iter().any(|effect| matches!(
-        effect,
-        Effect::Dispatch(Command::Agent(AgentCommand::SetConfigOption { request, .. }))
+    assert!(core.take_commands().iter().any(|command| matches!(
+        command,
+        AgentCommand::SetConfigOption { request, .. }
             if request.session_id == SessionId::new("fresh") && request.config_id == acp::SessionConfigId::new("model") && request.value == "slow".into()
     )));
 }
@@ -323,10 +264,10 @@ fn a_new_session_starts_empty_and_keeps_the_previous_selections() {
 #[test]
 fn a_new_session_starts_with_the_previous_selections_when_the_agent_takes_initial_options() {
     let config = SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).session_options().build();
-    let mut core = SessionCore::new(config);
+    let mut core = AgentSession::new(config);
     core.new_session();
 
-    let requested = agent_commands(&mut core).into_iter().find_map(|command| match command {
+    let requested = core.take_commands().into_iter().find_map(|command| match command {
         AgentCommand::NewSession { config_options, .. } => Some(config_options),
         _ => None,
     });
@@ -334,7 +275,8 @@ fn a_new_session_starts_with_the_previous_selections_when_the_agent_takes_initia
 
     let created = NewSessionResponse::new("fresh").config_options(vec![model("slow")]);
     deliver(&mut core, CommandResult::NewSession(Ok(created)));
-    let changes: Vec<_> = agent_commands(&mut core)
+    let changes: Vec<_> = core
+        .take_commands()
         .into_iter()
         .filter(|command| matches!(command, AgentCommand::SetConfigOption { .. }))
         .collect();
@@ -344,8 +286,8 @@ fn a_new_session_starts_with_the_previous_selections_when_the_agent_takes_initia
 #[test]
 fn a_new_session_that_rejoins_the_current_one_keeps_its_replay() {
     for replayed_first in [true, false] {
-        let mut core = SessionCore::new(SessionCoreConfigBuilder::new().build());
-        core.notify("old notice");
+        let mut core = AgentSession::new(SessionCoreConfigBuilder::new().build());
+        receive(&mut core, on_session("test-session", message_chunk("old", "old message")));
         core.new_session();
 
         let replay = on_session("test-session", user_message("replayed", vec!["replayed message".into()]));
@@ -373,12 +315,12 @@ fn resuming_a_session_on_connecting_or_later_replays_its_history_into_an_empty_c
                 if on_connect { ("/saved", Some(SessionId::new("saved"))) } else { ("/workspace", None) };
             let mut live = LiveSession::connect(agent, cwd, request).await.unwrap();
             if !on_connect {
-                live.core.notify("from the old session");
+                receive(&mut live.core, on_session("current", message_chunk("old", "from the old session")));
                 live.core.resume_session(&SessionId::new("saved"), Path::new("/saved"));
             }
             live.run_until(|core| core.foreground().is_idle() && !core.conversation().items().is_empty()).await;
 
-            let created = std::iter::from_fn(|| requests.new_session.try_recv().ok()).count();
+            let created = std::iter::from_fn(|| requests.received::<acp::NewSessionRequest>().try_recv().ok()).count();
             assert_eq!(created, usize::from(!on_connect), "resuming never creates a session");
             assert_eq!(live.core.session_id(), &SessionId::new("saved"));
             assert_eq!(live.core.session().working_dir(), Path::new("/saved"));
@@ -387,57 +329,6 @@ fn resuming_a_session_on_connecting_or_later_replays_its_history_into_an_empty_c
             live.shutdown().await;
         });
     }
-}
-
-#[test]
-fn a_git_review_only_reads_a_shared_working_tree() {
-    let shared = review_source(&SessionCoreConfigBuilder::new().working_dir("/repo"));
-    let remote = review_source(&SessionCoreConfigBuilder::new().remote_workspace());
-
-    assert!(matches!(shared, Some(ReviewSource::Local(path)) if path == Path::new("/repo")));
-    assert!(matches!(remote, Some(ReviewSource::Unavailable(_))));
-}
-
-#[test]
-fn a_git_review_lists_the_files_of_the_repository_it_reads_as_they_change() {
-    run_local(async {
-        let git = FakeGit::new("/repo").with_committed("src/lib.rs", "pub fn a() {}\n").with_untracked("notes.md", "n");
-        let mut live = LiveSession::reviewing(git.clone()).await.unwrap();
-        assert_eq!(live.core.files(), FileListing::Pending);
-
-        live.core.ensure_git_review();
-        live.run_until(|core| core.files() != FileListing::Pending).await;
-
-        let FileListing::Listed(files) = live.core.files() else { panic!("listed: {:?}", live.core.files()) };
-        assert_eq!(files.root, Path::new("/repo"));
-        assert_eq!(files.paths.iter().map(RepoPath::as_str).collect::<Vec<_>>(), ["notes.md", "src/lib.rs"]);
-        let mention = files.attachment(&files.paths[1]);
-        assert_eq!(
-            (mention.path.as_path(), mention.display_name.as_str()),
-            (Path::new("/repo/src/lib.rs"), "src/lib.rs")
-        );
-
-        git.add_file("src/new.rs", "pub fn b() {}\n");
-        live.run_until(|core| matches!(core.files(), FileListing::Listed(files) if files.paths.len() == 3)).await;
-        live.shutdown().await;
-    });
-}
-
-#[test]
-fn files_outside_a_repository_fail_with_the_reason() {
-    run_local(async {
-        let mut live = LiveSession::reviewing(FakeGit::not_a_repository("/repo")).await.unwrap();
-
-        live.core.ensure_git_review();
-        live.run_until(|core| core.files() != FileListing::Pending).await;
-
-        assert!(
-            matches!(live.core.files(), FileListing::Failed(reason) if reason.contains("not inside a Git worktree")),
-            "{:?}",
-            live.core.files()
-        );
-        live.shutdown().await;
-    });
 }
 
 #[test]
@@ -472,30 +363,6 @@ fn a_config_result_for_a_replaced_conversation_is_ignored() {
 }
 
 #[test]
-fn a_stale_acp_request_cannot_change_the_current_agent_session() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).build());
-    core.set_config_option(acp::SetSessionConfigOptionRequest::new("previous", "model", "fast"));
-    assert_eq!(core.session().config_options()[0].current_value(), Some("slow"));
-    assert!(core.take_effects().is_empty());
-}
-
-#[test]
-fn selecting_a_value_announces_the_new_setting_before_asking_the_agent_to_apply_it() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow")]).build());
-
-    core.set_config_option(acp::SetSessionConfigOptionRequest::new(core.session_id().clone(), "model", "fast"));
-
-    assert!(matches!(
-        core.take_effects()[..],
-        [
-            Effect::SessionSettingsChanged(SessionSetting::ConfigOptions),
-            Effect::Dispatch(Command::Agent(AgentCommand::SetConfigOption { .. }))
-        ]
-    ));
-    assert_eq!(core.session().config_options()[0].current_value(), Some("fast"));
-}
-
-#[test]
 fn a_resume_result_for_a_resume_no_longer_under_way_is_ignored() {
     let mut abandoned = core();
     abandoned.resume_session(&SessionId::new("wanted"), Path::new("/workspace"));
@@ -518,13 +385,11 @@ fn a_resume_result_for_a_resume_no_longer_under_way_is_ignored() {
 #[test]
 fn an_agent_config_update_replaces_the_session_selections() {
     let mode = mode_select("plan", &[("plan", "Plan"), ("code", "Code")]);
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow"), mode]).build());
+    let mut core = AgentSession::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow"), mode]).build());
     assert_eq!(selections(&core), [("model", "slow"), ("mode", "plan")]);
 
-    let pending = core.native_update(&mut Vec::new(), Vec::new());
     let update = SessionUpdate::ConfigOptionUpdate(acp::ConfigOptionUpdate::new(vec![model("fast")]));
     receive(&mut core, on_session("test-session", update));
-    core.on_input(pending);
 
     assert_eq!(selections(&core), [("model", "fast")]);
     assert!(matches!(core.take_effects()[..], [Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)]));
@@ -555,22 +420,12 @@ fn an_agent_with_auth_status_reports_who_is_signed_in() {
         let agent = FakeAgent::new("signed-in").auth_status(status.clone());
         let mut live = LiveSession::connect(agent, "/workspace", None).await.unwrap();
 
-        live.core.refresh_auth_status();
+        live.core.fetch_auth_status();
         live.run_until(|core| core.session().auth_status().is_some()).await;
 
         assert_eq!(live.core.session().auth_status(), Some(&status));
         live.shutdown().await;
     });
-}
-
-#[test]
-fn an_agent_without_auth_status_is_not_asked_for_it() {
-    let mut core = core();
-
-    core.refresh_auth_status();
-
-    assert!(core.take_effects().is_empty());
-    assert_eq!(core.session().auth_status(), None);
 }
 
 #[test]
@@ -613,36 +468,16 @@ fn a_question_no_client_can_answer_is_declined_without_asking_the_user() {
 }
 
 #[test]
-fn a_new_question_replaces_the_one_before_and_cancels_it() {
+fn cancelling_the_turn_withdraws_the_question() {
     run_local(async {
         let mut core = core();
-        let first = ask(&mut core).await;
-        let (first_id, _) = core.elicitation().unwrap();
+        let answer = ask(&mut core).await;
 
-        let _second = ask(&mut core).await;
-        core.answer_elicitation(first_id, ElicitationAnswer::Decline);
+        core.cancel();
 
-        assert!(matches!(first.await.unwrap().action, ElicitationAction::Cancel));
-        assert!(core.elicitation().is_some_and(|(id, _)| id != first_id), "a late answer leaves the new question");
+        assert!(core.elicitation().is_none());
+        assert!(matches!(answer.await.unwrap().action, ElicitationAction::Cancel));
     });
-}
-
-#[test]
-fn cancelling_the_turn_or_losing_the_connection_withdraws_the_question() {
-    let cancel: fn(&mut SessionCore) =
-        |core| core.cancel(acp::CancelSessionNotification::new(core.session_id().clone()));
-    for withdraw in [cancel, |core| receive(core, AcpEvent::ConnectionClosed)] {
-        run_local(async {
-            let mut core = core();
-            let answer = ask(&mut core).await;
-
-            withdraw(&mut core);
-
-            assert!(core.elicitation().is_none());
-            assert!(core.take_effects().iter().any(|effect| matches!(effect, Effect::ElicitationDismissed)));
-            assert!(matches!(answer.await.unwrap().action, ElicitationAction::Cancel));
-        });
-    }
 }
 
 #[test]
@@ -691,39 +526,48 @@ fn a_question_the_agent_withdraws_stops_waiting_for_the_user() -> Result<(), Tes
         let option = acp::PermissionOption::new("allow", "Allow", acp::PermissionOptionKind::AllowOnce);
         let _answer = requests.turns.ask(acp::RequestPermissionRequest::new("child", "Continue?", vec![option]));
         live.run_until(|core| matches!(core.elicitation(), Some((_, Elicitation::Permission { title, .. })) if title == "Continue?")).await;
-        assert_eq!(live.core.questions().map(|(_, source, _)| source).collect::<Vec<_>>(), [Some("child")]);
+        let sources = live.core.questions().map(|(_, source, _)| source).collect::<Vec<_>>();
+        assert_eq!(sources, [Some("asking"), Some("child")]);
 
         requests.turns.withdraw();
 
-        live.run_until(|core| core.elicitation().is_none()).await;
+        live.run_until(|core| core.questions().len() == 1).await;
+        assert_eq!(live.core.questions().next().and_then(|(_, source, _)| source), Some("asking"));
         live.shutdown().await;
         Ok(())
     })
 }
 
 #[test]
-fn workspace_status_reads_the_branch_from_the_local_checkout() {
+fn views_learn_the_branch_of_the_local_checkout_the_session_works_in() {
     run_local(async {
         let repo = TestWorkspace::new().file("README.md", "hi").git_init();
         repo.commit("first");
         let (agent, mut requests) = FakeAgent::new("plain").capture();
         let mut live = LiveSession::connect(agent, repo.root(), None).await.unwrap();
+        let unread = initial_workspace_status(repo.root());
+        let mut view = SessionView::new(SessionCoreConfigBuilder::new().workspace_status(unread).build());
 
         live.core.refresh_workspace_status();
-        live.run_until(|core| core.session().workspace_status().git_ref.is_some()).await;
+        while view.session().workspace_status().git_ref.is_none() {
+            live.dispatch();
+            let input = live.runtime.next().await;
+            live.receive(input);
+            view.on_input(live.core.native_update(&mut Vec::new(), Vec::new()));
+        }
 
-        assert_eq!(live.core.session().workspace_status().git_ref.as_deref(), Some("main"));
-        assert!(requests.extensions.try_recv().is_err(), "no Aether extension is asked for");
+        assert_eq!(view.session().working_dir(), repo.root());
+        assert_eq!(view.session().workspace_status().git_ref.as_deref(), Some("main"));
+        assert!(requests.received::<ExtensionMethod>().try_recv().is_err(), "no Aether extension is asked for");
         live.shutdown().await;
     });
 }
 
 #[test]
 fn remote_workspace_status_never_reads_a_local_checkout_or_queries_the_agent() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().remote_workspace().build());
-    core.take_effects();
+    let mut core = AgentSession::new(SessionCoreConfigBuilder::new().remote_workspace().build());
     core.refresh_workspace_status();
-    assert!(core.take_effects().is_empty());
+    assert!(core.take_commands().is_empty());
 }
 
 #[test]
@@ -732,36 +576,36 @@ fn a_workspace_move_cannot_start_while_a_prompt_runs_or_another_move_is_under_wa
     submit(&mut running, "hello");
     let mut listing = workspace_core();
     listing.begin_workspace_move();
-    assert_eq!(agent_commands(&mut listing).len(), 1);
+    assert_eq!(listing.take_commands().len(), 1);
 
     for mut core in [running, listing] {
         let before = format!("{:?}", core.foreground());
 
         core.begin_workspace_move();
 
-        assert_eq!(agent_commands(&mut core).len(), 0, "no second listing is asked for");
+        assert_eq!(core.take_commands().len(), 0, "no second listing is asked for");
         assert_eq!(format!("{:?}", core.foreground()), before);
         assert_eq!(
             notices(&core, NoticeLevel::Info),
-            ["Cannot move workspace while a prompt is running or another move is in progress"]
+            ["Cannot move workspace while a prompt or session transition is in progress"]
         );
     }
 }
 
 #[test]
 fn a_failed_session_transition_reports_why_and_leaves_the_session_usable() {
-    type Start = fn(&mut SessionCore);
+    type Start = fn(&mut AgentSession);
     type Failure = fn() -> CommandResult;
     let cases: [(Start, Failure, &str); 6] = [
-        (SessionCore::new_session, || CommandResult::NewSession(Err(offline())), "Failed to create new session"),
-        (SessionCore::list_sessions, || CommandResult::SessionsListed(Err(offline())), "Failed to list sessions"),
+        (AgentSession::new_session, || CommandResult::NewSession(Err(offline())), "Failed to create new session"),
+        (AgentSession::list_sessions, || CommandResult::SessionsListed(Err(offline())), "Failed to list sessions"),
         (
             |core| core.resume_session(&SessionId::new("saved"), Path::new("/saved")),
             || CommandResult::ResumeSession { session_id: SessionId::new("saved"), result: Err(offline()) },
             "Failed to resume session",
         ),
         (
-            SessionCore::begin_workspace_move,
+            AgentSession::begin_workspace_move,
             || CommandResult::WorkspacesListed(Err(offline())),
             "Failed to list workspaces",
         ),
@@ -787,23 +631,22 @@ fn a_failed_session_transition_reports_why_and_leaves_the_session_usable() {
 #[test]
 fn a_moved_session_reloads_in_its_new_workspace_before_it_takes_new_work() {
     let mut core = workspace_core();
-    core.notify("from before the move");
+    receive(&mut core, on_session("test-session", message_chunk("old", "from before the move")));
 
     move_to(&mut core, "/other");
 
     assert!(matches!(core.foreground(), ForegroundOperation::ResumingSession { moved: true, .. }));
     assert_eq!(core.session().working_dir(), Path::new("/other"));
     assert_eq!(core.conversation().items(), [], "the old transcript is replaced by the replay");
-    assert!(agent_commands(&mut core).iter().any(|command| matches!(
+    assert!(core.take_commands().iter().any(|command| matches!(
         command,
         AgentCommand::ResumeSession { session_id, cwd } if session_id.0.as_ref() == "test-session" && cwd == Path::new("/other")
     )));
 
     core.new_session();
     core.submit(None, Submission::from("too early"));
-    let effects = core.take_effects();
-    assert!(!effects.iter().any(|effect| matches!(effect, Effect::Dispatch(Command::Agent(_)))));
-    assert!(effects.iter().any(|effect| matches!(effect, Effect::Reply(None, CallerReply::SubmissionRestored(_)))));
+    assert!(core.take_commands().is_empty());
+    assert_eq!(restored(&mut core), Some(Submission::from("too early")));
 
     receive(&mut core, on_session("test-session", user_message("replayed", vec!["replayed message".into()])));
     let result = Ok(acp::ResumeSessionResponse::new());
@@ -820,39 +663,27 @@ fn a_moved_session_reloads_in_its_new_workspace_before_it_takes_new_work() {
     assert_eq!(core.conversation().items(), [], "resuming elsewhere leaves the move behind");
 }
 
-#[test]
-fn losing_the_connection_ends_a_workspace_pick() {
-    let mut core = workspace_core();
-    core.begin_workspace_move();
-    deliver(&mut core, CommandResult::WorkspacesListed(Ok(WorkspaceListResponse { workspaces: other_workspace() })));
-    assert!(matches!(core.foreground(), ForegroundOperation::PickingWorkspace));
-
-    receive(&mut core, AcpEvent::ConnectionClosed);
-
-    assert!(core.foreground().is_idle());
-}
-
 #[derive(Debug, Clone)]
 enum Reply {
     Idle(StopReason),
     Answered(Result<(), PromptRejection>),
 }
 
-fn core() -> SessionCore {
-    SessionCore::new(SessionCoreConfigBuilder::new().build())
+fn core() -> AgentSession {
+    AgentSession::new(SessionCoreConfigBuilder::new().build())
 }
 
-fn workspace_core() -> SessionCore {
-    SessionCore::new(SessionCoreConfigBuilder::new().workspace_move().build())
+fn workspace_core() -> AgentSession {
+    AgentSession::new(SessionCoreConfigBuilder::new().workspace_move().build())
 }
 
-fn pick_other_workspace(core: &mut SessionCore) {
+fn pick_other_workspace(core: &mut AgentSession) {
     core.begin_workspace_move();
     deliver(core, CommandResult::WorkspacesListed(Ok(WorkspaceListResponse { workspaces: other_workspace() })));
     core.move_workspace(WorkspaceMoveTarget::Existing { path: "/other".into() });
 }
 
-fn move_to(core: &mut SessionCore, new_cwd: &str) {
+fn move_to(core: &mut AgentSession, new_cwd: &str) {
     pick_other_workspace(core);
     deliver(core, CommandResult::WorkspaceMoved(Ok(WorkspaceMoveResponse { new_cwd: PathBuf::from(new_cwd) })));
 }
@@ -864,27 +695,17 @@ fn other_workspace() -> Vec<WorkspaceEntry> {
     ]
 }
 
-fn agent_commands(core: &mut SessionCore) -> Vec<AgentCommand> {
-    core.take_effects()
-        .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Dispatch(Command::Agent(command)) => Some(command),
-            _ => None,
-        })
-        .collect()
-}
-
 fn answered(request_id: RequestId, result: Result<(), PromptRejection>) -> CommandResult {
     CommandResult::Prompt { request_id, result }
 }
 
-fn submit(core: &mut SessionCore, text: &str) -> RequestId {
+fn submit(core: &mut AgentSession, text: &str) -> RequestId {
     core.submit(None, Submission::from(text));
     let prompts: Vec<_> = core
-        .take_effects()
+        .take_commands()
         .into_iter()
-        .filter_map(|effect| match effect {
-            Effect::Dispatch(Command::Agent(AgentCommand::Prompt { request_id, request }))
+        .filter_map(|command| match command {
+            AgentCommand::Prompt { request_id, request }
                 if matches!(request.prompt.first(), Some(ContentBlock::Text(sent)) if sent.text == text) =>
             {
                 Some(request_id)
@@ -896,13 +717,13 @@ fn submit(core: &mut SessionCore, text: &str) -> RequestId {
     request_id
 }
 
-fn started_turn(core: &mut SessionCore, text: &str) -> RequestId {
+fn started_turn(core: &mut AgentSession, text: &str) -> RequestId {
     let request_id = submit(core, text);
     receive(core, running_notification("test-session"));
     request_id
 }
 
-fn reply(core: &mut SessionCore, request_id: RequestId, replies: impl IntoIterator<Item = Reply>) -> usize {
+fn reply(core: &mut AgentSession, request_id: RequestId, replies: impl IntoIterator<Item = Reply>) -> usize {
     for reply in replies {
         match reply {
             Reply::Idle(stop_reason) => receive(core, idle_notification("test-session", Some(stop_reason))),
@@ -931,8 +752,8 @@ fn command(name: &str) -> acp::AvailableCommand {
     acp::AvailableCommand::Command(acp::Command::new(name, "a command"))
 }
 
-fn sent_prompts(core: &mut SessionCore) -> Vec<Vec<ContentBlock>> {
-    agent_commands(core)
+fn sent_prompts(core: &mut AgentSession) -> Vec<Vec<ContentBlock>> {
+    core.take_commands()
         .into_iter()
         .filter_map(|command| match command {
             AgentCommand::Prompt { request, .. } => Some(request.prompt),
@@ -945,7 +766,7 @@ fn texts_of(prompts: &[QueuedPrompt]) -> Vec<&str> {
     prompts.iter().map(|prompt| prompt.submission.text.as_str()).collect()
 }
 
-fn restored(core: &mut SessionCore) -> Option<Submission> {
+fn restored(core: &mut AgentSession) -> Option<Submission> {
     core.take_effects().into_iter().find_map(|effect| match effect {
         Effect::Reply(_, CallerReply::SubmissionRestored(submission)) => Some(submission),
         _ => None,
@@ -964,21 +785,12 @@ fn model(current: &str) -> SessionConfigOption {
     model_select(current, &[("fast", "Fast"), ("slow", "Slow")])
 }
 
-fn selections(core: &SessionCore) -> Vec<(&str, &str)> {
+fn selections(core: &AgentSession) -> Vec<(&str, &str)> {
     core.session()
         .config_options()
         .iter()
         .filter_map(|option| Some((option.id.as_str(), option.current_value()?)))
         .collect()
-}
-
-fn review_source(config: &SessionCoreConfigBuilder) -> Option<ReviewSource> {
-    let mut core = SessionCore::new(config.build());
-    core.open_git_review();
-    core.take_effects().into_iter().find_map(|effect| match effect {
-        Effect::Dispatch(Command::GitReview(GitReviewCommand::Open(source))) => Some(source),
-        _ => None,
-    })
 }
 
 async fn asked_permission() -> LiveSession {
@@ -998,14 +810,13 @@ async fn turn_answer(live: &mut LiveSession) -> String {
     texts(live.core.conversation()).pop().unwrap_or_default()
 }
 
-async fn ask(core: &mut SessionCore) -> oneshot::Receiver<CreateElicitationResponse> {
+async fn ask(core: &mut AgentSession) -> oneshot::Receiver<CreateElicitationResponse> {
     let params = CreateElicitationRequest::new(
         ElicitationFormMode::new(ElicitationSessionScope::new("test-session"), ElicitationSchema::new()),
         "Continue?",
     );
     let (event, answer) = elicitation_event(params).await;
     receive(core, event);
-    assert!(core.take_effects().iter().any(|effect| matches!(effect, Effect::ElicitationRequested)));
     answer
 }
 

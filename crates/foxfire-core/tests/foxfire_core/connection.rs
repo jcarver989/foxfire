@@ -2,20 +2,21 @@ use crate::support::{LiveSession, client_info, next_result, run_local};
 use agent_client_protocol::Error;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::schema::{
-    AgentCapabilities, AuthMethod, AuthMethodAgent, AuthMethodId, CancelSessionNotification, ContentBlock,
-    ContentChunk, IdempotencyKey, Implementation, NewSessionResponse, PromptCapabilities, PromptImageCapabilities,
-    PromptRequest, PromptResponse, ReplayFrom, ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities,
-    SessionConfigId, SessionConfigOption, SessionConfigOptionValue, SessionId, SessionUpdate,
-    SetSessionConfigOptionRequest, StopReason, TextContent, UpdateSessionNotification,
+    AgentCapabilities, AuthMethod, AuthMethodAgent, AuthMethodId, CancelSessionNotification, CloseSessionRequest,
+    ContentBlock, ContentChunk, IdempotencyKey, Implementation, InitializeRequest, LoginAuthRequest, NewSessionRequest,
+    NewSessionResponse, PromptCapabilities, PromptImageCapabilities, PromptRequest, PromptResponse, ReplayFrom,
+    ResumeSessionRequest, ResumeSessionResponse, SessionCapabilities, SessionConfigId, SessionConfigOption,
+    SessionConfigOptionValue, SessionId, SessionUpdate, SetSessionConfigOptionRequest, StopReason, TextContent,
+    UpdateSessionNotification,
 };
 use foxfire_acp::aether::AetherCapabilities;
 use foxfire_acp::client::{AcpClientError, AcpEvent};
 use foxfire_acp::conversation::Conversation;
 use foxfire_acp::testing::{
-    FakeAgent, FakeAgentRequests, idle_notification, model_select, running_notification, texts, v1_agent,
+    ExtensionMethod, FakeAgent, FakeAgentRequests, idle_notification, model_select, running_notification, texts,
+    v1_agent,
 };
-use foxfire_core::command::RequestId;
-use foxfire_core::command::{AgentCommand, Command, CommandResult, PromptRejection, Reply};
+use foxfire_core::command::{AgentCommand, CommandResult, PromptRejection, RequestId};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::connection::Connection;
 use foxfire_core::connection::ConnectionError;
@@ -30,7 +31,7 @@ fn connection_negotiates_v2_and_projects_optional_capabilities() {
     run_local(async {
         let image = SessionCapabilities::new().prompt(PromptCapabilities::new().image(PromptImageCapabilities::new()));
         let (config, mut runtime, mut peer) = connect(Some(image)).await;
-        let initialize = peer.initialize.recv().await.unwrap();
+        let initialize = peer.received::<InitializeRequest>().recv().await.unwrap();
         assert_eq!(initialize.protocol_version, ProtocolVersion::V2);
         assert_eq!(initialize.info, client_info());
         let elicitation = initialize.capabilities.elicitation.unwrap();
@@ -69,12 +70,12 @@ fn a_session_config_builders_agent_advertises_the_capabilities_its_config_has() 
 fn runtime_login_and_config_requests_use_v2_payloads() {
     run_local(async {
         let (config, mut runtime, mut peer) = connect(None).await;
-        runtime.dispatch(Command::Agent(AgentCommand::Authenticate { method_id: "provider".into() }));
+        runtime.dispatch(AgentCommand::Authenticate { method_id: "provider".into() });
         assert!(matches!(
             next_result(&mut runtime).await,
-            CommandResult::Reply(None, Reply::AuthenticationCompleted { method_id, result: Ok(_) }) if method_id == "provider"
+            CommandResult::AuthenticationCompleted { method_id, result: Ok(_) } if method_id == "provider"
         ));
-        assert_eq!(peer.login.recv().await.unwrap().method_id, AuthMethodId::new("provider"));
+        assert_eq!(peer.received::<LoginAuthRequest>().recv().await.unwrap().method_id, AuthMethodId::new("provider"));
 
         let session_id = config.session_response.session_id;
         let conversation_id = Conversation::new(session_id.clone()).id();
@@ -82,12 +83,12 @@ fn runtime_login_and_config_requests_use_v2_payloads() {
             (SessionConfigOptionValue::from("fast"), serde_json::json!({"type": "id", "value": "fast"})),
             (SessionConfigOptionValue::from(true), serde_json::json!({"type": "boolean", "value": true})),
         ] {
-            runtime.dispatch(Command::Agent(AgentCommand::SetConfigOption {
+            runtime.dispatch(AgentCommand::SetConfigOption {
                 conversation_id,
                 request: SetSessionConfigOptionRequest::new(session_id.clone(), "setting", value),
-            }));
+            });
             assert!(matches!(next_result(&mut runtime).await, CommandResult::ConfigOptionsUpdated { .. }));
-            let request = peer.config.recv().await.unwrap();
+            let request = peer.received::<SetSessionConfigOptionRequest>().recv().await.unwrap();
             let wire = serde_json::to_value(request).unwrap();
             assert_eq!(wire["configId"], "setting");
             assert_eq!(wire["type"], expected["type"]);
@@ -147,8 +148,8 @@ fn refused_resume_does_not_start_a_new_conversation() -> Result<(), ConnectionEr
         let (result, refused) = tokio::join!(open, refuse);
         assert!(refused.is_ok());
         assert!(matches!(result, Err(ConnectionError::Acp(AcpClientError::Protocol(_)))));
-        assert!(requests.new_session.try_recv().is_err());
-        assert!(requests.extensions.try_recv().is_err());
+        assert!(requests.received::<NewSessionRequest>().try_recv().is_err());
+        assert!(requests.received::<ExtensionMethod>().try_recv().is_err());
         Ok(())
     })
 }
@@ -181,7 +182,7 @@ fn explicit_resume_queues_replay_before_the_session_opens() {
             let session = startup.await.unwrap().unwrap();
             assert_eq!(session.workspace_access(), WorkspaceAccess::Remote);
             let mut live = LiveSession::start(session);
-            assert!(requests.new_session.try_recv().is_err());
+            assert!(requests.received::<NewSessionRequest>().try_recv().is_err());
             assert_eq!(live.core.session_id(), &SessionId::new(selected));
             assert_eq!(live.core.session().working_dir(), Path::new(cwd));
             live.run_until(|core| !core.conversation().items().is_empty()).await;
@@ -207,9 +208,12 @@ fn a_prompt_the_agent_accepted_runs_until_its_turn_goes_idle() {
             assert!(live.core.waiting_for_response(), "acceptance is not completion");
 
             if cancel {
-                live.core.cancel(CancelSessionNotification::new(live.core.session_id().clone()));
+                live.core.cancel();
                 live.run_until(|_| true).await;
-                assert_eq!(requests.cancel.recv().await.unwrap().session_id, SessionId::new("new"));
+                assert_eq!(
+                    requests.received::<CancelSessionNotification>().recv().await.unwrap().session_id,
+                    SessionId::new("new")
+                );
                 assert!(live.core.waiting_for_response(), "cancel is not completion");
             }
             requests.turns.reply("response");
@@ -249,7 +253,7 @@ fn shutting_down_ends_the_connection_without_cancelling_or_closing_the_session()
         let mut live = LiveSession::connect(agent, "/", None).await.unwrap();
         live.core.submit(None, Submission::from("keep running"));
         live.run_until(|core| !core.queued_prompts().is_empty()).await;
-        requests.prompt.recv().await.unwrap();
+        requests.received::<PromptRequest>().recv().await.unwrap();
 
         live.runtime.shutdown().await;
 
@@ -258,8 +262,14 @@ fn shutting_down_ends_the_connection_without_cancelling_or_closing_the_session()
                 .any(|event| matches!(event, AcpEvent::ConnectionClosed)),
             "shutting down joins the agent connection"
         );
-        assert!(requests.cancel.try_recv().is_err(), "shutting down is not cancelling");
-        assert!(requests.close_session.try_recv().is_err(), "shutting down is not closing the session");
+        assert!(
+            requests.received::<CancelSessionNotification>().try_recv().is_err(),
+            "shutting down is not cancelling"
+        );
+        assert!(
+            requests.received::<CloseSessionRequest>().try_recv().is_err(),
+            "shutting down is not closing the session"
+        );
     });
 }
 
@@ -289,7 +299,10 @@ fn signing_in_before_opening_starts_a_session() -> Result<(), ConnectionError> {
         let session = connection.sign_in(AuthMethodId::new("google")).await?.open(None, PathBuf::from(".")).await?;
 
         assert_eq!(session.session_id(), &SessionId::new("new"));
-        assert_eq!(requests.login.recv().await.map(|login| login.method_id), Some(AuthMethodId::new("google")));
+        assert_eq!(
+            requests.received::<LoginAuthRequest>().recv().await.map(|login| login.method_id),
+            Some(AuthMethodId::new("google"))
+        );
         Ok(())
     })
 }
@@ -309,11 +322,11 @@ fn a_connection_to_an_agent_that_speaks_only_v1_opens_a_v2_session() -> Result<(
     })
 }
 
-fn prompt(request_id: RequestId, text: &str, idempotency_key: IdempotencyKey) -> Command {
-    Command::Agent(AgentCommand::Prompt {
+fn prompt(request_id: RequestId, text: &str, idempotency_key: IdempotencyKey) -> AgentCommand {
+    AgentCommand::Prompt {
         request_id,
         request: PromptRequest::new("new", vec![ContentBlock::from(text)]).idempotency_key(idempotency_key),
-    })
+    }
 }
 
 async fn connect(capabilities: Option<SessionCapabilities>) -> (SessionCoreConfig, SessionRuntime, FakeAgentRequests) {
@@ -326,7 +339,7 @@ async fn connect(capabilities: Option<SessionCapabilities>) -> (SessionCoreConfi
         .capture();
     let connection = Connection::connect_to(client_info(), agent.serve()).await.unwrap();
     let (config, runtime) = connection.open(None, PathBuf::from("/workspace")).await.unwrap().into_core();
-    let created = requests.new_session.recv().await.unwrap();
+    let created = requests.received::<NewSessionRequest>().recv().await.unwrap();
     assert_eq!(created.cwd.0, PathBuf::from("/workspace"));
     assert_eq!(created.mcp_servers.len(), 0);
     (config, runtime, requests)

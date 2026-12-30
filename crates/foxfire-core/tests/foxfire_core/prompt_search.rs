@@ -1,16 +1,14 @@
-use crate::support::deliver;
 use agent_client_protocol::Error;
 use foxfire_acp::aether::PromptSearchResponse;
 use foxfire_acp::client::AcpClientError;
 use foxfire_acp::testing::{prompt_search_hit, prompt_search_response};
-use foxfire_core::command::{AgentCommand, Command, CommandResult};
 use foxfire_core::composer::prompt_search::PromptSearchStatus;
-use foxfire_core::session_core::{Effect, SessionCore};
+use foxfire_core::session_core::{Effect, Intent, SessionView, ViewInput};
 use foxfire_core::testing::SessionCoreConfigBuilder;
 
 #[test]
 fn a_query_is_sent_to_the_agent_and_waits_for_its_answer() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().prompt_search().build());
+    let mut core = SessionView::new(SessionCoreConfigBuilder::new().prompt_search().build());
 
     core.search_prompts("fix build");
 
@@ -21,7 +19,7 @@ fn a_query_is_sent_to_the_agent_and_waits_for_its_answer() {
 
 #[test]
 fn a_blank_query_is_not_sent_and_has_no_results() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().prompt_search().build());
+    let mut core = SessionView::new(SessionCoreConfigBuilder::new().prompt_search().build());
     core.search_prompts("fix");
     answer(&mut core, "fix", Ok(response("fix", &["fix it"])));
     core.take_effects();
@@ -35,7 +33,7 @@ fn a_blank_query_is_not_sent_and_has_no_results() {
 
 #[test]
 fn an_answer_to_a_query_edited_away_from_is_dropped() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().prompt_search().build());
+    let mut core = SessionView::new(SessionCoreConfigBuilder::new().prompt_search().build());
     core.search_prompts("fi");
     core.search_prompts("fix");
     core.take_effects();
@@ -51,7 +49,7 @@ fn an_answer_to_a_query_edited_away_from_is_dropped() {
 
 #[test]
 fn a_failed_search_for_the_query_drops_the_results_it_replaces() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().prompt_search().build());
+    let mut core = SessionView::new(SessionCoreConfigBuilder::new().prompt_search().build());
     core.search_prompts("fix");
     answer(&mut core, "fix", Ok(response("fix", &["fix it"])));
     core.search_prompts("fixe");
@@ -64,25 +62,25 @@ fn a_failed_search_for_the_query_drops_the_results_it_replaces() {
     assert!(matches!(core.prompt_search().status(), PromptSearchStatus::Failed(_)));
 }
 
-fn answer(core: &mut SessionCore, query: &str, result: Result<PromptSearchResponse, AcpClientError>) {
-    deliver(core, CommandResult::PromptSearchResults { query: query.to_owned(), result });
+fn answer(core: &mut SessionView, query: &str, result: Result<PromptSearchResponse, AcpClientError>) {
+    core.on_input(ViewInput::PromptSearch { query: query.to_owned(), result });
 }
 
-fn searched(core: &mut SessionCore) -> Vec<String> {
+fn searched(core: &mut SessionView) -> Vec<String> {
     core.take_effects()
         .into_iter()
         .filter_map(|effect| match effect {
-            Effect::Dispatch(Command::Agent(AgentCommand::SearchPrompts(params))) => Some(params.query),
+            Effect::Dispatch(Intent::SearchPrompts(params)) => Some(params.query),
             _ => None,
         })
         .collect()
 }
 
-fn updated(core: &mut SessionCore) -> bool {
+fn updated(core: &mut SessionView) -> bool {
     core.take_effects().iter().any(|effect| matches!(effect, Effect::PromptSearchUpdated))
 }
 
-fn prompts(core: &SessionCore) -> Vec<&str> {
+fn prompts(core: &SessionView) -> Vec<&str> {
     core.prompt_search().results().iter().map(|result| result.prompt.as_str()).collect()
 }
 
