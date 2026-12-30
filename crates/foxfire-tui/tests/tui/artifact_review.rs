@@ -1,8 +1,9 @@
 use super::support::*;
 use crossterm::event::KeyEventKind;
+use serde_json::json;
 
 #[test]
-fn code_line_comments_preserve_source_context() {
+fn code_line_comments_preserve_source_context() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     let response = open_plan_review(&mut ui, "# Plan\n\n```rust\nfn first() {}\nfn last() {}\n```\n");
 
@@ -14,9 +15,10 @@ fn code_line_comments_preserve_source_context() {
 
     let content = accepted_content(&ui.answer_to(response));
     assert_eq!(content["decision"], "feedback");
-    let feedback = content["feedback"].as_str().unwrap();
+    let feedback = content["feedback"].as_str().ok_or("feedback text")?;
     assert!(feedback.contains("Rename this function"), "{feedback}");
     assert!(feedback.contains("fn last()"), "{feedback}");
+    Ok(())
 }
 
 #[test]
@@ -29,13 +31,13 @@ fn approving_without_comments_asks_for_confirmation_then_closes_the_review() {
     ui.assert_viewport_contains("Approve and continue");
     ui.key(key(KeyCode::Enter));
 
-    assert_eq!(accepted_content(&ui.answer_to(response)), serde_json::json!({"decision": "approved"}));
+    assert_eq!(accepted_content(&ui.answer_to(response)), json!({"decision": "approved"}));
     assert!(!ui.app().full_screen_active());
     ui.assert_viewport_contains("Artifact approved");
 }
 
 #[test]
-fn confirmation_escape_returns_to_review_without_answering() {
+fn confirmation_escape_returns_to_review_without_answering() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     let response = open_plan_review(&mut ui, "# Plan\n\nbody");
 
@@ -49,7 +51,8 @@ fn confirmation_escape_returns_to_review_without_answering() {
 
     let content = accepted_content(&ui.answer_to(response));
     assert_eq!(content["decision"], "feedback");
-    assert!(content["feedback"].as_str().unwrap().contains("Add tests"));
+    assert!(content["feedback"].as_str().ok_or("feedback text")?.contains("Add tests"));
+    Ok(())
 }
 
 #[test]
@@ -67,7 +70,7 @@ fn draft_and_help_escape_do_not_cancel_review() {
     ui.key(key(KeyCode::Char('r')));
     ui.key(key(KeyCode::Enter));
 
-    assert_eq!(accepted_content(&ui.answer_to(response)), serde_json::json!({"decision": "approved"}));
+    assert_eq!(accepted_content(&ui.answer_to(response)), json!({"decision": "approved"}));
 }
 
 #[test]
@@ -110,18 +113,19 @@ fn confirmation_ignores_modified_and_widget_keys() {
     assert!(ui.app().full_screen_active(), "only a plain Enter confirms");
     ui.key(key(KeyCode::Enter));
 
-    assert_eq!(accepted_content(&ui.answer_to(response)), serde_json::json!({"decision": "approved"}));
+    assert_eq!(accepted_content(&ui.answer_to(response)), json!({"decision": "approved"}));
 }
 
 #[test]
-fn closing_the_app_during_confirmation_cancels_the_review() {
+fn closing_the_app_during_confirmation_cancels_the_review() -> serde_json::Result<()> {
     let mut ui = TestUi::new();
     let response = open_plan_review(&mut ui, "# Plan");
     ui.key(key(KeyCode::Char('r')));
 
     let answer = ui.quit_answering(response);
 
-    assert_eq!(serde_json::to_value(answer).unwrap()["action"], "cancel");
+    assert_eq!(serde_json::to_value(answer)?["action"], "cancel");
+    Ok(())
 }
 
 fn open_plan_review(ui: &mut TestUi, markdown: &str) -> ElicitationReply {

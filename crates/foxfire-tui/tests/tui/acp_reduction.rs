@@ -1,5 +1,6 @@
 use super::support::*;
 use foxfire_acp::testing::{idle_notification, running_notification};
+use serde_json::json;
 
 #[test]
 fn user_ack_and_idle_preserve_one_foreground_turn() {
@@ -21,7 +22,7 @@ fn user_ack_and_idle_preserve_one_foreground_turn() {
 }
 
 #[test]
-fn requires_action_and_unknown_updates_preserve_the_turn() {
+fn requires_action_and_unknown_updates_preserve_the_turn() -> serde_json::Result<()> {
     let mut ui = TestUi::with_dimensions(80, 20);
     ui.submit("question");
     ui.acp_event(session_update(acp::SessionUpdate::StateUpdate(acp::StateUpdate::RequiresAction(
@@ -29,17 +30,18 @@ fn requires_action_and_unknown_updates_preserve_the_turn() {
     ))));
     ui.assert_viewport_contains("Waiting for action");
     for value in [
-        serde_json::json!({"sessionUpdate":"future_update", "field":true}),
-        serde_json::json!({"sessionUpdate":"state_update", "state":"future_state"}),
-        serde_json::json!({"sessionUpdate":"terminal_update", "terminalId":"terminal"}),
-        serde_json::json!({"sessionUpdate":"terminal_output_chunk", "terminalId":"terminal", "data":"ignored"}),
+        json!({"sessionUpdate":"future_update", "field":true}),
+        json!({"sessionUpdate":"state_update", "state":"future_state"}),
+        json!({"sessionUpdate":"terminal_update", "terminalId":"terminal"}),
+        json!({"sessionUpdate":"terminal_output_chunk", "terminalId":"terminal", "data":"ignored"}),
     ] {
-        ui.acp_event(update(value));
+        ui.acp_event(session_update(serde_json::from_value(value)?));
     }
     assert!(ui.app().core().waiting_for_response());
     ui.complete_prompt(acp::StopReason::Cancelled);
     assert!(!ui.app().core().waiting_for_response());
     assert!(!ui.app().progress_indicator().is_active());
+    Ok(())
 }
 
 #[test]
@@ -68,8 +70,4 @@ fn repeated_resume_replaces_history_without_adopting_a_live_echo() {
         ui.assert_conversation_contains("saved answer");
         ui.assert_conversation_not_contains("old prompt");
     }
-}
-
-fn update(value: serde_json::Value) -> AcpEvent {
-    session_update(serde_json::from_value(value).unwrap())
 }

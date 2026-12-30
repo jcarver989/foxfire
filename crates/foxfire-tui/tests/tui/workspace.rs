@@ -127,7 +127,7 @@ fn workspace_picker_enter_selects_create_new_and_shows_naming_mode() {
 }
 
 #[test]
-fn workspace_name_prompt_owns_the_terminal_cursor() {
+fn workspace_name_prompt_owns_the_terminal_cursor() -> Result<(), &'static str> {
     let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
     open_workspace_picker(&mut ui, vec![workspace_entry("/home/user/code/current", true)]);
     ui.key(key(KeyCode::Enter));
@@ -136,15 +136,14 @@ fn workspace_name_prompt_owns_the_terminal_cursor() {
     ui.draw();
 
     let buffer = ui.backend().buffer();
-    let row = row_containing(buffer, "Name: proj").expect("name prompt");
-    let text = row_text(buffer, row);
-    let column = text[..text.find("Name: proj").unwrap()].width() + "Name: proj".width();
+    let prompt = position_of(buffer, "Name: proj").ok_or("name prompt")?;
     assert!(ui.backend().cursor_visible(), "the name prompt owns the cursor");
-    assert_eq!(ui.backend().cursor_position(), Position::new(u16::try_from(column).unwrap(), row));
+    assert_eq!(ui.backend().cursor_position(), Position::new(prompt.x + 10, prompt.y));
+    Ok(())
 }
 
 #[test]
-fn workspace_name_scrolls_unicode_text_and_keeps_cursor_visible() {
+fn workspace_name_scrolls_unicode_text_and_keeps_cursor_visible() -> Result<(), &'static str> {
     let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).dimensions(24, 20).build();
     open_workspace_picker(&mut ui, vec![workspace_entry("/workspace/current", true)]);
     ui.key(key(KeyCode::Enter));
@@ -152,22 +151,20 @@ fn workspace_name_scrolls_unicode_text_and_keeps_cursor_visible() {
     ui.draw();
 
     let buffer = ui.backend().buffer();
-    let row = row_containing(buffer, "Name:").expect("name prompt");
+    let row = row_containing(buffer, "Name:").ok_or("name prompt")?;
     let text = row_text(buffer, row);
-    assert!(text.contains("xyz"), "{text}");
     assert!(!text.contains("a界"), "the input should scroll: {text}");
-    let column = text[..text.find("xyz").unwrap()].width() + 3;
+    let end = position_of(buffer, "xyz").ok_or("the end of the name")?;
     assert!(ui.backend().cursor_visible());
-    assert_eq!(ui.backend().cursor_position(), Position::new(u16::try_from(column).unwrap(), row));
+    assert_eq!(ui.backend().cursor_position(), Position::new(end.x + 3, row));
 
     ui.key(key(KeyCode::Home));
     ui.key(key(KeyCode::Right));
     ui.key(key(KeyCode::Right));
     ui.draw();
-    let text = row_text(ui.backend().buffer(), row);
-    assert!(text.contains("Name: a界"), "{text}");
-    let column = text[..text.find("a界").unwrap()].width() + 3;
-    assert_eq!(ui.backend().cursor_position(), Position::new(u16::try_from(column).unwrap(), row));
+    let prompt = position_of(ui.backend().buffer(), "Name: a界").ok_or("the start of the name")?;
+    assert_eq!(ui.backend().cursor_position(), Position::new(prompt.x + 9, row));
+    Ok(())
 }
 
 #[test]
@@ -219,7 +216,6 @@ fn workspace_picker_filtering_hides_non_matching() {
     ui.assert_viewport_contains("project-a");
     ui.assert_viewport_contains("/tmp/test");
 
-    // Use a query that only matches one entry
     ui.key(key(KeyCode::Char('j')));
     ui.assert_viewport_contains("project-a");
     ui.assert_viewport_not_contains("/tmp/test");

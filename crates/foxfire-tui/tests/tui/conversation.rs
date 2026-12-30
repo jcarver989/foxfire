@@ -1,4 +1,5 @@
 use super::support::*;
+use serde_json::{Map, Value, json};
 
 #[test]
 fn submit_sends_prompt_and_clears_composer() {
@@ -326,33 +327,17 @@ fn cancelled_prompt_marks_running_tool_as_error() {
     assert!(cancelled, "expected cancelled tool in {:?}", app.app().core().conversation().items());
 }
 
-fn tool_call_with_raw(id: &str, title: &str, raw_input: serde_json::Value) -> AcpEvent {
-    session_update(acp::SessionUpdate::ToolCallUpdate(
-        acp::ToolCallUpdate::new(id.to_string()).title(title).raw_input(raw_input),
-    ))
-}
-
-fn tool_call_update_with_raw(id: &str, raw_input: serde_json::Value) -> AcpEvent {
-    session_update(acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(id.to_string()).raw_input(raw_input)))
-}
-
 #[test]
 fn raw_input_updates_replace_and_show_after_completion() {
     let mut ui = TestUi::with_dimensions(80, 15);
     ui.submit("run tool");
     ui.acp_event(tool_call("tool-1", "Edit file"));
-    ui.acp_event(tool_call_update_with_raw("tool-1", serde_json::Value::String("first ".to_string())));
-    ui.acp_event(tool_call_update_with_raw("tool-1", serde_json::Value::String("second".to_string())));
+    ui.acp_event(tool_call_update_with_raw("tool-1", Value::String("first ".to_string())));
+    ui.acp_event(tool_call_update_with_raw("tool-1", Value::String("second".to_string())));
     ui.acp_event(tool_completed("tool-1"));
 
     ui.assert_viewport_contains("second");
     ui.assert_viewport_not_contains("first");
-}
-
-fn tool_call_update_with_display_value(id: &str, display_value: &str) -> AcpEvent {
-    let mut meta = serde_json::Map::new();
-    meta.insert("display_value".to_string(), serde_json::Value::String(display_value.to_string()));
-    session_update(acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(id.to_string()).meta(meta)))
 }
 
 #[test]
@@ -361,7 +346,7 @@ fn completed_bash_tool_renders_the_command_with_shell_syntax_highlighting() {
     ui.submit("run shell command");
     let tool = acp::ToolCallUpdate::new("bash-1")
         .title("Bash")
-        .raw_input(serde_json::json!({"command": "if true; then echo $HOME; fi", "description": "Check shell syntax"}))
+        .raw_input(json!({"command": "if true; then echo $HOME; fi", "description": "Check shell syntax"}))
         .name("coding__bash");
     ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(tool)));
     ui.acp_event(tool_completed("bash-1"));
@@ -394,26 +379,13 @@ fn completed_multiline_bash_tool_shows_the_full_command_instead_of_its_truncated
     assert!(!viewport.contains("..."), "the truncated summary must not render: {viewport}");
 }
 
-fn ran_bash_tool(ui: &mut TestUi, command: &str, display_value: &str) {
-    ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(
-        acp::ToolCallUpdate::new("bash-1")
-            .title("Bash")
-            .name("coding__bash")
-            .raw_input(serde_json::json!({ "command": command })),
-    )));
-    ui.acp_event(tool_call_update_with_display_value("bash-1", display_value));
-    ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(
-        acp::ToolCallUpdate::new("bash-1").title("Ran").status(acp::ToolCallStatus::Completed),
-    )));
-}
-
 #[test]
 fn non_bash_tool_with_a_command_argument_keeps_generic_rendering() {
     let mut ui = TestUi::with_dimensions(100, 15);
     ui.submit("run other command tool");
     let tool = acp::ToolCallUpdate::new("other-1")
         .title("Execute")
-        .raw_input(serde_json::json!({"command": "if true; then echo no; fi"}))
+        .raw_input(json!({"command": "if true; then echo no; fi"}))
         .name("other__execute");
     ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(tool)));
     ui.acp_event(tool_completed("other-1"));
@@ -426,7 +398,7 @@ fn non_bash_tool_with_a_command_argument_keeps_generic_rendering() {
 fn running_tool_hides_raw_arguments() {
     let mut ui = TestUi::new();
     ui.submit("run tool");
-    let raw = serde_json::json!({"path": "/src/main.rs"});
+    let raw = json!({"path": "/src/main.rs"});
     ui.acp_event(tool_call_with_raw("tool-1", "Read file", raw));
 
     ui.assert_viewport_contains("Read file");
@@ -437,7 +409,7 @@ fn running_tool_hides_raw_arguments() {
 fn display_value_overrides_raw_arguments_in_rendered_output() {
     let mut ui = TestUi::with_dimensions(80, 15);
     ui.submit("run tool");
-    let raw = serde_json::json!({"path": "/src/main.rs"});
+    let raw = json!({"path": "/src/main.rs"});
     ui.acp_event(tool_call_with_raw("tool-1", "Read file", raw));
     ui.acp_event(tool_call_update_with_display_value("tool-1", "42 lines read"));
     ui.acp_event(tool_completed("tool-1"));
@@ -469,7 +441,7 @@ fn completed_tool_arguments_truncate_at_200_characters_not_bytes() -> Result<(),
     for (argument, shown, hidden) in cases {
         let mut ui = TestUi::with_dimensions(250, 15);
         ui.submit("run tool");
-        ui.acp_event(tool_call_with_raw("tool-1", "Arg tool", serde_json::Value::String(argument.clone())));
+        ui.acp_event(tool_call_with_raw("tool-1", "Arg tool", Value::String(argument.clone())));
         ui.acp_event(tool_completed("tool-1"));
 
         let live = ui.viewport();
@@ -490,7 +462,7 @@ fn completed_tool_arguments_truncate_at_200_characters_not_bytes() -> Result<(),
 #[test]
 fn tool_arguments_preserved_in_scrollback_exactly_once() {
     let mut ui = TestUi::new();
-    let raw = serde_json::json!({"path": "/src/main.rs"});
+    let raw = json!({"path": "/src/main.rs"});
     ui.submit("run tool");
     ui.acp_event(tool_call_with_raw("tool-1", "Read file", raw));
     ui.acp_event(tool_completed("tool-1"));
@@ -554,4 +526,30 @@ fn composer_echo_and_status_line_render_in_viewport() {
     ui.assert_viewport_contains("> typing");
     ui.assert_viewport_contains("~/code/demo · main");
     ui.assert_viewport_contains("aether");
+}
+
+fn tool_call_with_raw(id: &str, title: &str, raw_input: Value) -> AcpEvent {
+    session_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new(id.to_string()).title(title).raw_input(raw_input),
+    ))
+}
+
+fn tool_call_update_with_raw(id: &str, raw_input: Value) -> AcpEvent {
+    session_update(acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(id.to_string()).raw_input(raw_input)))
+}
+
+fn tool_call_update_with_display_value(id: &str, display_value: &str) -> AcpEvent {
+    let mut meta = Map::new();
+    meta.insert("display_value".to_string(), Value::String(display_value.to_string()));
+    session_update(acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(id.to_string()).meta(meta)))
+}
+
+fn ran_bash_tool(ui: &mut TestUi, command: &str, display_value: &str) {
+    ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new("bash-1").title("Bash").name("coding__bash").raw_input(json!({ "command": command })),
+    )));
+    ui.acp_event(tool_call_update_with_display_value("bash-1", display_value));
+    ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(
+        acp::ToolCallUpdate::new("bash-1").title("Ran").status(acp::ToolCallStatus::Completed),
+    )));
 }

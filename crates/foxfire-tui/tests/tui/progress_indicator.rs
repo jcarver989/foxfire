@@ -1,20 +1,7 @@
-use foxfire_tui::conversation::progress_indicator::SPINNER_FRAMES;
-
 use super::support::*;
-
-fn progress_ui() -> (TestUi, Instant) {
-    let now = Instant::now();
-    let mut ui = status_ui();
-    ui.tick(now);
-    ui.submit("hello");
-    (ui, now)
-}
-
-fn activity_row(ui: &mut TestUi, label: &str) -> String {
-    let viewport = ui.viewport();
-    let row = row_containing(&viewport, label).unwrap_or_else(|| panic!("activity row {label:?} not found"));
-    row_text(&viewport, row)
-}
+use foxfire_acp::testing::thought_chunk as thought_update;
+use foxfire_tui::conversation::progress_indicator::SPINNER_FRAMES;
+use serde_json::{Value, json};
 
 #[test]
 fn keeps_status_segments_visible_until_prompt_completes() {
@@ -36,9 +23,7 @@ fn native_idle_clears_responding_state() {
     ui.acp_event(text_chunk("final answer"));
     ui.assert_viewport_contains("Responding…");
 
-    ui.acp_event(session_update(
-        foxfire_acp::testing::idle_notification("test-session", Some(acp::StopReason::EndTurn)).update,
-    ));
+    ui.acp_event(session_update(idle_notification("test-session", Some(acp::StopReason::EndTurn)).update));
 
     assert!(!ui.app().core().waiting_for_response());
     assert!(!ui.app().core().is_agent_busy());
@@ -89,16 +74,16 @@ fn elapsed_resets_when_the_phase_changes() {
 }
 
 #[test]
-fn reasoning_is_ephemeral_and_scoped_to_thinking() {
+fn reasoning_is_ephemeral_and_scoped_to_thinking() -> Result<(), &'static str> {
     let (mut ui, t0) = progress_ui();
     ui.acp_event(thought_chunk("first\n thought"));
     ui.assert_viewport_contains("first thought");
 
     ui.tick(t0 + Duration::from_millis(100));
     let viewport = ui.viewport();
-    let label = row_containing(&viewport, "Thinking…").expect("activity row");
-    let thought = row_containing(&viewport, "first thought").expect("reasoning preview");
-    let composer = row_containing(&viewport, "> ").expect("composer row");
+    let label = row_containing(&viewport, "Thinking…").ok_or("activity row")?;
+    let thought = row_containing(&viewport, "first thought").ok_or("reasoning preview")?;
+    let composer = row_containing(&viewport, "> ").ok_or("composer row")?;
     assert_eq!(label, thought, "reasoning preview should share the activity row");
     assert!(thought < composer);
 
@@ -113,22 +98,20 @@ fn reasoning_is_ephemeral_and_scoped_to_thinking() {
     ui.submit("again");
     ui.tick(t0 + Duration::from_millis(300));
     ui.assert_viewport_not_contains("fresh reasoning");
+    Ok(())
 }
 
 #[test]
-fn thought_upserts_replace_and_clear_only_the_ephemeral_preview() {
+fn thought_upserts_replace_and_clear_only_the_ephemeral_preview() -> serde_json::Result<()> {
     let (mut ui, _) = progress_ui();
     for (content, expected) in [
-        (serde_json::json!([{"type": "text", "text": "initial reasoning"}]), "initial reasoning"),
-        (serde_json::json!([{"type": "text", "text": "replacement reasoning"}]), "replacement reasoning"),
-        (serde_json::Value::Null, ""),
+        (json!([{"type": "text", "text": "initial reasoning"}]), "initial reasoning"),
+        (json!([{"type": "text", "text": "replacement reasoning"}]), "replacement reasoning"),
+        (Value::Null, ""),
     ] {
-        ui.acp_event(session_update(
-            serde_json::from_value(serde_json::json!({
-                "sessionUpdate": "agent_thought", "messageId": "thought-upsert", "content": content
-            }))
-            .unwrap(),
-        ));
+        ui.acp_event(session_update(serde_json::from_value(json!({
+            "sessionUpdate": "agent_thought", "messageId": "thought-upsert", "content": content
+        }))?));
         if expected.is_empty() {
             ui.assert_viewport_not_contains("reasoning");
         } else {
@@ -141,26 +124,18 @@ fn thought_upserts_replace_and_clear_only_the_ephemeral_preview() {
         "appended reasoning".into(),
         "thought-upsert",
     ))));
-    ui.acp_event(session_update(
-        serde_json::from_value(serde_json::json!({
-            "sessionUpdate": "agent_thought", "messageId": "thought-upsert"
-        }))
-        .unwrap(),
-    ));
-    ui.acp_event(session_update(
-        serde_json::from_value(serde_json::json!({
-            "sessionUpdate": "agent_thought", "messageId": "another-thought", "content": null
-        }))
-        .unwrap(),
-    ));
+    ui.acp_event(session_update(serde_json::from_value(json!({
+        "sessionUpdate": "agent_thought", "messageId": "thought-upsert"
+    }))?));
+    ui.acp_event(session_update(serde_json::from_value(json!({
+        "sessionUpdate": "agent_thought", "messageId": "another-thought", "content": null
+    }))?));
     assert!(activity_row(&mut ui, "Thinking…").contains("appended reasoning"));
-    ui.acp_event(session_update(
-        serde_json::from_value(serde_json::json!({
-            "sessionUpdate": "agent_thought", "messageId": "thought-upsert", "content": []
-        }))
-        .unwrap(),
-    ));
+    ui.acp_event(session_update(serde_json::from_value(json!({
+        "sessionUpdate": "agent_thought", "messageId": "thought-upsert", "content": []
+    }))?));
     ui.assert_viewport_not_contains("reasoning");
+    Ok(())
 }
 
 #[test]
@@ -418,4 +393,26 @@ fn compacting() -> AcpEvent {
 fn compacting_prompt(ui: &mut TestUi) {
     ui.submit("hello");
     ui.acp_event(compacting());
+}
+
+fn compaction_update(id: &str, status: acp::CompactionStatus) -> AcpEvent {
+    session_update(acp::SessionUpdate::CompactionUpdate(acp::CompactionUpdate::new(id).status(status)))
+}
+
+fn thought_chunk_with_id(message_id: &str, text: &str) -> AcpEvent {
+    session_update(thought_update(message_id, text))
+}
+
+fn progress_ui() -> (TestUi, Instant) {
+    let now = Instant::now();
+    let mut ui = status_ui();
+    ui.tick(now);
+    ui.submit("hello");
+    (ui, now)
+}
+
+fn activity_row(ui: &mut TestUi, label: &str) -> String {
+    let viewport = ui.viewport();
+    let row = row_containing(&viewport, label).unwrap_or_else(|| panic!("activity row {label:?} not found"));
+    row_text(&viewport, row)
 }

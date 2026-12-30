@@ -1,4 +1,5 @@
 use super::support::*;
+use serde_json::json;
 
 const PATCH: &str = "diff --git a/workspace/src/lib.rs b/workspace/src/lib.rs\n--- a/workspace/src/lib.rs\n+++ b/workspace/src/lib.rs\n@@ -1 +1 @@\n-before\n+after\n";
 
@@ -25,7 +26,7 @@ fn patchless_diff_lists_all_changes_without_fabricating_sources() {
 
 #[test]
 fn unknown_changes_and_patch_formats_are_displayable_without_parsing() -> serde_json::Result<()> {
-    let diff = serde_json::from_value(serde_json::json!({
+    let diff = serde_json::from_value(json!({
         "changes": [{"operation": "_future", "path": "/workspace/unknown"}],
         "patch": {"format": "_future", "text": "future patch"}
     }))?;
@@ -36,7 +37,7 @@ fn unknown_changes_and_patch_formats_are_displayable_without_parsing() -> serde_
 
 #[test]
 fn unknown_patch_format_is_not_rendered_as_a_git_patch() -> serde_json::Result<()> {
-    let diff = serde_json::from_value(serde_json::json!({
+    let diff = serde_json::from_value(json!({
         "changes": [{"operation": "modify", "path": "/workspace/src/lib.rs"}],
         "patch": {"format": "_future", "text": PATCH}
     }))?;

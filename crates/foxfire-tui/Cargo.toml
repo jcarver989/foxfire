@@ -10,7 +10,7 @@ keywords = ["tui", "ai", "agent", "acp", "terminal"]
 categories = ["command-line-interface"]
 
 [features]
-testing = ["foxfire-acp/testing", "foxfire-core/testing", "dep:tempfile", "tokio/test-util"]
+testing = ["foxfire-acp/testing", "foxfire-blocks/testing", "dep:tempfile", "tokio/test-util"]
 
 [lib]
 name = "foxfire_tui"
@@ -35,7 +35,7 @@ clankerdiff-ratatui = { workspace = true }
 rouge-syntax = { workspace = true }
 clankerdiff-client = { workspace = true }
 foxfire-acp = { workspace = true, features = ["client"] }
-foxfire-artifacts = { workspace = true, features = ["host"] }
+foxfire-artifacts = { workspace = true }
 foxfire-blocks = { workspace = true, features = ["host"] }
 foxfire-core = { workspace = true }
 agent-client-protocol = { workspace = true }

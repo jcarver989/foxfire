@@ -197,7 +197,7 @@ fn workspace_path(ui: &TestUi, name: &str) -> String {
 /// Pastes the path of the workspace file `name`, as a terminal drops it.
 fn paste_media(ui: &mut TestUi, name: &str) -> PathBuf {
     let path = ui.workspace().join(name);
-    ui.paste(path.to_str().unwrap());
+    ui.paste(&path.to_string_lossy());
     path
 }
 

@@ -1,6 +1,12 @@
 use super::support::*;
+use clankerdiff_ratatui::theme::{ReviewTheme, Rgba};
+use clankerdiff_ratatui::{RatatuiTheme, composite_color};
+use foxfire_acp::content::map_content_blocks_to_text;
 use foxfire_tui::surfaces::composer::ComposerOutcome;
+use foxfire_tui::surfaces::picker::CompletionOverlay;
 use foxfire_tui::theme::ThemeLoadError;
+use ratatui::layout::Rect;
+use ratatui::widgets::StatefulWidget;
 
 #[test]
 fn composer_moves_vertically_before_recalling_history() {
@@ -38,7 +44,7 @@ fn command_picker_filters_and_applies_selected_command() {
     composer.insert_str("sea");
     composer.refresh_overlay_query();
 
-    assert_eq!(composer.completion().map(foxfire_tui::surfaces::picker::CompletionOverlay::query), Some("sea"));
+    assert_eq!(composer.completion().map(CompletionOverlay::query), Some("sea"));
     assert!(completion_contains(&mut composer, "/search"));
 
     let accepted = composer.accept_selected();
@@ -55,7 +61,7 @@ fn file_picker_filters_and_inserts_a_mention() {
     composer.insert_str("main");
     composer.refresh_overlay_query();
 
-    assert_eq!(composer.completion().map(foxfire_tui::surfaces::picker::CompletionOverlay::query), Some("main"));
+    assert_eq!(composer.completion().map(CompletionOverlay::query), Some("main"));
     assert!(completion_contains(&mut composer, "src/main.rs"));
 
     composer.accept_selected();
@@ -79,7 +85,7 @@ fn selected_file_is_sent_as_an_acp_resource_attachment() {
     assert!(
         matches!(&prompt[..], [acp::ContentBlock::Text(text), acp::ContentBlock::Resource(_)] if text.text == "@context.txt ")
     );
-    let expanded = foxfire_acp::content::map_content_blocks_to_text(&prompt);
+    let expanded = map_content_blocks_to_text(&prompt);
     assert!(expanded.contains("attached context"), "the model receives the file contents");
     app.assert_viewport_contains("@context.txt");
     app.assert_viewport_contains(&format!("file://{}", app.workspace().join("context.txt").display()));
@@ -194,8 +200,7 @@ fn fenced_code_line_comment_does_not_consume_following_code() -> Result<(), &'st
 #[test]
 fn completed_tool_diff_is_themed_and_rendered_once() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
-    let removed_background = ui.app().theme().diff_removed_bg;
-    let added_background = ui.app().theme().diff_added_bg;
+    let native = RatatuiTheme::from(ui.app().theme().review());
     ui.submit("edit file");
     ui.acp_event(tool_call("edit-1", "Edit src/main.rs"));
     ui.acp_event(tool_completed_with_diff("edit-1"));
@@ -207,8 +212,8 @@ fn completed_tool_diff_is_themed_and_rendered_once() -> Result<(), &'static str>
     let row_has_background = |row, background| row_cells(&conversation, row).iter().any(|cell| cell.bg == background);
     let removed_row = row_containing(&conversation, "old_name").ok_or("rendered removed diff row")?;
     let added_row = row_containing(&conversation, "new_name").ok_or("rendered added diff row")?;
-    assert!(row_has_background(removed_row, removed_background));
-    assert!(row_has_background(added_row, added_background));
+    assert!(row_has_background(removed_row, native.deletion_background));
+    assert!(row_has_background(added_row, native.addition_background));
     Ok(())
 }
 
@@ -240,7 +245,7 @@ fn wide_diff_marks_truncated_panel_content() {
 #[test]
 fn markdown_blockquote_prefixes_inline_code_first_content() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(44, 15);
-    let code_background = clankerdiff_ratatui::composite_color(
+    let code_background = composite_color(
         ui.app().theme().review().markdown.inline_code_background,
         ui.app().theme().review().diff.background,
     );
@@ -316,15 +321,16 @@ fn transcript_wrapping_never_exceeds_a_one_column_allocation() {
 }
 
 #[test]
-fn trailing_newline_does_not_add_an_empty_user_content_row() {
+fn trailing_newline_does_not_add_an_empty_user_content_row() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
-    let user_background = ui.app().theme().surface;
+    let user_background = ui.app().theme().surface_style().bg.ok_or("surface background")?;
     ui.type_text("hello");
     ui.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
     ui.key(key(KeyCode::Enter));
 
     let styled_rows = rows_with_background(&ui.conversation(), user_background);
     assert_eq!(styled_rows, 3);
+    Ok(())
 }
 
 #[test]
@@ -383,11 +389,11 @@ fn default_theme_is_sage() {
 #[test]
 fn theme_loads_semantic_colors_from_json_file() -> Result<(), ThemeLoadError> {
     let mut file = tempfile::Builder::new().suffix(".json").tempfile()?;
-    let mut review = clankerdiff_ratatui::theme::ReviewTheme::default();
-    review.ui.text = clankerdiff_ratatui::theme::Rgba::new(0x11, 0x22, 0x33, 255);
-    review.ui.canvas = clankerdiff_ratatui::theme::Rgba::new(1, 2, 3, 255);
-    review.ui.accent = clankerdiff_ratatui::theme::Rgba::new(0x44, 0x55, 0x66, 255);
-    review.markdown.heading = clankerdiff_ratatui::theme::Rgba::new(0xab, 0xcd, 0xef, 255);
+    let mut review = ReviewTheme::default();
+    review.ui.text = Rgba::new(0x11, 0x22, 0x33, 255);
+    review.ui.canvas = Rgba::new(1, 2, 3, 255);
+    review.ui.accent = Rgba::new(0x44, 0x55, 0x66, 255);
+    review.markdown.heading = Rgba::new(0xab, 0xcd, 0xef, 255);
     file.write_all(&review.to_bytes()?)?;
     let theme = Theme::load_from_path(file.path())?;
 
@@ -422,8 +428,8 @@ fn syntax_highlighting_and_plain_code_fallback_are_explicit() {
 
 #[test]
 fn invalid_theme_paths_return_errors() {
-    assert!(Theme::load_from_path(std::path::Path::new("/path/that/does/not/exist.json")).is_err());
-    assert!(Theme::load_from_path(std::path::Path::new("/path/legacy.tmTheme")).is_err());
+    assert!(Theme::load_from_path(Path::new("/path/that/does/not/exist.json")).is_err());
+    assert!(Theme::load_from_path(Path::new("/path/legacy.tmTheme")).is_err());
 }
 
 #[test]
@@ -522,4 +528,27 @@ fn fitting_content_stays_visible_in_a_small_viewport() {
         ui.app().core().conversation().items().iter().any(|item| item.text().as_deref() == Some("queued while small"))
     );
     ui.assert_viewport_contains("queued while small");
+}
+
+fn tool_completed_with_diff(id: &str) -> AcpEvent {
+    tool_completed_with_diff_contents(id, "fn old_name() {}\n", "fn new_name() {}\n")
+}
+
+/// Renders the composer's completion list and reports whether `needle` shows up.
+fn completion_contains(composer: &mut Composer, needle: &str) -> bool {
+    let theme = Theme::default();
+    let area = Rect::new(0, 0, 80, 8);
+    let mut buffer = Buffer::empty(area);
+    if let Some(overlay) = composer.completion_mut() {
+        let (view, selection) = overlay.view(&theme);
+        StatefulWidget::render(view, area, &mut buffer, selection);
+    }
+    buffer_text(&buffer).contains(needle)
+}
+
+/// How many rows contain at least one cell with `background`.
+fn rows_with_background(buffer: &Buffer, background: Color) -> usize {
+    (buffer.area.top()..buffer.area.bottom())
+        .filter(|&y| row_cells(buffer, y).iter().any(|cell| cell.bg == background))
+        .count()
 }

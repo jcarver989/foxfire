@@ -18,10 +18,6 @@ const LONG_HISTORY: usize = 200;
 
 type PerfUi = TestUi<InstrumentedBackend>;
 
-fn perf_ui() -> PerfUi {
-    TestUi::with_backend(InstrumentedBackend::new(WIDTH, HEIGHT))
-}
-
 #[test]
 fn settled_session_renders_nothing_per_frame() {
     let mut ui = perf_ui();
@@ -61,12 +57,6 @@ fn live_region_stays_bounded_while_streaming() {
         "scrollback commits must keep the live region near the viewport height, saw {} rows",
         stats.max_live_rows
     );
-}
-
-/// Streaming `total` bytes may re-process at most ~4× that much: per-chunk work
-/// must not scale with the message so far, with fixed slack for boundary churn.
-fn reprocess_budget(total: usize) -> u64 {
-    4 * total as u64 + 64 * 1024
 }
 
 #[test]
@@ -129,33 +119,6 @@ fn thought_streaming_performs_no_conversation_rendering_work() {
     assert_eq!(stats.markdown_bytes_parsed, 0, "thought chunks must not be parsed as markdown");
 }
 
-/// A message chosen to stress every streaming boundary: prose paragraphs, a
-/// fenced Rust block with blank lines and a four-space-indented backtick run
-/// inside it (block content to `CommonMark`, so it must not close the block), a
-/// fenced Python block whose triple-quoted string spans many lines (highlight
-/// state must carry across chunks), a tilde fence containing backtick fences, a
-/// setext heading, and a trailing unclosed block.
-fn exactness_message() -> String {
-    let mut message = String::from("Streaming contract\n===\n\n");
-    message.push_str("The paragraph above is a setext heading, so no line of it may be finalized early.\n\n");
-    message.push_str("```rust\nfn one() {\n    let s = \"starts here\n");
-    for index in 0..40 {
-        let _ = writeln!(message, "and continues {index}");
-    }
-    message.push_str("    ```\n");
-    message.push_str("ends here\";\n\nlet two = one();\n}\n```\n\n");
-    message.push_str("Between blocks.\n\n```python\ndef f():\n    doc = \"\"\"First line\n");
-    for index in 0..40 {
-        let _ = writeln!(message, "doc line {index}");
-    }
-    message.push_str("last line\"\"\"\n    return doc\n```\n\n");
-    message.push_str("~~~text\nthis ~~ fence holds ``` backtick ``` lines inside\n~~~\n\n");
-    message.push_str("```js\nlet first = 1;\n```\n```text\nsecond\n```\n\n");
-    message.push_str("Tail paragraph before the still-open block.\n\n```rust\nfn unclosed(");
-    message.push_str(&"x".repeat(600));
-    message
-}
-
 /// Whatever the renderer does while streaming, the committed conversation must
 /// be byte-identical to rendering the same final text in one shot. Guards the
 /// incremental path against visual divergence: prefix commits are permanent.
@@ -194,7 +157,7 @@ fn streamed_markdown_rendering_matches_one_shot_at_every_chunk() {
 }
 
 #[test]
-fn streamed_thought_preserves_content_without_rendering_it() {
+fn streamed_thought_preserves_content_without_rendering_it() -> Result<(), &'static str> {
     let mut message = String::new();
     for index in 0..60 {
         let _ = writeln!(message, "Considering step {index} of the plan before acting.");
@@ -213,9 +176,10 @@ fn streamed_thought_preserves_content_without_rendering_it() {
             Some(seen.as_str())
         );
         ui.assert_history_not_contains("Considering step");
-        ui.assert_viewport_contains(seen.split_whitespace().last().unwrap());
+        ui.assert_viewport_contains(seen.split_whitespace().last().ok_or("a streamed word")?);
         assert!(ui.app().progress_indicator().is_active(), "streaming thought must keep the progress band active");
     }
+    Ok(())
 }
 
 fn assert_matches_one_shot_at_every_chunk(message: &str, stream: impl Fn(&str) -> AcpEvent) {
@@ -445,5 +409,42 @@ fn thought_message(total_bytes: usize) -> String {
         let _ = writeln!(message, "Considering step {step} of the plan before acting on it.");
         step += 1;
     }
+    message
+}
+
+fn perf_ui() -> PerfUi {
+    TestUi::with_backend(InstrumentedBackend::new(WIDTH, HEIGHT))
+}
+
+/// Streaming `total` bytes may re-process at most ~4× that much: per-chunk work
+/// must not scale with the message so far, with fixed slack for boundary churn.
+fn reprocess_budget(total: usize) -> u64 {
+    4 * total as u64 + 64 * 1024
+}
+
+/// A message chosen to stress every streaming boundary: prose paragraphs, a
+/// fenced Rust block with blank lines and a four-space-indented backtick run
+/// inside it (block content to `CommonMark`, so it must not close the block), a
+/// fenced Python block whose triple-quoted string spans many lines (highlight
+/// state must carry across chunks), a tilde fence containing backtick fences, a
+/// setext heading, and a trailing unclosed block.
+fn exactness_message() -> String {
+    let mut message = String::from("Streaming contract\n===\n\n");
+    message.push_str("The paragraph above is a setext heading, so no line of it may be finalized early.\n\n");
+    message.push_str("```rust\nfn one() {\n    let s = \"starts here\n");
+    for index in 0..40 {
+        let _ = writeln!(message, "and continues {index}");
+    }
+    message.push_str("    ```\n");
+    message.push_str("ends here\";\n\nlet two = one();\n}\n```\n\n");
+    message.push_str("Between blocks.\n\n```python\ndef f():\n    doc = \"\"\"First line\n");
+    for index in 0..40 {
+        let _ = writeln!(message, "doc line {index}");
+    }
+    message.push_str("last line\"\"\"\n    return doc\n```\n\n");
+    message.push_str("~~~text\nthis ~~ fence holds ``` backtick ``` lines inside\n~~~\n\n");
+    message.push_str("```js\nlet first = 1;\n```\n```text\nsecond\n```\n\n");
+    message.push_str("Tail paragraph before the still-open block.\n\n```rust\nfn unclosed(");
+    message.push_str(&"x".repeat(600));
     message
 }

@@ -1,4 +1,6 @@
 use super::support::*;
+use foxfire_acp::testing::texts;
+use std::iter;
 
 #[test]
 fn a_prompt_sent_during_a_turn_is_queued_until_the_agent_inserts_it() {
@@ -8,7 +10,7 @@ fn a_prompt_sent_during_a_turn_is_queued_until_the_agent_inserts_it() {
 
     ui.submit("second");
 
-    let sent: Vec<_> = std::iter::from_fn(|| ui.agent().received::<acp::PromptRequest>().try_recv().ok()).collect();
+    let sent: Vec<_> = iter::from_fn(|| ui.agent().received::<acp::PromptRequest>().try_recv().ok()).collect();
     assert_eq!(sent.iter().filter_map(prompt_text).collect::<Vec<_>>(), ["first", "second"]);
     assert!(ui.app().composer().is_empty());
     assert_eq!(queued_texts(&ui), ["second"]);
@@ -91,5 +93,5 @@ fn queued_texts(ui: &TestUi) -> Vec<&str> {
 }
 
 fn transcript(ui: &TestUi) -> Vec<String> {
-    foxfire_acp::testing::texts(ui.app().core().conversation())
+    texts(ui.app().core().conversation())
 }

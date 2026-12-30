@@ -1,29 +1,5 @@
 use super::support::*;
-
-fn sub_agent_tool_call(session: &str, tool_id: &str, name: &str, args: &str) -> AcpEvent {
-    let raw_input: serde_json::Value = serde_json::from_str(args).expect("tool arguments are JSON");
-    sub_agent_tool_update(
-        session,
-        acp::ToolCallUpdate::new(tool_id.to_string()).title(name).name(name).raw_input(raw_input),
-    )
-}
-
-fn sub_agent_tool_completed(session: &str, tool_id: &str) -> AcpEvent {
-    sub_agent_tool_update(session, acp::ToolCallUpdate::new(tool_id.to_string()).status(acp::ToolCallStatus::Completed))
-}
-
-fn spawn_tool(app: &TestUi) -> &ToolCall {
-    app.app()
-        .core()
-        .conversation()
-        .items()
-        .iter()
-        .find_map(|item| match item.content() {
-            ConversationContent::Tool(tool) if tool.title() == "spawn_subagent" => Some(tool),
-            _ => None,
-        })
-        .expect("the spawn tool must exist")
-}
+use serde_json::Value;
 
 #[test]
 fn running_sub_agent_keeps_agent_busy_after_its_spawn_completes() {
@@ -171,4 +147,29 @@ fn sub_agent_multiple_sub_agents_per_parent() {
 
     ui.assert_viewport_contains("explorer");
     ui.assert_viewport_contains("builder");
+}
+
+fn sub_agent_tool_call(session: &str, tool_id: &str, name: &str, args: &str) -> AcpEvent {
+    let raw_input: Value = serde_json::from_str(args).expect("tool arguments are JSON");
+    sub_agent_tool_update(
+        session,
+        acp::ToolCallUpdate::new(tool_id.to_string()).title(name).name(name).raw_input(raw_input),
+    )
+}
+
+fn sub_agent_tool_completed(session: &str, tool_id: &str) -> AcpEvent {
+    sub_agent_tool_update(session, acp::ToolCallUpdate::new(tool_id.to_string()).status(acp::ToolCallStatus::Completed))
+}
+
+fn spawn_tool(app: &TestUi) -> &ToolCall {
+    app.app()
+        .core()
+        .conversation()
+        .items()
+        .iter()
+        .find_map(|item| match item.content() {
+            ConversationContent::Tool(tool) if tool.title() == "spawn_subagent" => Some(tool),
+            _ => None,
+        })
+        .expect("the spawn tool must exist")
 }

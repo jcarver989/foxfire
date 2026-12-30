@@ -1,4 +1,5 @@
 use super::support::*;
+use serde_json::json;
 
 #[test]
 fn elicitation_request_is_accepted_interactively() {
@@ -10,7 +11,7 @@ fn elicitation_request_is_accepted_interactively() {
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
     let response = app.answer_to(response_rx);
-    assert_eq!(accepted_content(&response), serde_json::json!({}));
+    assert_eq!(accepted_content(&response), json!({}));
     assert!(!app.app().has_modal());
 }
 
@@ -91,8 +92,7 @@ fn failed_config_update_shows_error_and_does_not_corrupt_state() {
     app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     app.run_command("/settings");
     let (_, responder) = app.held::<acp::SetSessionConfigOptionRequest>();
-    responder.respond_with_error(agent_error("server error")).unwrap();
-    app.settle_tasks();
+    app.respond(responder, Err(agent_error("server error")));
 
     assert!(app.app().has_modal(), "the settings overlay stays open");
     let messages: Vec<_> = message_texts(&app).collect();
@@ -101,7 +101,7 @@ fn failed_config_update_shows_error_and_does_not_corrupt_state() {
     assert!(has_error, "expected user-visible error, got {messages:?}");
 
     let reasoning = app.app().core().session().config_options().iter().find(|option| option.id == "reasoning_effort");
-    assert_eq!(reasoning.unwrap().current_value(), Some("medium"));
+    assert_eq!(reasoning.and_then(|option| option.current_value()), Some("medium"));
 }
 
 #[test]
@@ -123,7 +123,14 @@ fn form_modal_composed_space_does_not_answer() {
     let response = app.answer_to(response_rx);
     assert_eq!(
         accepted_content(&response),
-        serde_json::json!({ "approved": false }),
+        json!({ "approved": false }),
         "composed spaces must not answer a choice page; only the arrows do"
     );
+}
+
+/// A mode option whose values arrive under group headers rather than as a flat list.
+fn grouped_mode_option(current: &str, groups: &[(&str, &[&str])]) -> acp::SessionConfigOption {
+    let groups: Vec<_> = groups.iter().map(|(name, modes)| option_group(name, choices(&unlabelled(modes)))).collect();
+    acp::SessionConfigOption::select("mode", "Mode", current.to_string(), groups)
+        .category(acp::SessionConfigOptionCategory::Mode)
 }

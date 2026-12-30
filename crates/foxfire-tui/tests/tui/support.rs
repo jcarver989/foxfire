@@ -4,8 +4,9 @@ pub(crate) use agent_client_protocol::v2::schema::{
     ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, ElicitationUrlMode, SessionId,
     StringPropertySchema,
 };
-use clankerdiff_core::RepoPath;
+use clankerdiff_core::{RepoPath, git_patch_from_texts};
 pub(crate) use foxfire_acp::aether::SelectOptionMeta;
+use foxfire_acp::aether::{AETHER_META_NAMESPACE, PromptSearchResponse};
 pub(crate) use foxfire_acp::aether::{
     ContextClearedParams, McpNotification, McpRequest, McpServerAuthCapability, McpServerStatus, McpServerStatusEntry,
     PromptSearchParams, PromptSearchResult, SessionPreviewParams, WorkspaceEntry, WorkspaceListParams,
@@ -19,18 +20,19 @@ pub(crate) use foxfire_acp::testing::{
 };
 use foxfire_core::composer::file_listing::{FileListing, RepoFiles};
 pub(crate) use foxfire_core::session_core::CommandEntry;
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub(crate) use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
 pub(crate) use foxfire_core::session_core::ForegroundOperation;
 pub(crate) use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 pub(crate) use foxfire_tui::command::HostCommandResult;
-pub(crate) use foxfire_tui::testing::ElicitationReply;
 pub(crate) use foxfire_tui::testing::{
-    BackendEvent, InstrumentedBackend, TestUi, TestUiBuilder, buffer_text, compaction_update, context_cleared,
-    has_cell, line_text, numbered_lines, render_surface, row_cells, row_containing, row_text, rows_with_background,
-    session_update, sub_agent_finished, sub_agent_started, sub_agent_tool_update, text_chunk, text_chunk_with_id,
-    text_diff, thought_chunk, thought_chunk_with_id, tool_completed, tool_status,
+    BackendEvent, ElicitationReply, InstrumentedBackend, TestUi, TestUiBuilder, buffer_text, context_cleared, has_cell,
+    line_text, numbered_lines, position_of, render_surface, row_cells, row_containing, row_text, session_update,
+    sub_agent_finished, sub_agent_started, sub_agent_tool_update, text_chunk, text_chunk_with_id, thought_chunk,
+    tool_completed, tool_status,
 };
 pub(crate) use ratatui::buffer::{Buffer, Cell};
 pub(crate) use ratatui::layout::Position;
@@ -66,12 +68,6 @@ pub(crate) type MoveWorkspace = WorkspaceMoveParams;
 
 pub(crate) fn sent_prompt(ui: &mut TestUi) -> acp::PromptRequest {
     ui.agent().received::<acp::PromptRequest>().try_recv().expect("the agent received a prompt")
-}
-
-pub(crate) fn sent_prompts(ui: &mut TestUi) -> Vec<String> {
-    std::iter::from_fn(|| ui.agent().received::<acp::PromptRequest>().try_recv().ok())
-        .map(|request| prompt_text(&request).unwrap_or_default().to_owned())
-        .collect()
 }
 
 pub(crate) fn sent_any_prompt(ui: &mut TestUi) -> bool {
@@ -110,19 +106,16 @@ pub(crate) fn url_elicitation(server_name: &str, url: &str, elicitation_id: &str
 }
 
 fn server_meta(server_name: &str) -> acp::Meta {
-    acp::Meta::from_iter([(
-        foxfire_acp::aether::AETHER_META_NAMESPACE.to_string(),
-        serde_json::json!({ "mcpServer": server_name }),
-    )])
+    acp::Meta::from_iter([(AETHER_META_NAMESPACE.to_string(), json!({ "mcpServer": server_name }))])
 }
 
-pub(crate) fn accepted_content(response: &CreateElicitationResponse) -> serde_json::Value {
+pub(crate) fn accepted_content(response: &CreateElicitationResponse) -> Value {
     let ElicitationAction::Accept(accept) = &response.action else {
         panic!("expected an accepted elicitation, got {:?}", response.action);
     };
     match &accept.content {
         Some(content) => serde_json::to_value(content).expect("elicitation content is JSON-serializable"),
-        None => serde_json::Value::Null,
+        None => Value::Null,
     }
 }
 
@@ -150,25 +143,16 @@ pub(crate) fn mcp_notification(servers: Vec<McpServerStatusEntry>) -> AcpEvent {
     AcpEvent::McpNotification(McpNotification::ServerStatus { servers })
 }
 
-pub(crate) fn select_option(id: &str, current_value: &str) -> acp::SessionConfigOption {
-    acp::SessionConfigOption::select(id.to_string(), id.to_string(), current_value.to_string(), plain(&[current_value]))
+pub(crate) fn select_option(id: &str, current: &str) -> acp::SessionConfigOption {
+    select(id, id, current, &unlabelled(&[current]))
 }
 
 pub(crate) fn reasoning_option(current: &str, levels: &[&str]) -> acp::SessionConfigOption {
-    acp::SessionConfigOption::select("reasoning_effort", "Reasoning", current.to_string(), plain(levels))
-        .category(acp::SessionConfigOptionCategory::ThoughtLevel)
+    thought_level_select(current, &unlabelled(levels))
 }
 
 pub(crate) fn mode_option(current: &str, modes: &[&str]) -> acp::SessionConfigOption {
-    acp::SessionConfigOption::select("mode", "Mode", current.to_string(), plain(modes))
-        .category(acp::SessionConfigOptionCategory::Mode)
-}
-
-/// A mode option whose values arrive under group headers rather than as a flat list.
-pub(crate) fn grouped_mode_option(current: &str, groups: &[(&str, &[&str])]) -> acp::SessionConfigOption {
-    let groups: Vec<_> = groups.iter().map(|(name, modes)| option_group(name, plain(modes))).collect();
-    acp::SessionConfigOption::select("mode", "Mode", current.to_string(), groups)
-        .category(acp::SessionConfigOptionCategory::Mode)
+    mode_select(current, &unlabelled(modes))
 }
 
 pub(crate) fn open_file_picker(composer: &mut Composer, files: &[&str]) {
@@ -267,28 +251,11 @@ pub(crate) fn context_usage(used: u64, limit: u64) -> AcpEvent {
     session_update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(used).size(limit)))
 }
 
-pub(crate) fn tool_completed_with_diff(id: &str) -> AcpEvent {
-    tool_completed_with_diff_contents(id, "fn old_name() {}\n", "fn new_name() {}\n")
-}
-
 pub(crate) fn tool_completed_with_diff_contents(id: &str, old: &str, new: &str) -> AcpEvent {
     let diff = text_diff("/src/main.rs", old, new);
     session_update(acp::SessionUpdate::ToolCallUpdate(
         acp::ToolCallUpdate::new(id.to_string()).content(vec![diff.into()]).status(acp::ToolCallStatus::Completed),
     ))
-}
-
-/// Renders the composer's completion list and reports whether `needle` shows up.
-pub(crate) fn completion_contains(composer: &mut Composer, needle: &str) -> bool {
-    use ratatui::widgets::StatefulWidget;
-    let theme = Theme::default();
-    let area = ratatui::layout::Rect::new(0, 0, 80, 8);
-    let mut buffer = Buffer::empty(area);
-    if let Some(overlay) = composer.completion_mut() {
-        let (view, selection) = overlay.view(&theme);
-        StatefulWidget::render(view, area, &mut buffer, selection);
-    }
-    buffer_text(&buffer).contains(needle)
 }
 
 pub(crate) fn session_info(id: &str, cwd: &str, title: &str, updated_at: &str) -> acp::SessionInfo {
@@ -298,7 +265,7 @@ pub(crate) fn session_info(id: &str, cwd: &str, title: &str, updated_at: &str) -
 }
 
 pub(crate) fn workspace_entry(path: &str, is_current: bool) -> WorkspaceEntry {
-    WorkspaceEntry { path: std::path::PathBuf::from(path), is_current }
+    WorkspaceEntry { path: PathBuf::from(path), is_current }
 }
 
 pub(crate) fn search(ui: &mut TestUi, query: &str, results: Vec<PromptSearchResult>) {
@@ -311,11 +278,7 @@ pub(crate) fn start_search(ui: &mut TestUi, query: &str) {
     ui.type_text(query);
 }
 
-pub(crate) fn answer_search(
-    ui: &mut TestUi,
-    query: &str,
-    response: Result<foxfire_acp::aether::PromptSearchResponse, Error>,
-) {
+pub(crate) fn answer_search(ui: &mut TestUi, query: &str, response: Result<PromptSearchResponse, Error>) {
     loop {
         let (request, responder) = ui.held::<Search>();
         if request.query == query {
@@ -338,17 +301,18 @@ pub(crate) fn git_diff_screen(files: Vec<FileDiff>) -> GitDiffScreen {
     let document = DiffDocument { repo_root: "/workspace".into(), files, ..DiffDocument::default() };
     screen_showing(&ClientState {
         connection: ConnectionState::Connected,
-        snapshot: Some(std::sync::Arc::new(document)),
+        snapshot: Some(Arc::new(document)),
         ..ClientState::default()
     })
 }
 
-pub(crate) fn render_git_diff(screen: &mut GitDiffScreen, width: u16, height: u16) -> Buffer {
-    render_surface(Buffer::empty(ratatui::layout::Rect::new(0, 0, width, height)), |buffer, cx| {
-        screen.render(buffer.area, buffer, cx)
-    })
+/// Choices whose labels are just their values.
+pub(crate) fn unlabelled<'a>(values: &[&'a str]) -> Vec<(&'a str, &'a str)> {
+    values.iter().map(|&value| (value, value)).collect()
 }
 
-fn plain(values: &[&str]) -> Vec<acp::SessionConfigSelectOption> {
-    values.iter().map(|&value| acp::SessionConfigSelectOption::new(value.to_string(), value.to_string())).collect()
+pub(crate) fn text_diff(path: &str, old: &str, new: &str) -> acp::Diff {
+    let diff_text = git_patch_from_texts(path, Some(old), Some(new)).expect("valid text diff");
+    acp::Diff::new(vec![acp::DiffChange::modify(acp::AbsolutePath::new(path))])
+        .with_patch(diff_text.map(acp::DiffPatch::new))
 }

@@ -2,10 +2,10 @@ use clankerdiff_ratatui::theme::ReviewTheme;
 use foxfire_tui::settings::{ThemeSettings, UiSettings, list_theme_files, load_or_create_settings, save_settings};
 use foxfire_tui::theme::Theme;
 use serde_json::{Value, json};
-use std::fs;
-use std::io;
 use std::path::Path;
 use std::process::Command;
+use std::{env, fs, io};
+use tempfile::tempdir;
 
 #[test]
 fn missing_settings_are_created_with_defaults() -> io::Result<()> {
@@ -59,15 +59,15 @@ fn malformed_settings_fall_back_to_defaults() -> io::Result<()> {
 fn the_default_settings_home_is_dot_foxfire() -> io::Result<()> {
     const TEST: &str = "the_default_settings_home_is_dot_foxfire";
     const CHILD: &str = "FOXFIRE_DEFAULT_HOME_TEST_CHILD";
-    if let Some(home) = std::env::var_os(CHILD) {
+    if let Some(home) = env::var_os(CHILD) {
         assert_eq!(load_or_create_settings(), UiSettings::default());
         assert!(Path::new(&home).join(".foxfire/settings.json").is_file());
         return Ok(());
     }
 
-    let root = tempfile::tempdir()?;
+    let root = tempdir()?;
     for override_home in [None, Some("")] {
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = Command::new(env::current_exe()?);
         command.args(["--exact", TEST, "--nocapture"]).env(CHILD, root.path()).env("HOME", root.path());
         if let Some(value) = override_home {
             command.env("FOXFIRE_HOME", value);
@@ -103,13 +103,13 @@ fn custom_themes_are_found_in_the_foxfire_home() -> io::Result<()> {
 
 fn in_settings_home(test_name: &str, check: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     const CHILD: &str = "FOXFIRE_SETTINGS_TEST_CHILD";
-    if std::env::var(CHILD).as_deref() == Ok(test_name) {
-        let home = std::env::var_os("FOXFIRE_HOME").ok_or_else(|| io::Error::other("missing Foxfire home"))?;
+    if env::var(CHILD).as_deref() == Ok(test_name) {
+        let home = env::var_os("FOXFIRE_HOME").ok_or_else(|| io::Error::other("missing Foxfire home"))?;
         return check(Path::new(&home));
     }
 
-    let root = tempfile::TempDir::new()?;
-    let output = Command::new(std::env::current_exe()?)
+    let root = tempdir()?;
+    let output = Command::new(env::current_exe()?)
         .args(["--exact", test_name, "--nocapture"])
         .env(CHILD, test_name)
         .env("FOXFIRE_HOME", root.path().join("foxfire"))

@@ -99,7 +99,6 @@ fn overlay_does_not_duplicate_border_rows() -> Result<(), &'static str> {
 
     let layout = composer.layout(80, &Theme::default());
 
-    // framing + overlay should not duplicate rules
     assert!(line_text(&layout.lines[0]).chars().all(|c| c == '─'), "top rule present");
     assert!(line_text(layout.lines.last().ok_or("a last row")?).chars().all(|c| c == '─'), "bottom rule present");
     Ok(())
@@ -165,7 +164,6 @@ fn composer_highlights_at_mentions_in_info_color() -> Result<(), &'static str> {
     composer.insert_char('@');
     open_file_picker(&mut composer, &["lib.rs"]);
     composer.accept_selected();
-    // buffer is now "fix @lib.rs "
 
     let layout = composer.layout(80, &theme);
     let prompt_line = &layout.lines[1];
@@ -183,15 +181,12 @@ fn composer_highlights_at_mentions_in_info_color() -> Result<(), &'static str> {
 
 #[test]
 fn selected_mentions_match_whole_tokens_not_substrings() {
-    // A mention whose display name is a prefix of another token must not be treated as
-    // active. Previously `@foo.rs` would also match the text `@foo.rsx` via `contains`.
     let mut composer = Composer::new();
     composer.insert_char('@');
     open_file_picker(&mut composer, &["foo.rs"]);
     composer.accept_selected();
     assert_eq!(composer.text(), "@foo.rs ");
 
-    // Extend the accepted token into a different name: `@foo.rsx`.
     composer.apply_edit_key(ctrl('e'));
     composer.backspace();
     composer.insert_char('x');
@@ -214,6 +209,11 @@ fn selected_matches_mention_with_exact_token() {
     let mentions = composer.selected_mentions();
     assert_eq!(mentions.len(), 1, "exact mention token should be selected");
     assert_eq!(mentions[0].display_name, "lib.rs");
+
+    composer.backspace();
+    composer.insert_char(',');
+    assert_eq!(composer.text(), "@lib.rs,");
+    assert_eq!(composer.selected_mentions(), mentions, "punctuation after a mention is not part of its name");
 }
 
 #[test]

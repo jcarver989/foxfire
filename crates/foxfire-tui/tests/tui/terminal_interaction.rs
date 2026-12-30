@@ -2,11 +2,14 @@ use super::support::*;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use foxfire_acp::ReasoningEffort;
 use foxfire_tui::error::AppError;
+use serde_json::json;
+use std::iter;
+use tokio::sync::mpsc::error::TryRecvError;
 
 const MODELS: &[(&str, &str)] = &[("a", "Alpha"), ("b", "Beta")];
 
 #[test]
-fn a_remote_mention_completes_from_the_agents_checkout_and_is_linked_for_it_to_read() {
+fn a_remote_mention_completes_from_the_agents_checkout_and_is_linked_for_it_to_read() -> Result<(), TryRecvError> {
     let git = FakeGit::new("/workspace").with_untracked("remote.rs", "fn remote() {}\n");
     let mut ui =
         TestUiBuilder::new().session(SessionCoreConfigBuilder::remote_workspace).git(git).dimensions(120, 24).build();
@@ -18,9 +21,10 @@ fn a_remote_mention_completes_from_the_agents_checkout_and_is_linked_for_it_to_r
     assert_eq!(ui.app().composer().text(), "draft @remote.rs ");
     ui.key(key(KeyCode::Enter));
 
-    let prompt = ui.agent().received::<acp::PromptRequest>().try_recv().expect("the agent received the prompt").prompt;
+    let prompt = ui.agent().received::<acp::PromptRequest>().try_recv()?.prompt;
     let link = acp::ResourceLink::new("remote.rs", "file:///workspace/remote.rs");
     assert!(prompt.contains(&acp::ContentBlock::ResourceLink(link)), "the agent reads the file itself: {prompt:?}");
+    Ok(())
 }
 
 #[test]
@@ -41,7 +45,7 @@ fn remote_pasted_paths_remain_text_and_settings_remain_local() {
         .themes(&["local-theme.json"])
         .dimensions(120, 24)
         .build();
-    ui.terminal_event(crossterm::event::Event::Paste("/server/screenshot.png".into()));
+    ui.terminal_event(Event::Paste("/server/screenshot.png".into()));
     assert_eq!(ui.app().composer().text(), "/server/screenshot.png");
     ui.key(key(KeyCode::Enter));
     assert_eq!(sent_prompts(&mut ui), ["/server/screenshot.png"]);
@@ -94,7 +98,7 @@ mod picker_click {
     }
 
     #[test]
-    fn session_picker_click_requests_the_clicked_session_preview() {
+    fn session_picker_click_requests_the_clicked_session_preview() -> Result<(), &'static str> {
         let mut ui =
             TestUiBuilder::new().session(SessionCoreConfigBuilder::session_preview).dimensions(120, 24).build();
         ui.open_session_picker(vec![
@@ -103,10 +107,11 @@ mod picker_click {
         ]);
         assert_eq!(ui.held::<Preview>().0.session_id, "sess-1");
 
-        let row = ui.viewport_row("Session Two").expect("second session row");
+        let row = ui.viewport_row("Session Two").ok_or("second session row")?;
         ui.terminal_event(click(2, row));
 
         assert_eq!(ui.held::<Preview>().0.session_id, "sess-2", "the clicked session is previewed");
+        Ok(())
     }
 
     #[test]
@@ -302,7 +307,7 @@ mod resize {
     fn resize_preserves_composer_content() {
         let mut app = TestUi::new();
 
-        app.terminal_event(crossterm::event::Event::Resize(120, 30));
+        app.terminal_event(Event::Resize(120, 30));
 
         app.type_text("hello resize");
         assert_eq!(app.app().composer().text(), "hello resize");
@@ -315,7 +320,7 @@ mod resize {
         ui.submit("before resize");
 
         ui.draw();
-        ui.terminal_event(crossterm::event::Event::Resize(120, 30));
+        ui.terminal_event(Event::Resize(120, 30));
         ui.draw();
 
         let viewport = buffer_text(ui.backend().buffer());
@@ -377,7 +382,7 @@ mod event_routing {
         ui.key(key(KeyCode::Enter));
 
         let response = ui.answer_to(response_rx);
-        assert_eq!(accepted_content(&response), serde_json::json!({ "choice": "second" }));
+        assert_eq!(accepted_content(&response), json!({ "choice": "second" }));
     }
 
     /// A survey of many questions walks one page at a time; every question
@@ -439,7 +444,7 @@ mod event_routing {
     /// arbitrary number of rows down. A click has to hit the option under the
     /// pointer rather than one counted from the top of the screen.
     #[test]
-    fn form_modal_click_answers_the_option_under_the_pointer() {
+    fn form_modal_click_answers_the_option_under_the_pointer() -> Result<(), &'static str> {
         let mut ui = TestUi::with_dimensions(80, 24);
         let schema = ElicitationSchema::new()
             .property("alpha", BooleanPropertySchema::new().default_value(false), false)
@@ -449,16 +454,16 @@ mod event_routing {
 
         ui.draw();
 
-        let screen = buffer_text(ui.backend().buffer());
-        let yes = screen.lines().position(|row| row.contains("1  Yes")).expect("the first option should be on screen");
-        ui.terminal_event(click(20, u16::try_from(yes).unwrap()));
+        let yes = row_containing(ui.backend().buffer(), "1  Yes").ok_or("the first option should be on screen")?;
+        ui.terminal_event(click(20, yes));
 
         ui.key(key(KeyCode::Enter));
         ui.key(key(KeyCode::Enter));
         ui.key(key(KeyCode::Enter));
 
         let response = ui.answer_to(response_rx);
-        assert_eq!(accepted_content(&response), serde_json::json!({ "alpha": true, "bravo": false }));
+        assert_eq!(accepted_content(&response), json!({ "alpha": true, "bravo": false }));
+        Ok(())
     }
 
     /// An option is as many rows as it was drawn on, so clicking a wrapped
@@ -479,22 +484,19 @@ mod event_routing {
 
         ui.draw();
 
-        let needle = "certainly-wraps";
-        for row in buffer_text(ui.backend().buffer())
-            .lines()
-            .enumerate()
-            .filter(|(_, row)| row.contains(needle) || row.contains("onto-a-second-row"))
-            .map(|(row, _)| row)
-            .collect::<Vec<_>>()
-        {
-            ui.terminal_event(click(20, u16::try_from(row).unwrap()));
+        let screen = ui.backend().buffer().clone();
+        for row in 0..screen.area.height {
+            let text = row_text(&screen, row);
+            if text.contains("certainly-wraps") || text.contains("onto-a-second-row") {
+                ui.terminal_event(click(20, row));
+            }
         }
         ui.key(key(KeyCode::Enter));
 
         let response = ui.answer_to(response_rx);
         assert_eq!(
             accepted_content(&response),
-            serde_json::json!({
+            json!({
                 "choice": "a-very-long-option-title-that-certainly-wraps-onto-a-second-row"
             })
         );
@@ -502,10 +504,8 @@ mod event_routing {
 }
 
 mod refocus_click {
-    use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodAgent};
-    use crossterm::event::Event;
-
     use super::*;
+    use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodAgent};
 
     fn codex_logged_in_via_browser() -> TestUi {
         let methods = vec![AuthMethod::Agent(AuthMethodAgent::new("codex", "Codex"))];
@@ -525,7 +525,7 @@ mod refocus_click {
         ui.terminal_event(Event::FocusGained);
         ui.click_text("Codex");
         ui.click_text("Codex");
-        assert_eq!(std::iter::from_fn(|| ui.try_held::<Login>()).count(), 1);
+        assert_eq!(iter::from_fn(|| ui.try_held::<Login>()).count(), 1);
     }
 
     #[test]
@@ -534,27 +534,27 @@ mod refocus_click {
         ui.terminal_event(Event::FocusGained);
         ui.key(key(KeyCode::Up));
         ui.click_text("Codex");
-        assert_eq!(std::iter::from_fn(|| ui.try_held::<Login>()).count(), 1);
+        assert_eq!(iter::from_fn(|| ui.try_held::<Login>()).count(), 1);
     }
 }
 
-fn mouse_event(kind: MouseEventKind, column: u16, row: u16) -> crossterm::event::Event {
-    crossterm::event::Event::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE })
+fn mouse_event(kind: MouseEventKind, column: u16, row: u16) -> Event {
+    Event::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE })
 }
 
-fn scroll_down(column: u16, row: u16) -> crossterm::event::Event {
+fn scroll_down(column: u16, row: u16) -> Event {
     mouse_event(MouseEventKind::ScrollDown, column, row)
 }
 
-fn scroll_up(column: u16, row: u16) -> crossterm::event::Event {
+fn scroll_up(column: u16, row: u16) -> Event {
     mouse_event(MouseEventKind::ScrollUp, column, row)
 }
 
-fn hover(column: u16, row: u16) -> crossterm::event::Event {
+fn hover(column: u16, row: u16) -> Event {
     mouse_event(MouseEventKind::Moved, column, row)
 }
 
-fn click(column: u16, row: u16) -> crossterm::event::Event {
+fn click(column: u16, row: u16) -> Event {
     mouse_event(MouseEventKind::Down(MouseButton::Left), column, row)
 }
 
@@ -567,4 +567,10 @@ fn moved_workspace(ui: &mut TestUi) -> Option<PathBuf> {
         WorkspaceMoveTarget::Existing { path } => Some(path),
         WorkspaceMoveTarget::New { .. } => None,
     }
+}
+
+fn sent_prompts(ui: &mut TestUi) -> Vec<String> {
+    iter::from_fn(|| ui.agent().received::<acp::PromptRequest>().try_recv().ok())
+        .map(|request| prompt_text(&request).unwrap_or_default().to_owned())
+        .collect()
 }

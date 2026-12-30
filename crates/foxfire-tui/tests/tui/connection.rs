@@ -8,10 +8,11 @@ use foxfire_tui::error::AppError;
 use foxfire_tui::open_session;
 use foxfire_tui::testing::TestUiBuilder;
 use std::cell::Cell;
+use std::iter;
 use std::path::PathBuf;
 
 #[test]
-fn remote_connection_loss_exits_with_error_without_resending() {
+fn remote_connection_loss_exits_with_error_without_resending() -> Result<(), &'static str> {
     let mut ui = TestUiBuilder::new()
         .session(SessionCoreConfigBuilder::remote_workspace)
         .agent(FakeAgent::hold::<PromptRequest>)
@@ -21,19 +22,20 @@ fn remote_connection_loss_exits_with_error_without_resending() {
 
     ui.disconnect_agent();
 
-    let error = ui.app().exit_result().unwrap().unwrap_err();
+    let error = ui.app().exit_result().and_then(Result::err).ok_or("the app exits with an error")?;
     assert!(matches!(error, AppError::ConnectionLost));
     assert!(error.to_string().contains("agent may still be running"));
     assert!(error.to_string().contains("before resubmitting"));
     assert!(!ui.app().has_modal());
     assert!(!ui.app().needs_mouse_capture());
     assert_eq!(
-        std::iter::from_fn(|| ui.agent().received::<PromptRequest>().try_recv().ok()).count(),
+        iter::from_fn(|| ui.agent().received::<PromptRequest>().try_recv().ok()).count(),
         1,
         "the prompt is sent once"
     );
     assert!(ui.agent().received::<CancelSessionNotification>().try_recv().is_err());
     assert!(ui.agent().received::<CloseSessionRequest>().try_recv().is_err());
+    Ok(())
 }
 
 #[test]

@@ -28,7 +28,6 @@ fn every_builtin_maps_semantic_roles_directly() -> Result<(), ThemeError> {
             (theme.warning, ui.warning),
             (theme.success, ui.positive),
             (theme.error, ui.destructive),
-            (theme.surface, ui.surface),
         ] {
             assert_eq!(actual, composite_color(expected, ui.canvas), "{}", descriptor.id);
         }
@@ -56,8 +55,8 @@ fn lists_use_shared_selection_instead_of_ordinary_surfaces() -> Result<(), Theme
             });
             assert_eq!(Some(buffer[(0, 0)].fg), selected.fg);
             assert_eq!(Some(buffer[(0, 0)].bg), selected.bg);
-            assert_ne!(buffer[(0, 0)].bg, theme.surface);
-            assert_eq!(buffer[(0, 1)].bg, theme.surface);
+            assert_ne!(Some(buffer[(0, 0)].bg), theme.surface_style().bg);
+            assert_eq!(Some(buffer[(0, 1)].bg), theme.surface_style().bg);
             assert_eq!(buffer[(0, 1)].fg, theme.warning);
         }
     }

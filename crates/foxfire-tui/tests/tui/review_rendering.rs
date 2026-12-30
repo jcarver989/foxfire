@@ -1,6 +1,7 @@
 use super::support::{
     Buffer, Cell, Color, Event, KeyCode, Modifier, Position, git_diff_screen, plan_meta, render_surface,
 };
+use clankerdiff_core::DiffError;
 use clankerdiff_ratatui::diff::FileDiff;
 use foxfire_core::elicitation::ElicitationId;
 use foxfire_tui::renderer::DrawContext;
@@ -8,16 +9,17 @@ use foxfire_tui::screens::artifact_review::ArtifactReviewScreen;
 use ratatui::layout::Rect;
 
 #[test]
-fn git_review_clears_underlying_content_only_inside_its_viewport() {
+fn git_review_clears_underlying_content_only_inside_its_viewport() -> Result<(), DiffError> {
     for y in [0, 2] {
         for lines in [1, 60] {
             let new = "fn added() {}\n".repeat(lines);
-            let mut screen = git_diff_screen(vec![FileDiff::from_texts("src/lib.rs", "", &new).unwrap()]);
+            let mut screen = git_diff_screen(vec![FileDiff::from_texts("src/lib.rs", "", &new)?]);
             assert_opaque_viewport(Rect::new(3, y, 120, 24), |area, buffer, cx| {
                 screen.render(area, buffer, cx);
             });
         }
     }
+    Ok(())
 }
 
 #[test]

@@ -1,9 +1,9 @@
 use super::support::*;
+use std::{env, iter};
 
 #[test]
 fn remote_resume_preserves_server_path_without_local_resolution() {
-    let cwd =
-        std::env::var_os("HOME").map_or_else(|| "/server".into(), std::path::PathBuf::from).join("remote-project");
+    let cwd = env::var_os("HOME").map_or_else(|| "/server".into(), PathBuf::from).join("remote-project");
     let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::remote_workspace).dimensions(160, 24).build();
     ui.begin_resume("saved", &cwd.display().to_string());
     ui.answer::<Resume>(Ok(acp::ResumeSessionResponse::new()));
@@ -105,7 +105,7 @@ fn session_preview_updated_when_selection_changes() {
     app.key(key(KeyCode::Down));
 
     let previewed: Vec<_> =
-        std::iter::from_fn(|| app.try_held::<Preview>()).map(|(request, _)| request.session_id).collect();
+        iter::from_fn(|| app.try_held::<Preview>()).map(|(request, _)| request.session_id).collect();
     assert_eq!(previewed, ["sess-1", "sess-2"]);
 }
 
@@ -224,14 +224,12 @@ fn composed_chars_do_not_filter_the_session_picker() {
         session_info("sess-2", "/tmp/two", "Session Two", "2025-01-02T00:00:00Z"),
     ]);
 
-    // Composed characters must not reach the picker's filter query.
     ui.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     ui.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::ALT));
     ui.assert_viewport_not_contains("'o'");
     ui.assert_viewport_contains("Session One");
     ui.assert_viewport_contains("Session Two");
 
-    // The plain character still filters.
     ui.key(key(KeyCode::Char('o')));
     ui.assert_viewport_contains("'o'");
 }

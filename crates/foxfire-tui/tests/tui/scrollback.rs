@@ -1,4 +1,5 @@
 use super::support::*;
+use agent_client_protocol::schema::MaybeUndefined;
 
 #[test]
 fn completed_large_reply_keeps_its_tail_in_the_viewport() {
@@ -25,17 +26,18 @@ fn committed_message_replacements_publish_a_corrected_transcript_once() {
 }
 
 #[test]
-fn late_chunk_for_a_fully_committed_message_is_not_lost() {
+fn late_chunk_for_a_fully_committed_message_is_not_lost() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     commit_overflowing_reply(&mut ui);
     ui.acp_event(text_chunk_with_id("next-reply", &"later response\n\n".repeat(30)));
     ui.assert_history_contains("finished reply");
     ui.acp_event(text_chunk_with_id("overflow-reply", "\n\nlate appendix"));
     let history = ui.history_text();
-    let corrected = history.split("superseded.").last().unwrap();
+    let (_, corrected) = history.rsplit_once("superseded.").ok_or("a corrected transcript")?;
     assert!(corrected.contains("late appendix"));
     assert_eq!(corrected.matches("overflow-line-0").count(), 1);
     assert_eq!(ui.history_text(), history);
+    Ok(())
 }
 
 #[test]
@@ -43,7 +45,7 @@ fn committed_message_clear_publishes_a_corrected_transcript() {
     let mut ui = TestUi::new();
     commit_overflowing_reply(&mut ui);
     ui.acp_event(session_update(acp::SessionUpdate::AgentMessage(
-        acp::AgentMessage::new("overflow-reply").content(agent_client_protocol::schema::MaybeUndefined::Null),
+        acp::AgentMessage::new("overflow-reply").content(MaybeUndefined::Null),
     )));
     ui.assert_history_contains("Transcript updated;");
     ui.assert_viewport_not_contains("overflow-line");
@@ -55,9 +57,8 @@ fn live_message_upserts_replace_clear_and_append_without_a_history_correction() 
     ui.acp_event(text_chunk_with_id("mutable", "a longer original"));
     ui.draw();
     for replacement in [Some("é"), None, Some(""), Some("new")] {
-        let content = replacement.map_or(agent_client_protocol::schema::MaybeUndefined::Null, |text| {
-            agent_client_protocol::schema::MaybeUndefined::Value(vec![acp::ContentBlock::from(text)])
-        });
+        let content =
+            replacement.map_or(MaybeUndefined::Null, |text| MaybeUndefined::Value(vec![acp::ContentBlock::from(text)]));
         ui.acp_event(session_update(acp::SessionUpdate::AgentMessage(
             acp::AgentMessage::new("mutable").content(content),
         )));
