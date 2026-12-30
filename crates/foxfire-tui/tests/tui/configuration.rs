@@ -64,7 +64,7 @@ fn tab_and_backtab_noop_without_cycleable_options() {
     app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
     app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
 
-    assert!(app.agent().config.try_recv().is_err());
+    assert!(app.agent().received::<acp::SetSessionConfigOptionRequest>().try_recv().is_err());
 }
 
 #[test]
@@ -73,11 +73,11 @@ fn command_picker_consumes_tab_without_changing_config() {
     let mut app = TestUiBuilder::new().session(|session| session.config_options(options)).build();
 
     app.key(key(KeyCode::Char('/')));
-    assert!(app.app().composer().has_completion());
+    assert!(app.app().composer().completion().is_some());
 
     app.key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE));
 
-    assert!(!app.app().composer().has_completion());
+    assert!(app.app().composer().completion().is_none());
 }
 
 #[test]

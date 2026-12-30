@@ -20,17 +20,17 @@ pub(crate) use foxfire_acp::testing::{
 use foxfire_core::composer::file_listing::{FileListing, RepoFiles};
 pub(crate) use foxfire_core::session_core::CommandEntry;
 
-pub(crate) use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+pub(crate) use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
-pub(crate) use foxfire_core::session_core::{ForegroundOperation, SessionCore};
+pub(crate) use foxfire_core::session_core::ForegroundOperation;
 pub(crate) use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 pub(crate) use foxfire_tui::command::HostCommandResult;
 pub(crate) use foxfire_tui::testing::ElicitationReply;
 pub(crate) use foxfire_tui::testing::{
-    BackendEvent, InstrumentedBackend, TestUi, TestUiBuilder, assert_buffer_eq, buffer_text, compaction_update,
-    context_cleared, has_cell, line_text, numbered_lines, render_surface, row_cells, row_containing, row_text,
-    rows_with_background, session_update, sub_agent_finished, sub_agent_started, sub_agent_tool_update, text_chunk,
-    text_chunk_with_id, text_diff, thought_chunk, thought_chunk_with_id, tool_completed, tool_status,
+    BackendEvent, InstrumentedBackend, TestUi, TestUiBuilder, buffer_text, compaction_update, context_cleared,
+    has_cell, line_text, numbered_lines, render_surface, row_cells, row_containing, row_text, rows_with_background,
+    session_update, sub_agent_finished, sub_agent_started, sub_agent_tool_update, text_chunk, text_chunk_with_id,
+    text_diff, thought_chunk, thought_chunk_with_id, tool_completed, tool_status,
 };
 pub(crate) use ratatui::buffer::{Buffer, Cell};
 pub(crate) use ratatui::layout::Position;
@@ -47,12 +47,10 @@ use clankerdiff_ratatui::diff::{DiffDocument, FileDiff};
 pub(crate) use clankerdiff_ratatui::diff::{FileStatus, StageState};
 pub(crate) use foxfire_acp::conversation::{ConversationContent, ConversationItem, ItemState, ToolCall, ToolStatus};
 use foxfire_tui::screens::git_diff::GitDiffScreen;
-pub(crate) use foxfire_tui::settings::overlay::SettingsOverlay;
-pub(crate) use foxfire_tui::settings::{StatusLineSegmentConfig, UiSettings};
+pub(crate) use foxfire_tui::settings::UiSettings;
 pub(crate) use foxfire_tui::surfaces::composer::Composer;
 pub(crate) use foxfire_tui::surfaces::picker::SlashCommand;
 pub(crate) use foxfire_tui::theme::Theme;
-pub(crate) use foxfire_tui::view::input::UiEvent;
 pub(crate) use foxfire_tui::view::syntax::highlight;
 
 pub(crate) type Step = fn(&mut TestUi);
@@ -67,17 +65,17 @@ pub(crate) type ListWorkspaces = WorkspaceListParams;
 pub(crate) type MoveWorkspace = WorkspaceMoveParams;
 
 pub(crate) fn sent_prompt(ui: &mut TestUi) -> acp::PromptRequest {
-    ui.agent().prompt.try_recv().expect("the agent received a prompt")
+    ui.agent().received::<acp::PromptRequest>().try_recv().expect("the agent received a prompt")
 }
 
 pub(crate) fn sent_prompts(ui: &mut TestUi) -> Vec<String> {
-    std::iter::from_fn(|| ui.agent().prompt.try_recv().ok())
+    std::iter::from_fn(|| ui.agent().received::<acp::PromptRequest>().try_recv().ok())
         .map(|request| prompt_text(&request).unwrap_or_default().to_owned())
         .collect()
 }
 
 pub(crate) fn sent_any_prompt(ui: &mut TestUi) -> bool {
-    ui.agent().prompt.try_recv().is_ok()
+    ui.agent().received::<acp::PromptRequest>().try_recv().is_ok()
 }
 
 pub(crate) fn prompt_text(request: &acp::PromptRequest) -> Option<&str> {
@@ -235,13 +233,17 @@ pub(crate) fn new_session_created(ui: &mut TestUi, session_id: &str, config_opti
 }
 
 pub(crate) fn assert_sets_config_option(ui: &mut TestUi, id: &str, value: &str) {
-    let request = ui.agent().config.try_recv().expect("the agent was asked to change a setting");
+    let request = ui
+        .agent()
+        .received::<acp::SetSessionConfigOptionRequest>()
+        .try_recv()
+        .expect("the agent was asked to change a setting");
     assert_eq!(request.config_id, acp::SessionConfigId::new(id.to_string()));
     assert_eq!(request.value, acp::SessionConfigOptionValue::id(value));
 }
 
 pub(crate) fn assert_authenticates_mcp_server(ui: &mut TestUi, name: &str) {
-    let request = ui.agent().mcp.try_recv().expect("the agent was asked to authenticate a server");
+    let request = ui.agent().received::<McpRequest>().try_recv().expect("the agent was asked to authenticate a server");
     assert!(matches!(&request, McpRequest::Authenticate { server_name, .. } if server_name == name), "{request:?}");
 }
 

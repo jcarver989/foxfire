@@ -1,11 +1,13 @@
 use super::support::*;
+use foxfire_tui::surfaces::composer::ComposerOutcome;
+use foxfire_tui::theme::ThemeLoadError;
 
 #[test]
 fn composer_moves_vertically_before_recalling_history() {
     let mut composer = Composer::new();
     composer.insert_str("one\nsecond");
-    composer.move_left();
-    composer.move_left();
+    composer.apply_edit_key(key(KeyCode::Left));
+    composer.apply_edit_key(key(KeyCode::Left));
 
     assert!(composer.move_up());
     assert_eq!(composer.cursor_position(), (0, 3));
@@ -39,10 +41,10 @@ fn command_picker_filters_and_applies_selected_command() {
     assert_eq!(composer.completion().map(foxfire_tui::surfaces::picker::CompletionOverlay::query), Some("sea"));
     assert!(completion_contains(&mut composer, "/search"));
 
-    let selected = composer.accept_command().unwrap();
-    assert_eq!(selected.name(), "search");
+    let accepted = composer.accept_selected();
+    assert!(matches!(&accepted, ComposerOutcome::AcceptedCommand(command) if command.name() == "search"));
     assert_eq!(composer.text(), "/search");
-    assert!(!composer.has_completion());
+    assert!(composer.completion().is_none());
 }
 
 #[test]
@@ -56,10 +58,11 @@ fn file_picker_filters_and_inserts_a_mention() {
     assert_eq!(composer.completion().map(foxfire_tui::surfaces::picker::CompletionOverlay::query), Some("main"));
     assert!(completion_contains(&mut composer, "src/main.rs"));
 
-    let selected = composer.accept_file().unwrap();
-    assert_eq!(selected.display_name, "src/main.rs");
+    composer.accept_selected();
     assert_eq!(composer.text(), "@src/main.rs ");
-    assert!(!composer.has_completion());
+    let mentions: Vec<_> = composer.selected_mentions().into_iter().map(|mention| mention.display_name).collect();
+    assert_eq!(mentions, ["src/main.rs"]);
+    assert!(composer.completion().is_none());
 }
 
 #[test]
@@ -72,7 +75,7 @@ fn selected_file_is_sent_as_an_acp_resource_attachment() {
     assert_eq!(app.app().composer().text(), "@context.txt ");
     app.key(key(KeyCode::Enter));
 
-    let prompt = app.agent().prompt.try_recv().expect("the agent received the prompt").prompt;
+    let prompt = sent_prompt(&mut app).prompt;
     assert!(
         matches!(&prompt[..], [acp::ContentBlock::Text(text), acp::ContentBlock::Resource(_)] if text.text == "@context.txt ")
     );
@@ -113,7 +116,7 @@ fn composer_history_restores_the_unsubmitted_draft() {
 fn composer_edits_unicode_without_splitting_graphemes() {
     let mut composer = Composer::new();
     composer.insert_str("a界🙂");
-    composer.move_left();
+    composer.apply_edit_key(key(KeyCode::Left));
     composer.backspace();
 
     assert_eq!(composer.text(), "a🙂");
@@ -130,7 +133,7 @@ fn markdown_styles_stream_live_and_finalize_once() {
     let mut ui = TestUi::new();
     let heading = ui.app().theme().heading;
     ui.submit("render markdown");
-    ui.acp_event(text_chunk("# Heading\n\n**boldword** and *italicword*"));
+    ui.acp_event(text_chunk("# Heading\n\n**boldword**, *italicword* and `codeword`"));
 
     let conversation = ui.conversation();
     assert!(buffer_text(&conversation).contains("# Heading"));
@@ -142,41 +145,17 @@ fn markdown_styles_stream_live_and_finalize_once() {
 
     let conversation = ui.conversation_text();
     assert_eq!(conversation.matches("Heading").count(), 1);
-    assert!(!conversation.contains("**boldword**"));
+    assert!(conversation.contains("boldword, italicword and codeword"), "{conversation}");
 }
 
 #[test]
-fn fenced_code_info_string_is_syntax_highlighted_with_token_colors() {
-    let mut ui = TestUi::new();
-    let code_background = ui.app().theme().code_bg;
-    ui.turn("show code", "```rust title=\"example.rs\"\nfn highlighted() {}\n```");
-
-    let conversation = ui.conversation();
-    assert!(buffer_text(&conversation).contains("fn highlighted()"));
-    assert!(has_cell(&conversation, "f", |cell| cell.bg == code_background));
-    let keyword_color = conversation
-        .content
-        .iter()
-        .find(|cell| cell.symbol() == "f" && cell.bg == code_background)
-        .map(|cell| cell.fg)
-        .expect("rendered Rust keyword");
-    let identifier_color = conversation
-        .content
-        .iter()
-        .find(|cell| cell.symbol() == "h" && cell.bg == code_background)
-        .map(|cell| cell.fg)
-        .expect("rendered Rust identifier");
-    assert_ne!(keyword_color, identifier_color, "Rust keywords and identifiers should use distinct colors");
-}
-
-#[test]
-fn fenced_code_streamed_across_chunks_is_syntax_highlighted() {
+fn fenced_code_streamed_across_chunks_is_syntax_highlighted_despite_its_info_string() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     let code_background = ui.app().theme().code_bg;
     ui.submit("show code");
     ui.acp_event(text_chunk("Example:\n"));
     ui.draw();
-    ui.acp_event(text_chunk("```rust\n"));
+    ui.acp_event(text_chunk("```rust title=\"example.rs\"\n"));
     ui.draw();
     ui.acp_event(text_chunk("fn highlighted() {}\n"));
 
@@ -187,31 +166,33 @@ fn fenced_code_streamed_across_chunks_is_syntax_highlighted() {
 
     let conversation = ui.conversation();
     let cells =
-        row_cells(&conversation, row_containing(&conversation, "fn highlighted()").expect("rendered code line"));
-    let keyword = cells.iter().find(|cell| cell.symbol() == "f").expect("fn keyword");
-    let identifier = cells.iter().find(|cell| cell.symbol() == "h").expect("highlighted identifier");
+        row_cells(&conversation, row_containing(&conversation, "fn highlighted()").ok_or("rendered code line")?);
+    let keyword = cells.iter().find(|cell| cell.symbol() == "f").ok_or("fn keyword")?;
+    let identifier = cells.iter().find(|cell| cell.symbol() == "h").ok_or("highlighted identifier")?;
     assert_eq!(keyword.bg, code_background);
     assert_eq!(identifier.bg, code_background);
     assert_ne!(keyword.fg, identifier.fg, "streamed fences must keep syntax highlighting");
+    Ok(())
 }
 
 #[test]
-fn fenced_code_line_comment_does_not_consume_following_code() {
+fn fenced_code_line_comment_does_not_consume_following_code() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     let code_background = ui.app().theme().code_bg;
     ui.turn("show documented code", "```python\n# Documentation\nif condition:\n    pass\n```");
 
     let conversation = ui.conversation();
-    let row = row_containing(&conversation, "if condition").expect("Python conditional after line comment");
+    let row = row_containing(&conversation, "if condition").ok_or("Python conditional after line comment")?;
     let cells = row_cells(&conversation, row);
-    let keyword_color = cells.iter().find(|cell| cell.symbol() == "i").expect("if keyword").fg;
-    let identifier_color = cells.iter().find(|cell| cell.symbol() == "c").expect("condition identifier").fg;
+    let keyword_color = cells.iter().find(|cell| cell.symbol() == "i").ok_or("if keyword")?.fg;
+    let identifier_color = cells.iter().find(|cell| cell.symbol() == "c").ok_or("condition identifier")?.fg;
     assert_ne!(keyword_color, identifier_color, "line comments must not disable highlighting on following lines");
     assert!(cells.iter().all(|cell| cell.bg == code_background || cell.symbol() == " "));
+    Ok(())
 }
 
 #[test]
-fn completed_tool_diff_is_themed_and_rendered_once() {
+fn completed_tool_diff_is_themed_and_rendered_once() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     let removed_background = ui.app().theme().diff_removed_bg;
     let added_background = ui.app().theme().diff_added_bg;
@@ -224,10 +205,11 @@ fn completed_tool_diff_is_themed_and_rendered_once() {
     assert_eq!(text.matches("old_name").count(), 1);
     assert_eq!(text.matches("new_name").count(), 1);
     let row_has_background = |row, background| row_cells(&conversation, row).iter().any(|cell| cell.bg == background);
-    let removed_row = row_containing(&conversation, "old_name").expect("rendered removed diff row");
-    let added_row = row_containing(&conversation, "new_name").expect("rendered added diff row");
+    let removed_row = row_containing(&conversation, "old_name").ok_or("rendered removed diff row")?;
+    let added_row = row_containing(&conversation, "new_name").ok_or("rendered added diff row")?;
     assert!(row_has_background(removed_row, removed_background));
     assert!(row_has_background(added_row, added_background));
+    Ok(())
 }
 
 #[test]
@@ -256,7 +238,7 @@ fn wide_diff_marks_truncated_panel_content() {
 }
 
 #[test]
-fn markdown_blockquote_prefixes_inline_code_first_content() {
+fn markdown_blockquote_prefixes_inline_code_first_content() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(44, 15);
     let code_background = clankerdiff_ratatui::composite_color(
         ui.app().theme().review().markdown.inline_code_background,
@@ -265,58 +247,63 @@ fn markdown_blockquote_prefixes_inline_code_first_content() {
     ui.turn("quote this", "> `quoted`");
 
     let conversation = ui.conversation();
-    let row = row_containing(&conversation, "quoted").expect("blockquote content should render");
+    let row = row_containing(&conversation, "quoted").ok_or("blockquote content should render")?;
     assert_eq!(row_text(&conversation, row).trim_end(), "  │ quoted");
     assert!(
         has_cell(&conversation, "q", |cell| cell.bg == code_background),
         "inline code keeps its background inside a blockquote"
     );
+    Ok(())
 }
 
 #[test]
-fn markdown_horizontal_rule_uses_available_width() {
+fn markdown_horizontal_rule_uses_available_width() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(24, 15);
     ui.turn("add a rule", "---");
 
     let conversation = ui.conversation();
-    let row = row_containing(&conversation, "─").expect("horizontal rule should render");
+    let row = row_containing(&conversation, "─").ok_or("horizontal rule should render")?;
     assert_eq!(row_text(&conversation, row).trim_end(), format!("  {}", "─".repeat(20)));
+    Ok(())
 }
 
 #[test]
-fn transcript_markdown_wraps_at_content_width() {
+fn transcript_markdown_wraps_at_content_width() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(13, 15);
     ui.turn("wrap words", "alpha beta gamma");
 
     let conversation = ui.conversation();
-    let alpha = row_containing(&conversation, "alpha").expect("first word should render");
+    let alpha = row_containing(&conversation, "alpha").ok_or("first word should render")?;
     assert_eq!(row_text(&conversation, alpha).trim_end(), "  alpha bet");
     assert_eq!(row_text(&conversation, alpha + 1).trim_end(), "  a gamma");
+    Ok(())
 }
 
 #[test]
-fn transcript_markdown_separates_a_heading_from_its_paragraph() {
+fn transcript_markdown_separates_a_heading_from_its_paragraph() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(44, 15);
     ui.turn("heading test", "# Heading\n\nParagraph text.");
 
     let conversation = ui.conversation();
-    let heading = row_containing(&conversation, "Heading").expect("heading should render");
-    let paragraph = row_containing(&conversation, "Paragraph").expect("paragraph should render");
+    let heading = row_containing(&conversation, "Heading").ok_or("heading should render")?;
+    let paragraph = row_containing(&conversation, "Paragraph").ok_or("paragraph should render")?;
     assert_eq!(paragraph, heading + 2, "heading and paragraph need one blank row");
     assert_eq!(row_text(&conversation, heading).trim_end(), "  # Heading");
     assert_eq!(row_text(&conversation, paragraph).trim_end(), "  Paragraph text.");
+    Ok(())
 }
 
 #[test]
-fn transcript_wrapping_expands_tabs() {
+fn transcript_wrapping_expands_tabs() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(8, 15);
     ui.turn("hello", "a\tb");
 
     let conversation = ui.conversation();
-    let a_row = row_containing(&conversation, "a").expect("tab-expanded row should render");
-    let b_row = row_containing(&conversation, "b").expect("wrapped word should render");
+    let a_row = row_containing(&conversation, "a").ok_or("tab-expanded row should render")?;
+    let b_row = row_containing(&conversation, "b").ok_or("wrapped word should render")?;
     assert_eq!(b_row, a_row + 1, "the tab-expanded word must wrap onto its own row");
     assert!(row_text(&conversation, a_row).starts_with("  a   "), "tab must expand to the next tab stop");
+    Ok(())
 }
 
 #[test]
@@ -394,31 +381,21 @@ fn default_theme_is_sage() {
 }
 
 #[test]
-fn theme_loads_semantic_colors_from_json_file() {
-    let mut file = tempfile::Builder::new().suffix(".json").tempfile().unwrap();
+fn theme_loads_semantic_colors_from_json_file() -> Result<(), ThemeLoadError> {
+    let mut file = tempfile::Builder::new().suffix(".json").tempfile()?;
     let mut review = clankerdiff_ratatui::theme::ReviewTheme::default();
     review.ui.text = clankerdiff_ratatui::theme::Rgba::new(0x11, 0x22, 0x33, 255);
     review.ui.canvas = clankerdiff_ratatui::theme::Rgba::new(1, 2, 3, 255);
     review.ui.accent = clankerdiff_ratatui::theme::Rgba::new(0x44, 0x55, 0x66, 255);
     review.markdown.heading = clankerdiff_ratatui::theme::Rgba::new(0xab, 0xcd, 0xef, 255);
-    file.write_all(&review.to_bytes().unwrap()).unwrap();
-    let theme = Theme::load_from_path(file.path()).unwrap();
+    file.write_all(&review.to_bytes()?)?;
+    let theme = Theme::load_from_path(file.path())?;
 
     assert_eq!(theme.text_primary, Color::Rgb(0x11, 0x22, 0x33));
     assert_eq!(theme.background, Color::Rgb(0x01, 0x02, 0x03));
     assert_eq!(theme.accent, Color::Rgb(0x44, 0x55, 0x66));
     assert_eq!(theme.heading, Color::Rgb(0xab, 0xcd, 0xef));
-}
-
-#[test]
-fn markdown_rendering_preserves_semantic_content_and_styles() {
-    let mut ui = TestUi::new();
-    ui.turn("markdown rendering", "# Heading\n\n**bold** and `code`");
-
-    ui.assert_conversation_contains("Heading");
-    ui.assert_conversation_contains("bold");
-    ui.assert_conversation_contains("code");
-    ui.assert_conversation_not_contains("**");
+    Ok(())
 }
 
 #[test]
@@ -450,7 +427,7 @@ fn invalid_theme_paths_return_errors() {
 }
 
 #[test]
-fn large_markdown_history_preserves_order_across_scrollback_and_viewport() {
+fn large_markdown_history_preserves_order_across_scrollback_and_viewport() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     ui.turn("long response", &numbered_lines("paragraph", 40));
 
@@ -458,22 +435,8 @@ fn large_markdown_history_preserves_order_across_scrollback_and_viewport() {
     let text = buffer_text(&conversation);
     assert_eq!(text.matches("paragraph-0").count(), 1, "conversation:\n{text}");
     assert_eq!(text.matches("paragraph-39").count(), 1);
-    assert!(text.find("paragraph-0").unwrap() < text.find("paragraph-39").unwrap());
-}
-
-#[test]
-fn settings_deserializes_status_line() {
-    let settings: UiSettings = serde_json::from_str(
-        r#"{"contentPadding":4,"theme":{"source":"file","file":"nord.json"},"statusLine":{"left":[{"type":"cwd"}],"right":[{"type":"agent"}]}}"#,
-    )
-    .unwrap();
-
-    assert_eq!(settings.content_padding, Some(4));
-    assert_eq!(settings.theme.selection_id(), "file:nord.json");
-    assert!(settings.status_line.is_some());
-    let sl = settings.status_line.unwrap();
-    assert_eq!(sl.left, Some(vec![StatusLineSegmentConfig::Cwd { max_width: None }]));
-    assert_eq!(sl.right, Some(vec![StatusLineSegmentConfig::Agent]));
+    assert!(text.find("paragraph-0").ok_or("paragraph-0")? < text.find("paragraph-39").ok_or("paragraph-39")?);
+    Ok(())
 }
 
 #[test]
@@ -489,7 +452,7 @@ fn one_row_inline_viewport_draws_without_panicking() {
 /// repainted, so the frame is drawn exactly once in its final position. Drawing
 /// first would briefly show a viewport that does not yet reflect that insertion.
 #[test]
-fn history_is_inserted_before_the_live_viewport_is_drawn() {
+fn history_is_inserted_before_the_live_viewport_is_drawn() -> Result<(), &'static str> {
     let mut ui = TestUi::with_backend(InstrumentedBackend::new(40, 15));
     ui.draw();
     ui.backend_mut().take_events();
@@ -498,14 +461,15 @@ fn history_is_inserted_before_the_live_viewport_is_drawn() {
     ui.draw();
 
     let events = ui.backend_mut().take_events();
-    let draw = events.iter().position(|event| *event == BackendEvent::ShowCursor).unwrap();
-    let insert = events.iter().position(|event| matches!(event, BackendEvent::Scroll)).unwrap();
+    let draw = events.iter().position(|event| *event == BackendEvent::ShowCursor).ok_or("a frame")?;
+    let insert = events.iter().position(|event| matches!(event, BackendEvent::Scroll)).ok_or("an insertion")?;
     assert!(insert < draw, "expected history insertion before viewport draw: {events:?}");
     assert_eq!(
         events.iter().filter(|event| **event == BackendEvent::ShowCursor).count(),
         1,
         "the frame should be drawn once, not once per side of the insertion: {events:?}"
     );
+    Ok(())
 }
 
 #[test]

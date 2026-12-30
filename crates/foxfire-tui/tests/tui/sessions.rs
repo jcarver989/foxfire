@@ -31,9 +31,8 @@ fn clear_creates_new_session_and_resets_state() {
     new_session_created(&mut ui, "new-session", vec![select_option("model", "sonnet")]);
 
     assert_ne!(ui.app().core().conversation().id(), old_conversation);
-    assert!(!ui.app().core().conversation().items().iter().any(|item| {
-        matches!(item.content(), ConversationContent::Notice(notice) if notice.text.contains("New session created"))
-    }));
+    let items = ui.app().core().conversation().items();
+    assert!(!items.iter().any(|item| matches!(item.content(), ConversationContent::Notice(_))));
     ui.assert_viewport_not_contains("old message");
 }
 
@@ -200,7 +199,7 @@ fn builtin_clear_appears_in_command_picker() {
     let mut ui = TestUi::new();
 
     ui.key(key(KeyCode::Char('/')));
-    assert!(ui.app().composer().has_completion());
+    assert!(ui.app().composer().completion().is_some());
 
     ui.assert_viewport_contains("/clear");
     ui.assert_viewport_contains("/resume");

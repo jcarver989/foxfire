@@ -136,14 +136,7 @@ fn attachment_chips_render_in_layout() {
     let mut app = with_media(&["photo.png"]).build();
     paste_media(&mut app, "photo.png");
 
-    let layout = app.composer_layout(80);
-    let text: String = layout
-        .lines
-        .iter()
-        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(text.contains("attached image: photo.png"));
+    app.assert_viewport_contains("attached image: photo.png");
 }
 
 #[test]

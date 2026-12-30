@@ -127,7 +127,7 @@ fn completed_turn_settles_into_a_stable_viewport() {
 }
 
 #[test]
-fn scoped_buffers_partition_the_committed_and_live_conversation() {
+fn scoped_buffers_partition_the_committed_and_live_conversation() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     ui.submit("hello");
     ui.acp_event(text_chunk(&format!("{}still-streaming", numbered_lines("overflow-line", 30))));
@@ -138,9 +138,13 @@ fn scoped_buffers_partition_the_committed_and_live_conversation() {
     ui.assert_viewport_contains("still-streaming");
     ui.assert_viewport_not_contains("overflow-line-0");
     let conversation = ui.conversation_text();
-    assert!(conversation.find("overflow-line-0").unwrap() < conversation.find("still-streaming").unwrap());
+    assert!(
+        conversation.find("overflow-line-0").ok_or("overflow-line-0")?
+            < conversation.find("still-streaming").ok_or("still-streaming")?
+    );
     ui.assert_conversation_contains("overflow-line-29");
     ui.assert_conversation_not_contains("never-rendered");
+    Ok(())
 }
 
 #[test]
@@ -175,19 +179,4 @@ fn resize_growth_keeps_canonical_history_visible() {
     );
     ui.assert_conversation_contains("queued-line-29");
     assert_eq!(ui.history_text().matches("queued-line-0").count(), 1);
-}
-
-#[test]
-#[should_panic(expected = "line 0 mismatch")]
-fn assert_buffer_eq_reports_the_first_mismatched_line() {
-    let mut buffer = Buffer::empty(ratatui::layout::Rect::new(0, 0, 3, 1));
-    buffer.set_string(0, 0, "abc", ratatui::style::Style::default());
-    assert_buffer_eq(&buffer, &["abd"]);
-}
-
-#[test]
-fn assert_buffer_eq_ignores_styles_and_trailing_spaces() {
-    let mut buffer = Buffer::empty(ratatui::layout::Rect::new(0, 0, 5, 2));
-    buffer.set_string(0, 0, "abc", ratatui::style::Style::from((Color::Red, Modifier::BOLD)));
-    assert_buffer_eq(&buffer, &["abc", ""]);
 }

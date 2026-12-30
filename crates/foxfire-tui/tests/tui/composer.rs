@@ -17,7 +17,7 @@ fn layout_frames_wrapped_rows_between_rules_and_tracks_the_cursor() {
         let mut composer = Composer::new();
         composer.insert_str(text);
         for _ in 0..moves_left {
-            composer.move_left();
+            composer.apply_edit_key(key(KeyCode::Left));
         }
         let layout = composer.layout(width, &Theme::default());
         let lines: Vec<String> = layout.lines.iter().map(line_text).collect();
@@ -55,8 +55,8 @@ fn narrow_unicode_wrap_preserves_characters_and_display_width() {
 fn vertical_movement_follows_wrapped_rows() {
     let mut composer = Composer::new();
     composer.insert_str("abcdefgh");
-    composer.move_left();
-    composer.move_left();
+    composer.apply_edit_key(key(KeyCode::Left));
+    composer.apply_edit_key(key(KeyCode::Left));
     composer.on_resize(6);
 
     assert!(composer.move_up(), "up should step onto the wrapped row above rather than recall history");
@@ -86,7 +86,7 @@ fn tiny_terminal_does_not_overwrite_status_line() {
 }
 
 #[test]
-fn overlay_does_not_duplicate_border_rows() {
+fn overlay_does_not_duplicate_border_rows() -> Result<(), &'static str> {
     let mut composer = Composer::new();
     composer.insert_char('/');
     composer.open_command_picker(vec![SlashCommand::Agent(CommandEntry {
@@ -101,7 +101,8 @@ fn overlay_does_not_duplicate_border_rows() {
 
     // framing + overlay should not duplicate rules
     assert!(line_text(&layout.lines[0]).chars().all(|c| c == '─'), "top rule present");
-    assert!(line_text(layout.lines.last().unwrap()).chars().all(|c| c == '─'), "bottom rule present");
+    assert!(line_text(layout.lines.last().ok_or("a last row")?).chars().all(|c| c == '─'), "bottom rule present");
+    Ok(())
 }
 
 #[test]
@@ -120,125 +121,50 @@ fn paste_keeps_text_newlines_and_tabs_but_strips_other_control_characters() {
 }
 
 #[test]
-fn ctrl_a_moves_to_line_start() {
-    let mut composer = Composer::new();
-    composer.insert_str("hello world");
-    composer.move_left();
-    composer.move_left();
-    composer.move_line_start();
-    assert_eq!(composer.cursor_position(), (0, 0));
+fn line_keys_move_to_the_ends_of_the_logical_line() {
+    let (left, home) = (key(KeyCode::Left), key(KeyCode::Home));
+    let (start, end) = (ctrl('a'), ctrl('e'));
+    for (text, keys, cursor) in [
+        ("hello world", &[left, left, start][..], (0, 0)),
+        ("hello world", &[start, end][..], (0, 11)),
+        ("hello world", &[home, end][..], (0, 11)),
+        ("first line\nsecond line", &[start][..], (1, 0)),
+        ("first line\nsecond line", &[start, start, end][..], (1, 11)),
+    ] {
+        let mut ui = TestUi::new();
+        ui.paste(text);
+        for key in keys {
+            ui.key(*key);
+        }
+        assert_eq!(ui.app().composer().cursor_position(), cursor, "{text:?} after {keys:?}");
+    }
 }
 
 #[test]
-fn ctrl_e_moves_to_line_end() {
-    let mut composer = Composer::new();
-    composer.insert_str("hello world");
-    composer.move_line_start();
-    composer.move_line_end();
-    assert_eq!(composer.cursor_position(), (0, 11));
+fn newline_chords_close_the_completion_and_insert_a_newline() {
+    for (trigger, chord) in [
+        ("/", KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT)),
+        ("/", KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+        ("@", ctrl('j')),
+    ] {
+        let mut ui = TestUi::new();
+        ui.type_text(trigger);
+        assert!(ui.app().composer().completion().is_some(), "{trigger:?} opens a completion");
+
+        ui.key(chord);
+        assert!(ui.app().composer().completion().is_none(), "{chord:?} closes the completion");
+        assert_eq!(ui.app().composer().text(), format!("{trigger}\n"), "{chord:?}");
+    }
 }
 
 #[test]
-fn ctrl_a_stays_within_logical_line_for_multiline() {
-    let mut composer = Composer::new();
-    composer.insert_str("first line\nsecond line");
-    // cursor at end of "second line"
-    composer.move_line_start();
-    assert_eq!(composer.cursor_position(), (1, 0), "cursor at start of second line");
-}
-
-#[test]
-fn ctrl_e_stays_within_logical_line_for_multiline() {
-    let mut composer = Composer::new();
-    composer.insert_str("first line\nsecond line");
-    composer.move_line_start();
-    composer.move_line_start();
-    composer.move_line_end();
-    assert_eq!(composer.cursor_position(), (1, 11), "cursor stays at end of second line");
-}
-
-#[test]
-fn app_routes_ctrl_a_to_move_line_start() {
-    let mut app = TestUi::new();
-    app.type_text("hello");
-    app.key(key(KeyCode::Left));
-    app.key(key(KeyCode::Left));
-    app.key(ctrl('a'));
-    assert_eq!(app.app().composer().cursor_position(), (0, 0));
-}
-
-#[test]
-fn app_routes_ctrl_e_to_move_line_end() {
-    let mut app = TestUi::new();
-    app.type_text("hello");
-    app.key(key(KeyCode::Home));
-    app.key(ctrl('e'));
-    assert_eq!(app.app().composer().cursor_position(), (0, 5));
-}
-
-#[test]
-fn shift_enter_closes_command_overlay_and_inserts_newline() {
-    let mut app = TestUi::new();
-    app.key(key(KeyCode::Char('/')));
-    assert!(app.app().composer().has_completion(), "command overlay active");
-
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
-    assert!(!app.app().composer().has_completion(), "overlay closed after Shift+Enter");
-    assert_eq!(app.app().composer().text(), "/\n");
-}
-
-#[test]
-fn ctrl_j_closes_file_overlay_and_inserts_newline() {
-    let mut app = TestUiBuilder::new().session(|session| session.working_dir("/workspace")).build();
-    app.key(key(KeyCode::Char('@')));
-    assert!(app.app().composer().has_completion(), "file overlay active");
-
-    app.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
-    assert!(!app.app().composer().has_completion(), "overlay closed after Ctrl-J");
-    assert_eq!(app.app().composer().text(), "@\n");
-}
-
-#[test]
-fn alt_enter_closes_command_overlay_and_inserts_newline() {
-    let mut app = TestUi::new();
-    app.key(key(KeyCode::Char('/')));
-    assert!(app.app().composer().has_completion());
-
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
-    assert!(!app.app().composer().has_completion(), "overlay closed after Alt+Enter");
-    assert_eq!(app.app().composer().text(), "/\n");
-}
-
-#[test]
-fn clear_replaces_the_conversation_once() {
-    let mut app = TestUi::new();
-    let old_conversation = app.app().core().conversation().id();
-
-    app.run_command("/clear");
-
-    new_session_created(&mut app, "new-session", vec![select_option("model", "sonnet")]);
-
-    assert_ne!(app.app().core().conversation().id(), old_conversation);
-    assert_eq!(
-        app.app()
-            .core()
-            .conversation()
-            .items()
-            .iter()
-            .filter(|item| matches!(item.content(), ConversationContent::Notice(_)))
-            .count(),
-        0,
-    );
-}
-
-#[test]
-fn composer_highlights_at_mentions_in_info_color() {
+fn composer_highlights_at_mentions_in_info_color() -> Result<(), &'static str> {
     let theme = Theme::default();
     let mut composer = Composer::new();
     composer.insert_str("fix ");
     composer.insert_char('@');
     open_file_picker(&mut composer, &["lib.rs"]);
-    composer.accept_file();
+    composer.accept_selected();
     // buffer is now "fix @lib.rs "
 
     let layout = composer.layout(80, &theme);
@@ -247,11 +173,12 @@ fn composer_highlights_at_mentions_in_info_color() {
         .spans
         .iter()
         .find(|span| span.content.contains("@lib.rs"))
-        .expect("a span containing the mention should exist");
+        .ok_or("a span containing the mention should exist")?;
     assert_eq!(mention_span.style.fg, Some(theme.info), "@mention should be highlighted in the info colour");
 
-    let plain_span = prompt_line.spans.iter().find(|span| span.content.contains("fix")).expect("plain text span");
+    let plain_span = prompt_line.spans.iter().find(|span| span.content.contains("fix")).ok_or("plain text span")?;
     assert_eq!(plain_span.style.fg, Some(theme.text_primary), "non-mention text stays primary");
+    Ok(())
 }
 
 #[test]
@@ -261,11 +188,11 @@ fn selected_mentions_match_whole_tokens_not_substrings() {
     let mut composer = Composer::new();
     composer.insert_char('@');
     open_file_picker(&mut composer, &["foo.rs"]);
-    composer.accept_file();
+    composer.accept_selected();
     assert_eq!(composer.text(), "@foo.rs ");
 
     // Extend the accepted token into a different name: `@foo.rsx`.
-    composer.move_line_end();
+    composer.apply_edit_key(ctrl('e'));
     composer.backspace();
     composer.insert_char('x');
     assert_eq!(composer.text(), "@foo.rsx");
@@ -282,7 +209,7 @@ fn selected_matches_mention_with_exact_token() {
     let mut composer = Composer::new();
     composer.insert_char('@');
     open_file_picker(&mut composer, &["lib.rs"]);
-    composer.accept_file();
+    composer.accept_selected();
 
     let mentions = composer.selected_mentions();
     assert_eq!(mentions.len(), 1, "exact mention token should be selected");
@@ -319,5 +246,47 @@ fn pasting_a_space_into_a_file_mention_ends_the_completion() {
     ui.paste("src fix");
 
     assert_eq!(ui.app().composer().text(), "@src fix");
-    assert!(!ui.app().composer().has_completion(), "a mention ends at whitespace, like a typed space");
+    assert!(ui.app().composer().completion().is_none(), "a mention ends at whitespace, like a typed space");
+}
+
+#[test]
+fn edit_keys_are_consumed_and_other_chords_are_not_typed() {
+    let mut composer = Composer::new();
+    composer.insert_str("ab");
+    for (pressed, consumed, text, column) in [
+        (key(KeyCode::Right), true, "ab", 2),
+        (key(KeyCode::Delete), true, "ab", 2),
+        (key(KeyCode::Home), true, "ab", 0),
+        (key(KeyCode::Left), true, "ab", 0),
+        (key(KeyCode::Backspace), true, "ab", 0),
+        (key(KeyCode::Char('X')), true, "Xab", 1),
+        (key(KeyCode::Delete), true, "Xb", 1),
+        (ctrl('e'), true, "Xb", 2),
+        (ctrl('x'), false, "Xb", 2),
+        (key(KeyCode::Enter), false, "Xb", 2),
+    ] {
+        assert_eq!(composer.apply_edit_key(pressed), consumed, "{pressed:?}");
+        assert_eq!((composer.text(), composer.cursor_position()), (text, (0, column)), "{pressed:?}");
+    }
+
+    assert_eq!(composer.take_submission().text, "Xb");
+    assert_eq!((composer.text(), composer.cursor_position()), ("", (0, 0)));
+}
+
+#[test]
+fn accepting_a_completion_inside_a_line_leaves_the_cursor_after_it() {
+    let mut composer = Composer::new();
+    composer.insert_str("say  here");
+    for _ in " here".chars() {
+        composer.apply_edit_key(key(KeyCode::Left));
+    }
+    composer.insert_char('@');
+    open_file_picker(&mut composer, &["foo.rs"]);
+    composer.insert_str("fo");
+    composer.refresh_overlay_query();
+
+    composer.accept_selected();
+
+    assert_eq!(composer.text(), "say @foo.rs  here");
+    assert_eq!(composer.cursor_position(), (0, 12));
 }

@@ -1,4 +1,6 @@
-use agent_client_protocol::v2::schema::{AuthMethodId, PromptRequest, SessionId};
+use agent_client_protocol::v2::schema::{
+    AuthMethodId, CancelSessionNotification, CloseSessionRequest, LoginAuthRequest, PromptRequest, SessionId,
+};
 use foxfire_acp::testing::{FakeAgent, run_local};
 use foxfire_core::connection::ConnectionError;
 use foxfire_core::testing::SessionCoreConfigBuilder;
@@ -25,9 +27,13 @@ fn remote_connection_loss_exits_with_error_without_resending() {
     assert!(error.to_string().contains("before resubmitting"));
     assert!(!ui.app().has_modal());
     assert!(!ui.app().needs_mouse_capture());
-    assert_eq!(std::iter::from_fn(|| ui.agent().prompt.try_recv().ok()).count(), 1, "the prompt is sent once");
-    assert!(ui.agent().cancel.try_recv().is_err());
-    assert!(ui.agent().close_session.try_recv().is_err());
+    assert_eq!(
+        std::iter::from_fn(|| ui.agent().received::<PromptRequest>().try_recv().ok()).count(),
+        1,
+        "the prompt is sent once"
+    );
+    assert!(ui.agent().received::<CancelSessionNotification>().try_recv().is_err());
+    assert!(ui.agent().received::<CloseSessionRequest>().try_recv().is_err());
 }
 
 #[test]
@@ -42,7 +48,7 @@ fn terminal_sign_in_uses_the_selected_method_and_only_retries_on_acceptance() ->
                     .signed_out("google", "Log in with Google")
                     .signed_out("gemini-api-key", "Gemini API key")
                     .capture();
-                captured.set(Some(requests.login));
+                captured.set(Some(requests));
                 agent.serve()
             };
             let mut output = Vec::new();
@@ -53,7 +59,10 @@ fn terminal_sign_in_uses_the_selected_method_and_only_retries_on_acceptance() ->
                 assert_eq!(result?.session_id(), &SessionId::new("signed-in"));
                 assert_eq!(starts.get(), 2);
                 assert_eq!(
-                    captured.take().and_then(|mut rx| rx.try_recv().ok()).map(|r| r.method_id),
+                    captured
+                        .take()
+                        .and_then(|mut requests| requests.received::<LoginAuthRequest>().try_recv().ok())
+                        .map(|r| r.method_id),
                     Some(AuthMethodId::new("gemini-api-key"))
                 );
             } else {

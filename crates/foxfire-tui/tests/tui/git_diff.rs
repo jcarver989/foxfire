@@ -1,5 +1,6 @@
 use clankerdiff_client::{ClientState, DiffReviewEvent};
 use clankerdiff_core::{RepoPath, RepositoryAction};
+use clankerdiff_ratatui::theme::ReviewTheme;
 use foxfire_tui::screens::git_diff::GitDiffScreen;
 use foxfire_tui::surfaces::input::UiOutput;
 use std::sync::Arc;
@@ -48,11 +49,11 @@ fn run_command(ui: &mut TestUi, title: &str) {
 }
 
 fn screen_command(screen: &mut GitDiffScreen, title: &str) -> Vec<UiOutput> {
-    screen.on_ui_event(&UiEvent::Key(key(KeyCode::Char('?'))));
+    screen.on_ui_event(&Event::Key(key(KeyCode::Char('?'))));
     for character in title.chars() {
-        screen.on_ui_event(&UiEvent::Key(key(KeyCode::Char(character))));
+        screen.on_ui_event(&Event::Key(key(KeyCode::Char(character))));
     }
-    screen.on_ui_event(&UiEvent::Key(key(KeyCode::Enter)))
+    screen.on_ui_event(&Event::Key(key(KeyCode::Enter)))
 }
 
 #[test]
@@ -237,7 +238,7 @@ fn a_snapshot_does_not_complete_an_in_flight_action() {
 
     screen.install(&staged);
     assert!(!is_repository_action(&screen_command(&mut screen, "Unstage all")));
-    screen.on_ui_event(&UiEvent::Key(key(KeyCode::Esc)));
+    screen.on_ui_event(&Event::Key(key(KeyCode::Esc)));
 
     screen.on_action_result(Ok(()));
     assert!(is_repository_action(&screen_command(&mut screen, "Unstage all")));
@@ -345,12 +346,12 @@ fn diff_renders_changes_and_stages_the_selected_file() {
 }
 
 #[test]
-fn review_keys_ask_for_the_repository_actions_they_name() {
+fn review_keys_ask_for_the_repository_actions_they_name() -> Result<(), &'static str> {
     let ui = open_diff(changed_git("file.txt", "original\n", "changed\n"), 120);
     let state = review_state(&ui);
     let commit: Vec<_> =
         std::iter::once('C').chain("ship it".chars()).map(KeyCode::Char).chain([KeyCode::Enter]).collect();
-    let file = RepoPath::new("file.txt").unwrap();
+    let file = RepoPath::new("file.txt").map_err(|_| "a repository path")?;
     let typed =
         |title: &str| std::iter::once('?').chain(title.chars()).map(KeyCode::Char).chain([KeyCode::Enter]).collect();
     let cases = [
@@ -365,12 +366,13 @@ fn review_keys_ask_for_the_repository_actions_they_name() {
     ];
     for (keys, expected) in cases {
         let mut screen = screen_showing(&state);
-        let outputs: Vec<_> = keys.into_iter().flat_map(|code| screen.on_ui_event(&UiEvent::Key(key(code)))).collect();
+        let outputs: Vec<_> = keys.into_iter().flat_map(|code| screen.on_ui_event(&Event::Key(key(code)))).collect();
         assert!(
             matches!(&outputs[..], [UiOutput::ReviewEvent(DiffReviewEvent::RepositoryAction(action))] if *action == expected),
             "expected {expected:?}, got {outputs:?}"
         );
     }
+    Ok(())
 }
 
 #[test]
@@ -389,7 +391,7 @@ fn empty_commit_message_is_reported() {
 #[test]
 fn full_file_mode_reads_fake_content_and_binary_files_have_a_label() {
     let old = (0..40).fold(String::new(), |mut text, index| {
-        writeln!(text, "// unchanged context {index:02}").unwrap();
+        let _ = writeln!(text, "// unchanged context {index:02}");
         text
     });
     let new = format!("{old}fn extra() {{}}\n");
@@ -409,7 +411,7 @@ fn full_file_mode_reads_fake_content_and_binary_files_have_a_label() {
 }
 
 #[test]
-fn git_diff_owns_the_cursor_and_styles_comment_drafts() {
+fn git_diff_owns_the_cursor_and_styles_comment_drafts() -> Result<(), &'static str> {
     let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
     let mut ui = open_diff(git.clone(), 160);
     open_patch(&mut ui);
@@ -423,13 +425,15 @@ fn git_diff_owns_the_cursor_and_styles_comment_drafts() {
     ui.draw();
 
     let buffer = ui.backend().buffer();
-    let row = row_containing(buffer, "a界").expect("draft body");
+    let row = row_containing(buffer, "a界").ok_or("draft body")?;
     let text = row_text(buffer, row);
-    let text_column = u16::try_from(text[..text.find("a界").unwrap()].width()).unwrap();
+    let text_column =
+        u16::try_from(text[..text.find("a界").ok_or("draft column")?].width()).map_err(|_| "a wide row")?;
     assert!(ui.backend().cursor_visible());
     assert_eq!(ui.backend().cursor_position(), Position::new(text_column + 3, row));
 
     assert!(!text.contains('█'), "the host uses the terminal cursor, not a painted cursor");
+    Ok(())
 }
 
 #[test]
@@ -549,36 +553,27 @@ fn git_theme_picker_routes_selection_to_global_settings() {
 }
 
 #[test]
-fn discovered_custom_review_theme_uses_its_filename_globally() {
-    use clankerdiff_ratatui::ThemeChoice;
-    use clankerdiff_ratatui::theme::{ReviewTheme, ThemeId};
-    let theme =
-        ReviewTheme::from_bytes(ThemeId::Custom("custom.json".into()), &ReviewTheme::default().to_bytes().unwrap())
-            .unwrap();
-    let mut ui = TestUiBuilder::new()
-        .git(FakeGit::new("/workspace"))
-        .review_themes(vec![ThemeChoice::new("My custom theme", theme.clone())])
-        .dimensions(120, 15)
-        .build();
+fn discovered_custom_review_theme_uses_its_filename_globally() -> Result<(), &'static str> {
+    let mut ui =
+        TestUiBuilder::new().git(FakeGit::new("/workspace")).themes(&["custom.json"]).dimensions(120, 15).build();
     ui.key(ctrl('g'));
     ui.draw();
     run_command(&mut ui, "Choose theme");
     for _ in 0..builtin_theme_count() {
-        if ui.viewport_text().contains("› My custom theme") {
+        if ui.viewport_text().contains("› custom") {
             break;
         }
         ui.key(key(KeyCode::Down));
     }
-    ui.assert_viewport_contains("› My custom theme");
+    ui.assert_viewport_contains("› custom");
     ui.key(key(KeyCode::Enter));
     let settings = take_applied_theme(&mut ui);
     assert_eq!(settings.theme.selection_id(), "file:custom.json");
-    ui.deliver_host_result(HostCommandResult::ThemeApplied(Ok((
-        Box::new(settings),
-        Theme::from_review(theme.clone()),
-    ))));
+    let theme = Theme::from_review(ReviewTheme::builtin("nord").map_err(|_| "a builtin theme")?);
+    ui.deliver_host_result(HostCommandResult::ThemeApplied(Ok((Box::new(settings), theme.clone()))));
     ui.draw();
-    assert_eq!(ui.app().theme().review().revision(), theme.revision());
+    assert_eq!(ui.app().theme().review().revision(), theme.review().revision());
+    Ok(())
 }
 
 #[test]
@@ -602,7 +597,7 @@ fn failed_review_theme_selection_restores_installed_colors() {
 }
 
 #[test]
-fn inline_preview_renders_a_bounded_prefix_of_canonical_rows() {
+fn inline_preview_renders_a_bounded_prefix_of_canonical_rows() -> Result<(), &'static str> {
     use clankerdiff_ratatui::diff::FileDiff;
     use clankerdiff_ratatui::{DiffPreviewOptions, DiffPreviewState};
 
@@ -614,7 +609,7 @@ fn inline_preview_renders_a_bounded_prefix_of_canonical_rows() {
         let _ = if n % 3 == 0 { writeln!(text, "changed {n}") } else { writeln!(text, "line {n}") };
         text
     });
-    let file = FileDiff::from_texts("src/main.rs", &old, &new).unwrap();
+    let file = FileDiff::from_texts("src/main.rs", &old, &new).map_err(|_| "a diff")?;
     let theme = Theme::default();
 
     for width in [60u16, 120] {
@@ -624,8 +619,8 @@ fn inline_preview_renders_a_bounded_prefix_of_canonical_rows() {
         ui.acp_event(tool_completed_with_diff_contents("edit", &old, &new));
         ui.complete_prompt(acp::StopReason::EndTurn);
         let conversation = ui.conversation();
-        let start = row_containing(&conversation, "Edit file").expect("tool row") + 1;
-        let end = row_containing(&conversation, "more rows").expect("bounded preview notice");
+        let start = row_containing(&conversation, "Edit file").ok_or("tool row")? + 1;
+        let end = row_containing(&conversation, "more rows").ok_or("bounded preview notice")?;
         let preview: Vec<String> =
             (start..end).map(|row| row_text(&conversation, row).trim_end().to_string()).collect();
         let canonical: Vec<String> = DiffPreviewState::new(file.clone())
@@ -653,6 +648,7 @@ fn inline_preview_renders_a_bounded_prefix_of_canonical_rows() {
             "inline preview at width {width} must be a prefix of the canonical content rows"
         );
     }
+    Ok(())
 }
 
 #[test]
@@ -681,8 +677,8 @@ mod screen_mouse {
     use clankerdiff_ratatui::diff::FileDiff;
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
-    fn click(column: u16, row: u16) -> UiEvent {
-        UiEvent::Mouse(MouseEvent {
+    fn click(column: u16, row: u16) -> Event {
+        Event::Mouse(MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column,
             row,
@@ -690,8 +686,8 @@ mod screen_mouse {
         })
     }
 
-    fn hover(column: u16, row: u16, modifiers: KeyModifiers) -> UiEvent {
-        UiEvent::Mouse(MouseEvent { kind: MouseEventKind::Moved, column, row, modifiers })
+    fn hover(column: u16, row: u16, modifiers: KeyModifiers) -> Event {
+        Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, column, row, modifiers })
     }
 
     fn open_screen() -> GitDiffScreen {
@@ -728,7 +724,7 @@ mod screen_mouse {
     fn git_diff_click_left_side_selects_drawer() {
         let mut screen = open_screen();
 
-        screen.on_ui_event(&UiEvent::Key(key(KeyCode::Tab)));
+        screen.on_ui_event(&Event::Key(key(KeyCode::Tab)));
         let before = render_git_diff(&mut screen, 120, 40);
         assert_drawer_focus(&before, false);
 
@@ -752,11 +748,11 @@ mod screen_mouse {
     }
 
     #[test]
-    fn git_diff_click_narrow_layout_always_patch() {
+    fn git_diff_click_narrow_layout_always_patch() -> Result<(), &'static str> {
         let mut screen = open_screen();
 
         let before = render_git_diff(&mut screen, 60, 40);
-        let (column, code_row) = position_of(&before, "pub fn library").expect("diff line");
+        let (column, code_row) = position_of(&before, "pub fn library").ok_or("diff line")?;
 
         assert!(screen.on_ui_event(&click(column, code_row)).is_empty());
         let selected = render_git_diff(&mut screen, 60, 40);
@@ -765,6 +761,7 @@ mod screen_mouse {
         assert!(screen.on_ui_event(&click(2, code_row)).is_empty());
         let buffer = render_git_diff(&mut screen, 60, 40);
         assert!(buffer_text(&buffer).contains("save"), "a click in a line's gutter drafts a comment");
+        Ok(())
     }
 
     #[test]
@@ -781,13 +778,14 @@ mod screen_mouse {
     }
 
     #[test]
-    fn git_diff_ctrl_hover_over_a_name_opens_its_definition_card() {
+    fn git_diff_ctrl_hover_over_a_name_opens_its_definition_card() -> Result<(), &'static str> {
         let mut screen = git_diff_screen(vec![
-            FileDiff::from_texts("src/main.rs", "", "fn main() {\n    double(1);\n}\n").unwrap(),
-            FileDiff::from_texts("src/lib.rs", "", "pub fn double(value: u32) -> u32 {\n    value * 2\n}\n").unwrap(),
+            FileDiff::from_texts("src/main.rs", "", "fn main() {\n    double(1);\n}\n").map_err(|_| "a diff")?,
+            FileDiff::from_texts("src/lib.rs", "", "pub fn double(value: u32) -> u32 {\n    value * 2\n}\n")
+                .map_err(|_| "a diff")?,
         ]);
         let before = render_git_diff(&mut screen, 120, 40);
-        let (column, row) = position_of(&before, "double(1)").expect("call site is visible");
+        let (column, row) = position_of(&before, "double(1)").ok_or("call site is visible")?;
 
         screen.on_ui_event(&hover(column, row, KeyModifiers::NONE));
         let plain = render_git_diff(&mut screen, 120, 40);
@@ -804,6 +802,7 @@ mod screen_mouse {
             "a ctrl hover opens the card:\n{}",
             buffer_text(&held)
         );
+        Ok(())
     }
 
     #[test]
@@ -812,10 +811,10 @@ mod screen_mouse {
 
         render_git_diff(&mut screen, 60, 40);
         assert!(screen.on_ui_event(&click(20, 3)).is_empty());
-        screen.on_ui_event(&UiEvent::Key(key(KeyCode::Char('c'))));
+        screen.on_ui_event(&Event::Key(key(KeyCode::Char('c'))));
         let draft = render_git_diff(&mut screen, 60, 40);
         assert!(buffer_text(&draft).contains("save"));
-        screen.on_ui_event(&UiEvent::Key(key(KeyCode::Esc)));
+        screen.on_ui_event(&Event::Key(key(KeyCode::Esc)));
 
         let before = render_git_diff(&mut screen, 120, 40);
         assert_drawer_focus(&before, false);

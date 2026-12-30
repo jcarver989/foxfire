@@ -17,12 +17,12 @@ fn esc_cancels_only_while_busy() {
     let mut app = TestUi::new();
 
     app.key(key(KeyCode::Esc));
-    assert!(app.agent().cancel.try_recv().is_err());
+    assert!(app.agent().received::<acp::CancelSessionNotification>().try_recv().is_err());
 
     app.submit("work");
     app.key(key(KeyCode::Esc));
 
-    assert!(app.agent().cancel.try_recv().is_ok());
+    assert!(app.agent().received::<acp::CancelSessionNotification>().try_recv().is_ok());
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn ctrl_c_during_streaming_arms_exit_without_cancelling() {
     app.key(ctrl('c'));
     assert!(app.app().status_line_model().exit_confirmation);
     assert!(app.app().exit_result().is_none());
-    assert!(app.agent().cancel.try_recv().is_err(), "Ctrl+C is exit, not cancel");
+    assert!(app.agent().received::<acp::CancelSessionNotification>().try_recv().is_err(), "Ctrl+C is exit, not cancel");
     assert!(app.app().core().waiting_for_response());
 
     app.acp_event(text_chunk("more reply"));
@@ -262,7 +262,7 @@ fn completed_streaming_text_remains_adjacent_to_the_composer_once() {
 }
 
 #[test]
-fn streamed_markdown_blocks_keep_blank_separators() {
+fn streamed_markdown_blocks_keep_blank_separators() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(80, 30);
     ui.submit("format this");
 
@@ -272,12 +272,13 @@ fn streamed_markdown_blocks_keep_blank_separators() {
     ui.complete_prompt(acp::StopReason::EndTurn);
 
     let conversation = ui.conversation();
-    let heading = row_containing(&conversation, "### Root").expect("heading should render");
-    let paragraph = row_containing(&conversation, "Keep this paragraph separate.").expect("paragraph should render");
-    let item = row_containing(&conversation, "first item").expect("list item should render");
+    let heading = row_containing(&conversation, "### Root").ok_or("heading should render")?;
+    let paragraph = row_containing(&conversation, "Keep this paragraph separate.").ok_or("paragraph should render")?;
+    let item = row_containing(&conversation, "first item").ok_or("list item should render")?;
 
     assert_eq!(paragraph - heading, 2, "heading and paragraph need one blank row");
     assert_eq!(item - paragraph, 2, "paragraph and list need one blank row");
+    Ok(())
 }
 
 #[test]
@@ -433,17 +434,6 @@ fn running_tool_hides_raw_arguments() {
 }
 
 #[test]
-fn completed_tool_shows_raw_arguments() {
-    let mut ui = TestUi::with_dimensions(80, 15);
-    ui.submit("run tool");
-    let raw = serde_json::json!({"path": "/src/main.rs"});
-    ui.acp_event(tool_call_with_raw("tool-1", "Read file", raw));
-    ui.acp_event(tool_completed("tool-1"));
-
-    ui.assert_viewport_contains("/src/main.rs");
-}
-
-#[test]
 fn display_value_overrides_raw_arguments_in_rendered_output() {
     let mut ui = TestUi::with_dimensions(80, 15);
     ui.submit("run tool");
@@ -468,7 +458,7 @@ fn error_cause_is_visible_in_rendered_output() {
 }
 
 #[test]
-fn completed_tool_arguments_truncate_at_200_characters_not_bytes() {
+fn completed_tool_arguments_truncate_at_200_characters_not_bytes() -> Result<(), &'static str> {
     let cases: [(String, &[&str], &[&str]); 5] = [
         ("hello world".to_string(), &["hello world"], &["…"]),
         ("x".repeat(199), &[], &["…"]),
@@ -482,27 +472,19 @@ fn completed_tool_arguments_truncate_at_200_characters_not_bytes() {
         ui.acp_event(tool_call_with_raw("tool-1", "Arg tool", serde_json::Value::String(argument.clone())));
         ui.acp_event(tool_completed("tool-1"));
 
-        let viewport = ui.viewport();
-        let row = row_text(&viewport, row_containing(&viewport, "Arg tool").expect("tool row"));
-        for text in shown {
-            assert!(row.contains(text), "{argument:?} should show {text:?}: {row}");
-        }
-        for text in hidden {
-            assert!(!row.contains(text), "{argument:?} should not show {text:?}: {row}");
+        let live = ui.viewport();
+        ui.complete_prompt(acp::StopReason::EndTurn);
+        for buffer in [live, ui.conversation()] {
+            let row = row_text(&buffer, row_containing(&buffer, "Arg tool").ok_or("tool row")?);
+            for text in shown {
+                assert!(row.contains(text), "{argument:?} should show {text:?}: {row}");
+            }
+            for text in hidden {
+                assert!(!row.contains(text), "{argument:?} should not show {text:?}: {row}");
+            }
         }
     }
-}
-
-#[test]
-fn truncation_preserved_in_scrollback() {
-    let mut ui = TestUi::with_dimensions(250, 15);
-    ui.submit("run tool");
-    let long = "x".repeat(300);
-    ui.acp_event(tool_call_with_raw("tool-1", "Long arg", serde_json::Value::String(long)));
-    ui.acp_event(tool_completed("tool-1"));
-    ui.complete_prompt(acp::StopReason::EndTurn);
-
-    ui.assert_conversation_contains("…");
+    Ok(())
 }
 
 #[test]
@@ -521,58 +503,46 @@ fn tool_arguments_preserved_in_scrollback_exactly_once() {
 }
 
 #[test]
-fn diff_not_rendered_while_tool_is_running() {
-    let mut ui = TestUi::new();
-    ui.submit("run tool");
-    ui.acp_event(tool_call("tool-1", "Edit file"));
+fn diff_is_not_rendered_while_a_tool_runs_or_after_it_failed() {
+    for (status, shown) in [(None, "Edit file"), (Some(acp::ToolCallStatus::Failed), "failed")] {
+        let mut ui = TestUi::new();
+        ui.submit("run tool");
+        ui.acp_event(tool_call("tool-1", "Edit file"));
 
-    let diff = acp::Diff::patch(
-        "diff --git a/src/main.rs b/src/main.rs\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-old content\n+new content\n",
-        vec![acp::DiffChange::modify(acp::AbsolutePath::new("/src/main.rs"))],
-    );
-    let update = acp::ToolCallUpdate::new("tool-1").content(vec![diff.into()]);
-    ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(update)));
+        let mut update = acp::ToolCallUpdate::new("tool-1")
+            .content(vec![text_diff("/src/main.rs", "old content\n", "new content\n").into()]);
+        let failed = status.is_some();
+        if let Some(status) = status {
+            update = update.status(status);
+        }
+        ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(update)));
+        if failed {
+            ui.complete_prompt(acp::StopReason::EndTurn);
+        }
 
-    ui.assert_viewport_contains("Edit file");
-    ui.assert_viewport_not_contains("old content");
-    ui.assert_viewport_not_contains("new content");
+        ui.assert_conversation_contains(shown);
+        ui.assert_conversation_not_contains("old content");
+        ui.assert_conversation_not_contains("new content");
+    }
 }
 
 #[test]
-fn diff_not_rendered_after_failed_status() {
-    let mut ui = TestUi::new();
-    ui.submit("run tool");
-    ui.acp_event(tool_call("tool-1", "Edit file"));
-
-    let diff = acp::Diff::patch(
-        "diff --git a/src/main.rs b/src/main.rs\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -1 +1 @@\n-old content\n+new content\n",
-        vec![acp::DiffChange::modify(acp::AbsolutePath::new("/src/main.rs"))],
-    );
-    let update = acp::ToolCallUpdate::new("tool-1").content(vec![diff.into()]).status(acp::ToolCallStatus::Failed);
-    ui.acp_event(session_update(acp::SessionUpdate::ToolCallUpdate(update)));
-    ui.complete_prompt(acp::StopReason::EndTurn);
-
-    ui.assert_conversation_not_contains("old content");
-    ui.assert_conversation_not_contains("new content");
-    ui.assert_conversation_contains("failed");
-}
-
-#[test]
-fn short_streaming_message_renders_above_progress_band_and_composer() {
+fn short_streaming_message_renders_above_progress_band_and_composer() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     ui.submit("prompt");
     ui.acp_event(text_chunk("short answer"));
 
-    let prompt_row = ui.viewport_row("prompt").unwrap();
-    let message_row = ui.viewport_row("short answer").unwrap();
-    let spinner_row = ui.viewport_row("⠋").unwrap();
-    let composer_row = ui.viewport_row("> ").unwrap();
+    let prompt_row = ui.viewport_row("prompt").ok_or("prompt")?;
+    let message_row = ui.viewport_row("short answer").ok_or("short answer")?;
+    let spinner_row = ui.viewport_row("⠋").ok_or("⠋")?;
+    let composer_row = ui.viewport_row("> ").ok_or("> ")?;
     assert!(prompt_row < message_row);
     assert!(
         message_row < spinner_row && spinner_row < composer_row,
         "the progress band must sit between the message and the composer \
          (message {message_row}, spinner {spinner_row}, composer {composer_row})"
     );
+    Ok(())
 }
 
 #[test]

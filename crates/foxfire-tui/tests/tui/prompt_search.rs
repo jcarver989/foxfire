@@ -1,4 +1,6 @@
 use super::support::*;
+use foxfire_acp::aether::PromptSearchParams;
+use tokio::sync::mpsc::error::TryRecvError;
 
 #[test]
 fn remote_prompt_search_keeps_server_paths_and_accepts_results() {
@@ -23,25 +25,27 @@ fn ctrl_r_is_noop_when_prompt_search_capability_is_missing() {
 
 #[test]
 fn ctrl_r_opens_prompt_search_when_capability_is_enabled() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     app.type_text("draft");
     app.key(ctrl('r'));
-    assert!(app.app().composer().has_prompt_search());
+    assert!(app.app().composer().prompt_search().is_some());
     assert_eq!(app.app().composer().text(), "draft");
 }
 
 #[test]
-fn prompt_search_shows_loading_state_after_query() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
-    start_search(&mut ui, "h");
+fn prompt_search_shows_the_query_and_a_loading_state() {
+    for query in ["h", "ñ"] {
+        let mut ui = searchable();
+        start_search(&mut ui, query);
 
-    ui.assert_viewport_contains("history search: h");
-    ui.assert_viewport_contains("searching");
+        ui.assert_viewport_contains(&format!("history search: {query}"));
+        ui.assert_viewport_contains("searching");
+    }
 }
 
 #[test]
 fn prompt_search_empty_query_renders_instruction() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     ui.key(ctrl('r'));
 
     ui.assert_viewport_contains("history search:");
@@ -50,7 +54,7 @@ fn prompt_search_empty_query_renders_instruction() {
 
 #[test]
 fn prompt_search_shows_results_after_response() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     search(&mut ui, "h", vec![prompt_search_hit("hello world", 0, 1)]);
 
     ui.assert_viewport_contains("hello world");
@@ -58,7 +62,7 @@ fn prompt_search_shows_results_after_response() {
 
 #[test]
 fn prompt_search_no_results_shows_no_matches() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     search(&mut ui, "zzz", vec![]);
 
     ui.assert_viewport_contains("no matching prompts");
@@ -71,49 +75,37 @@ fn prompt_search_failure_is_shown_in_the_open_picker() {
     answer_search(&mut ui, "h", Err(agent_error("connection refused")));
 
     ui.assert_viewport_contains("error: ACP protocol error: connection refused");
-    assert!(ui.app().composer().has_prompt_search(), "picker must remain open");
+    assert!(ui.app().composer().prompt_search().is_some(), "picker must remain open");
     assert!(ui.app().exit_result().is_none(), "app must remain interactive");
 }
 
 #[test]
-fn prompt_search_enter_confirms_and_inserts_result() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
-    app.type_text("draft");
-    search(&mut app, "h", vec![prompt_search_hit("hello world", 0, 5)]);
-
-    app.key(key(KeyCode::Enter));
-
-    assert!(!app.app().composer().has_prompt_search());
-    assert_eq!(app.app().composer().text(), "hello world");
-}
-
-#[test]
 fn prompt_search_enter_without_selection_restores_draft() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     app.type_text("draft");
     search(&mut app, "zzz", vec![]);
 
     app.key(key(KeyCode::Enter));
 
-    assert!(!app.app().composer().has_prompt_search());
+    assert!(app.app().composer().prompt_search().is_none());
     assert_eq!(app.app().composer().text(), "draft");
 }
 
 #[test]
 fn prompt_search_escape_restores_draft() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     app.type_text("original draft");
     search(&mut app, "h", vec![prompt_search_hit("hello world", 0, 5)]);
 
     app.key(key(KeyCode::Esc));
 
-    assert!(!app.app().composer().has_prompt_search());
+    assert!(app.app().composer().prompt_search().is_none());
     assert_eq!(app.app().composer().text(), "original draft");
 }
 
 #[test]
 fn prompt_search_escape_restores_multiline_draft() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     app.type_text("line1");
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
     app.type_text("line2");
@@ -121,13 +113,13 @@ fn prompt_search_escape_restores_multiline_draft() {
     app.key(ctrl('r'));
     app.key(key(KeyCode::Esc));
 
-    assert!(!app.app().composer().has_prompt_search());
+    assert!(app.app().composer().prompt_search().is_none());
     assert_eq!(app.app().composer().text(), "line1\nline2");
 }
 
 #[test]
 fn prompt_search_up_and_down_preview_the_selected_result() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     search(&mut ui, "h", vec![prompt_search_hit("hello", 0, 1), prompt_search_hit("hey", 0, 1)]);
     assert_eq!(ui.app().composer().text(), "hello");
 
@@ -140,7 +132,7 @@ fn prompt_search_up_and_down_preview_the_selected_result() {
 
 #[test]
 fn prompt_search_result_replacement_resets_selection_to_first() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     search(&mut app, "h", vec![prompt_search_hit("first result", 0, 1), prompt_search_hit("second result", 0, 1)]);
     app.key(key(KeyCode::Down));
     app.key(key(KeyCode::Backspace));
@@ -161,7 +153,7 @@ fn prompt_search_result_replacement_resets_selection_to_first() {
 
 #[test]
 fn prompt_search_prefills_selected_result_with_cursor_at_match() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     search(&mut ui, "q", vec![prompt_search_hit("the quick brown fox", 4, 9)]);
 
     ui.assert_viewport_contains("the quick brown fox");
@@ -171,24 +163,25 @@ fn prompt_search_prefills_selected_result_with_cursor_at_match() {
 }
 
 #[test]
-fn prompt_search_paste_sanitizes_query() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+fn prompt_search_paste_sanitizes_query() -> Result<(), TryRecvError> {
+    let mut app = searchable();
     app.key(ctrl('r'));
 
     app.paste("hello\nworld");
 
-    assert_eq!(app.agent().search.try_recv().unwrap().query, "helloworld");
+    assert_eq!(app.agent().received::<PromptSearchParams>().try_recv()?.query, "helloworld");
+    Ok(())
 }
 
 #[test]
 fn prompt_search_backspace_to_empty_restores_draft_but_keeps_picker_open() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     ui.type_text("draft");
     search(&mut ui, "h", vec![prompt_search_hit("hello", 0, 1)]);
 
     ui.key(key(KeyCode::Backspace));
 
-    assert!(ui.app().composer().has_prompt_search());
+    assert!(ui.app().composer().prompt_search().is_some());
     assert_eq!(ui.app().composer().text(), "draft");
 
     ui.assert_viewport_contains("type to search prompt history");
@@ -196,37 +189,29 @@ fn prompt_search_backspace_to_empty_restores_draft_but_keeps_picker_open() {
 
 #[test]
 fn prompt_search_ctrl_r_does_not_steal_from_modal() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
 
     app.elicit(form_elicitation("test", "", ElicitationSchema::new()));
 
     assert!(app.app().has_modal());
     app.key(ctrl('r'));
-    assert!(!app.app().composer().has_prompt_search());
+    assert!(app.app().composer().prompt_search().is_none());
 }
 
 #[test]
 fn prompt_search_ctrl_r_does_not_open_during_composer_overlay() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     app.key(key(KeyCode::Char('/')));
-    assert!(app.app().composer().has_completion());
+    assert!(app.app().composer().completion().is_some());
 
     app.key(ctrl('r'));
-    assert!(!app.app().composer().has_prompt_search());
-    assert!(app.app().composer().has_completion());
-}
-
-#[test]
-fn prompt_search_unicode_query_is_accepted() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
-    start_search(&mut ui, "ñ");
-
-    ui.assert_viewport_contains("history search: ñ");
+    assert!(app.app().composer().prompt_search().is_none());
+    assert!(app.app().composer().completion().is_some());
 }
 
 #[test]
 fn prompt_search_rows_truncate_prompt_and_show_cwd_basename() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     search(
         &mut ui,
         "quick",
@@ -242,24 +227,25 @@ fn prompt_search_rows_truncate_prompt_and_show_cwd_basename() {
 
 #[test]
 fn prompt_search_query_editing_triggers_multiple_searches() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     app.key(ctrl('r'));
     app.type_text("ab");
 
-    let queries: Vec<_> =
-        std::iter::from_fn(|| app.agent().search.try_recv().ok()).map(|params| params.query).collect();
+    let queries: Vec<_> = std::iter::from_fn(|| app.agent().received::<PromptSearchParams>().try_recv().ok())
+        .map(|params| params.query)
+        .collect();
     assert_eq!(queries, ["a", "ab"]);
 }
 
 #[test]
 fn prompt_search_enter_preserves_cursor_at_match_end() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     app.type_text("draft");
     search(&mut app, "q", vec![prompt_search_hit("the quick brown fox", 4, 9)]);
 
     app.key(key(KeyCode::Enter));
 
-    assert!(!app.app().composer().has_prompt_search());
+    assert!(app.app().composer().prompt_search().is_none());
     assert_eq!(app.app().composer().text(), "the quick brown fox");
     let (row, col) = app.app().composer().cursor_position();
     assert_eq!((row, col), (0, 9), "cursor must be at match end (9), not end of prompt");
@@ -267,13 +253,13 @@ fn prompt_search_enter_preserves_cursor_at_match_end() {
 
 #[test]
 fn prompt_search_enter_preserves_cursor_after_manual_navigation() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut app = searchable();
     search(&mut app, "h", vec![prompt_search_hit("hello", 0, 1), prompt_search_hit("hi there", 0, 1)]);
 
     app.key(key(KeyCode::Down));
     app.key(key(KeyCode::Enter));
 
-    assert!(!app.app().composer().has_prompt_search());
+    assert!(app.app().composer().prompt_search().is_none());
     assert_eq!(app.app().composer().text(), "hi there");
     let (row, col) = app.app().composer().cursor_position();
     assert_eq!((row, col), (0, 1), "cursor must be at match end (1) for 'hi there'");
@@ -281,7 +267,7 @@ fn prompt_search_enter_preserves_cursor_after_manual_navigation() {
 
 #[test]
 fn prompt_search_identical_repeated_query_accepts_any_matching_response() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build();
+    let mut ui = searchable();
     ui.key(ctrl('r'));
 
     // Search for "xy", clear it, and type the identical query again. A response
@@ -295,4 +281,8 @@ fn prompt_search_identical_repeated_query_accepts_any_matching_response() {
     answer_search(&mut ui, "xy", Ok(prompt_search_response("xy", vec![prompt_search_hit("xy history hit", 0, 2)])));
 
     ui.assert_viewport_contains("xy history hit");
+}
+
+fn searchable() -> TestUi {
+    TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).build()
 }
