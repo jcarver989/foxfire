@@ -23,7 +23,7 @@ Runs Foxfire Cloud threads in containers on your machine's Docker engine (Docker
 4. Add the entries from [`config/remotes.example.json`](config/remotes.example.json) to the `remotes` list in `~/.foxfire/settings.json`, for example from the desktop's Settings under **Edit settings.json…**; keep the rest of the file. Each entry is the whole configuration for one project:
    - `name` is the project's name. It labels the project's containers and names its refs.
    - `dir` is the host checkout. It supplies the upstream URL and your Git credentials, and receives exports.
-   - `PATH` matters, because apps launched from the Dock don't inherit your shell's `PATH`, and the helper needs `docker`, `git` and `foxfire-relay`.
+   - `PATH` matters, because apps launched from the Dock don't inherit your shell's `PATH`, and the helper needs `docker`, `git` and `foxfire-relay`. The example includes Docker Desktop's per-user and application CLI directories. Adjust it if your tools live elsewhere.
    - `runtime` is the command array that resolves the instance's runtime endpoint. Replace the old `acp` field, rather than keeping both.
 
 The helper launches from `origin`'s `main` on the image `<project>-dev:warm`. Pass `--remote`, `--branch` or `--image` to change that.
@@ -62,18 +62,22 @@ Suspend, Resume, logs and a shell are plain `docker container stop`, `start`, `l
 
 ## Recovery
 
-If a container won't start, Stop can't export it. As a last resort, copy the workspace out and inspect it without running Git there, because its config and hooks came from the agent:
+If Stop fails, fix the reported problem and retry Stop. After a snapshot or fetch failure, the helper clears the export marker and stops the container without removing it. Retry Stop directly, or Resume to restart the agent and inspect or repair the workspace. Stop uses a temporary index, preserving the agent's staging area until removal. A retry reuses the snapshot if HEAD and the working tree are unchanged, or captures repairs made since the failure.
+
+The launch ref is not proof of export. New instances also have a sibling ref ending in `-pending` until Stop verifies the fetched commit. Do not prune these refs while an instance exists. If the container disappears before export, the launch commit is not a backup of its work.
+
+If a container won't start, Stop can't export it. As a last resort, copy the workspace to a new directory and inspect it without running Git there, because its config and hooks came from the agent:
 
 ```sh
 docker cp <id>:/workspace ./rescued-workspace
 ```
 
-Then remove the container yourself with `docker rm <id>`.
+Verify the copy contains the work you need before considering manual removal. A failed or incomplete copy is not a backup.
 
 ## How it works
 
 - **Git over `docker exec`:** the helper moves commits with Git's own `ext::` transport, which runs `git push` and `git fetch` against the container's workspace through `docker container exec`. Git works out what each side is missing, so nothing is mounted and nothing is copied by hand.
-- **One ref per instance:** `launch` fetches upstream `main` into `refs/foxfire/<project>/<id>` in your checkout, starts the container and pushes that commit into it. It then checks it out on the branch `foxfire/task`. `stop` overwrites the same ref with the work.
+- **Work refs:** `launch` fetches upstream `main` into `refs/foxfire/<project>/<id>` in your checkout, starts the container and pushes that commit into it. It then checks it out on the branch `foxfire/task`. `stop` overwrites the same ref with the work, verifies the snapshot and clears the pending ref before removing the container.
 - **Docker is the supervisor:** the container's entrypoint runs `foxfire-relay serve --listen 0.0.0.0:7777 --cwd /workspace -- aether acp`, published on host loopback only. `stop` stops the container, which ends every process in it. It then restarts it with a marker file that tells the entrypoint to idle, so the workspace holds still while it is committed and fetched.
 
 ## Testing

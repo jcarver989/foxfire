@@ -10,6 +10,21 @@ use std::process::Command;
 use uuid::Uuid;
 
 #[test]
+fn example_settings_include_docker_desktop_and_the_runtime_helper() -> Result<(), TestError> {
+    let settings: serde_json::Value = serde_json::from_str(include_str!("../config/remotes.example.json"))?;
+    let remotes = settings["remotes"].as_array().ok_or_else(|| io::Error::other("missing remotes"))?;
+    assert_ne!(remotes.len(), 0);
+    for remote in remotes {
+        let path = remote["env"]["PATH"].as_str().ok_or_else(|| io::Error::other("missing PATH"))?;
+        assert!(path.split(':').any(|dir| dir == "$HOME/.docker/bin"));
+        assert!(path.split(':').any(|dir| dir == "$HOME/.cargo/bin"));
+        assert_eq!(remote["runtime"], serde_json::json!(["~/.cargo/bin/foxfire-docker", "endpoint", "$NAME", "$ID"]));
+        assert!(remote.get("acp").is_none());
+    }
+    Ok(())
+}
+
+#[test]
 fn launch_starts_at_upstream_head_even_when_the_image_is_stale() -> Result<(), TestError> {
     let test = TestProjectBuilder::new().build()?;
     let fresh = test.advance("src/lib.rs", "pub fn answer() -> u32 {\n    43\n}\n");
@@ -144,6 +159,57 @@ fn stop_exports_a_suspended_instance() -> Result<(), TestError> {
     let readme = test.checkout(&["show", &format!("{}:README.md", test.project.work_ref(&id))])?;
     assert_eq!(readme, "written before Suspend");
     assert_eq!(test.project.list()?, []);
+    Ok(())
+}
+
+#[test]
+fn failed_fetch_preserves_the_index_and_retries_the_same_snapshot() -> Result<(), TestError> {
+    let test = TestProjectBuilder::new().build()?;
+    let id = test.project.launch(None)?;
+    exec(&id, &["sh", "-ec", "echo staged > README.md; git add README.md; echo newer > README.md"])?;
+    let work = test.project.work_ref(&id);
+    let lock = test.checkout.root().join(format!(".git/{work}.lock"));
+    fs::write(&lock, "")?;
+    assert!(test.project.stop(&id).is_err());
+    assert_eq!(test.project.list()?, [Instance { id: id.clone(), state: InstanceState::Suspended }]);
+    docker(&["container", "start", &id])?;
+    exec(&id, &["test", "!", "-e", "/run/foxfire-exporting"])?;
+    assert_eq!(test.checkout(&["rev-parse", &work])?, test.upstream.head().to_string());
+    assert_eq!(exec(&id, &["git", "show", ":README.md"])?, "staged");
+    let snapshot = exec(&id, &["git", "rev-parse", "refs/foxfire/export"])?;
+    fs::remove_file(lock)?;
+    test.project.stop(&id)?;
+    assert_eq!(test.checkout(&["rev-parse", &work])?, snapshot);
+    assert_eq!(test.checkout(&["show", &format!("{work}:README.md")])?, "newer");
+    assert_eq!(test.project.list()?, []);
+    Ok(())
+}
+
+#[test]
+fn failed_snapshot_keeps_work_and_retry_includes_repairs() -> Result<(), TestError> {
+    let test = TestProjectBuilder::new().build()?;
+    let id = test.project.launch(None)?;
+    exec(&id, &["sh", "-ec", "echo saved > README.md; touch .git/refs/foxfire/export.lock"])?;
+    assert!(test.project.stop(&id).is_err());
+    assert_eq!(test.project.list()?, [Instance { id: id.clone(), state: InstanceState::Suspended }]);
+    docker(&["container", "start", &id])?;
+    exec(&id, &["test", "!", "-e", "/run/foxfire-exporting"])?;
+    assert_eq!(exec(&id, &["cat", "README.md"])?, "saved");
+    exec(&id, &["sh", "-ec", "rm .git/refs/foxfire/export.lock; echo repaired > repair.txt"])?;
+    test.project.stop(&id)?;
+    let work = test.project.work_ref(&id);
+    assert_eq!(test.checkout(&["show", &format!("{work}:README.md")])?, "saved");
+    assert_eq!(test.checkout(&["show", &format!("{work}:repair.txt")])?, "repaired");
+    Ok(())
+}
+
+#[test]
+fn stop_does_not_mistake_a_launch_ref_for_an_export() -> Result<(), TestError> {
+    let test = TestProjectBuilder::new().build()?;
+    let id = test.project.launch(None)?;
+    docker(&["container", "rm", "--force", &id])?;
+    assert!(matches!(test.project.stop(&id), Err(Error::UnknownInstance(_))));
+    assert_eq!(test.checkout(&["rev-parse", &test.project.work_ref(&id)])?, test.upstream.head().to_string());
     Ok(())
 }
 

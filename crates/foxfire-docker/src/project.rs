@@ -25,15 +25,31 @@ const EXPORT_REF: &str = "refs/foxfire/export";
 /// Records the work as one commit: `HEAD` if the working tree is clean,
 /// otherwise a commit on top of it holding the working tree, ignored files
 /// excluded.
-const SNAPSHOT: &str = r#"git add --all
+const SNAPSHOT: &str = r#"scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+index=$(git rev-parse --git-path index)
+export GIT_INDEX_FILE="$scratch/index"
+if [ -f "$index" ]; then
+    cp "$index" "$GIT_INDEX_FILE"
+else
+    git read-tree HEAD
+fi
+git add --all
 tree=$(git write-tree)
-if [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ]; then
-    commit=$(git rev-parse HEAD)
+head=$(git rev-parse --verify 'HEAD^{commit}')
+head_tree=$(git rev-parse "$head^{tree}")
+if [ "$tree" = "$head_tree" ]; then
+    commit=$head
+elif previous=$(git rev-parse --verify --quiet refs/foxfire/export) &&
+     [ "$(git rev-list --parents -1 "$previous")" = "$previous $head" ] &&
+     [ "$(git rev-parse "$previous^{tree}")" = "$tree" ]; then
+    commit=$previous
 else
     commit=$(git -c user.name=Foxfire -c user.email=foxfire@localhost \
-        commit-tree "$tree" -p HEAD -m 'Uncommitted work at Stop')
+        commit-tree "$tree" -p "$head" -m 'Uncommitted work at Stop')
 fi
 git update-ref refs/foxfire/export "$commit"
+printf '%s\n' "$commit"
 "#;
 
 /// An instance's state, in the vocabulary of the desktop's remotes contract.
@@ -176,6 +192,7 @@ impl Project {
         if let Err(error) = self.start_at_upstream(&id) {
             let _ = docker(&["container", "rm", "--force", &id]);
             let _ = git(&self.checkout, &["update-ref", "-d", &self.work_ref(&id)]);
+            let _ = git(&self.checkout, &["update-ref", "-d", &self.pending_ref(&id)]);
             return Err(error);
         }
         Ok(id)
@@ -214,11 +231,13 @@ impl Project {
     /// in place.
     pub fn stop(&self, id: &str) -> Result<(), Error> {
         let work_ref = self.work_ref(id);
+        let pending = self.pending_ref(id);
         if !self.owns(id)? {
-            return match git(&self.checkout, &["rev-parse", "--verify", "--quiet", &work_ref]) {
-                Ok(_) => Ok(()),
-                Err(_) => Err(Error::UnknownInstance(id.to_owned())),
-            };
+            let refs = git(&self.checkout, &["for-each-ref", "--format=%(refname)", &work_ref, &pending])?;
+            if refs == work_ref {
+                return Ok(());
+            }
+            return Err(Error::UnknownInstance(id.to_owned()));
         }
         // Stopping the container is what quiesces the agent: no process
         // survives it, whatever the agent started.
@@ -226,14 +245,45 @@ impl Project {
         let marker = NamedTempFile::new().map_err(|source| Error::Io { path: std::env::temp_dir(), source })?;
         docker(&["container", "cp", &text(marker.path()), &format!("{id}:{EXPORT_MARKER}")])?;
         docker(&["container", "start", id])?;
-        docker(&["container", "exec", "--workdir", WORKSPACE, id, "sh", "-ec", SNAPSHOT])?;
+        if let Err(error) = self.export(id, &work_ref, &pending) {
+            // The marker was installed by Docker, not the workspace user. Never leave the
+            // idle export process masquerading as a running relay after a failed Stop.
+            let clear = docker(&["container", "exec", "--user", "0", id, "/bin/rm", "-f", EXPORT_MARKER]);
+            let stop = docker(&["container", "stop", id]);
+            if let Err(cleanup) = stop.and(clear) {
+                return Err(Error::Failed {
+                    command: format!("export {id}"),
+                    message: format!("{error}; cleanup failed: {cleanup}"),
+                });
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn export(&self, id: &str, work_ref: &str, pending: &str) -> Result<(), Error> {
+        let snapshot = docker(&["container", "exec", "--workdir", WORKSPACE, id, "sh", "-ec", SNAPSHOT])?;
         let refspec = format!("+{EXPORT_REF}:{work_ref}");
         self.transfer(&["fetch", "--quiet", "--no-write-fetch-head", "--no-tags", &transport(id), &refspec])?;
+        let landed = git(&self.checkout, &["rev-parse", "--verify", &format!("{work_ref}^{{commit}}")])?;
+        if landed != snapshot {
+            return Err(Error::Failed {
+                command: format!("export {id}"),
+                message: format!("expected {snapshot} at {work_ref}, found {landed}; container retained"),
+            });
+        }
+        git(&self.checkout, &["update-ref", "-d", pending])?;
         docker(&["container", "rm", "--force", id]).map(drop)
+    }
+
+    // A clean export can equal the launch commit, so the work ref alone cannot prove Stop ran.
+    fn pending_ref(&self, id: &str) -> String {
+        format!("{}-pending", self.work_ref(id))
     }
 
     fn start_at_upstream(&self, id: &str) -> Result<(), Error> {
         let sha = self.fetch(&self.work_ref(id))?;
+        git(&self.checkout, &["update-ref", &self.pending_ref(id), &sha])?;
         docker(&["container", "start", id])?;
         self.transfer(&["push", "--quiet", &transport(id), &format!("+{sha}:refs/foxfire/base")])?;
         docker(&[
