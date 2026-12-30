@@ -1,8 +1,9 @@
-use super::{SessionView, TestError, TestResult};
+use super::{AttachedSession, TestError, TestResult};
 use agent_client_protocol::v2::schema::{
-    AgentCapabilities, ContentBlock, EmbeddedResourceResource, Implementation, NewSessionResponse, PermissionOption,
-    PermissionOptionKind, PromptCapabilities, PromptImageCapabilities, PromptRequest, ReplayFrom,
-    RequestPermissionOutcome, RequestPermissionRequest, SessionCapabilities, SessionInfo, StopReason,
+    AgentCapabilities, CancelSessionNotification, ContentBlock, EmbeddedResourceResource, Implementation,
+    NewSessionResponse, PermissionOption, PermissionOptionKind, PromptCapabilities, PromptImageCapabilities,
+    PromptRequest, ReplayFrom, RequestPermissionOutcome, RequestPermissionRequest, ResumeSessionRequest,
+    SessionCapabilities, SessionInfo, SetSessionConfigOptionRequest, StopReason,
 };
 use foxfire_acp::conversation::ConversationContent;
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, model_select};
@@ -62,7 +63,7 @@ async fn reattachment_keeps_independent_subagent_requests_and_accepts_one_answer
     assert!(matches!(child.await??.outcome, RequestPermissionOutcome::Selected(_)));
     again.cancel().await?;
     wait(&mut state, |s| s.pending.is_empty()).await?;
-    let cancel = fixture.requests.cancel.recv().await.ok_or(TestError::Ended)?;
+    let cancel = fixture.requests.received::<CancelSessionNotification>().recv().await.ok_or(TestError::Ended)?;
     assert_eq!(cancel.session_id.to_string(), "root");
     fixture.shutdown().await
 }
@@ -73,7 +74,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     let agent = fixture.attach().await?;
     let mut state = agent.watch().await?;
     agent.configure("model".into(), SettingValue::Selection("fast".into())).await?;
-    fixture.requests.config.recv().await.ok_or(TestError::Ended)?;
+    fixture.requests.received::<SetSessionConfigOptionRequest>().recv().await.ok_or(TestError::Ended)?;
     let mut view = TranscriptSync::attach(&agent).await?;
     agent.prompt("first".into()).await?;
     view.changed().await?;
@@ -96,9 +97,9 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     wait(&mut state, |s| s.activity == Activity::Idle && s.queued == 0 && !s.sessions.is_empty()).await?;
     assert_eq!(state.current().state.sessions.len(), 1);
     assert!(agent.resume_session("outside".into()).await.is_err());
-    assert!(fixture.requests.resume.try_recv().is_err());
+    assert!(fixture.requests.received::<ResumeSessionRequest>().try_recv().is_err());
     agent.resume_session("saved".into()).await?;
-    let resume = fixture.requests.resume.recv().await.ok_or(TestError::Ended)?;
+    let resume = fixture.requests.received::<ResumeSessionRequest>().recv().await.ok_or(TestError::Ended)?;
     assert_eq!(resume.session_id.to_string(), "saved");
     assert_eq!(resume.cwd.0, fixture.repo.root());
     assert!(matches!(resume.replay_from, Some(ReplayFrom::Start(_))));
@@ -110,7 +111,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     assert!(matches!(agent.history(page.next, None).await, Err(CallError::Domain(AgentError::StaleCursor))));
     assert_eq!(state.current().state.sessions, []);
     assert_eq!(state.current().state.settings, []);
-    assert!(fixture.requests.prompt.try_recv().is_err());
+    assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
     agent
         .submit(String::new(), vec![Attachment::Text { name: RepoPath::parse("note.txt")?, text: "next".into() }])
         .await?;
@@ -201,7 +202,7 @@ async fn invalid_attachments_reject_the_entire_submission() -> TestResult {
     let image = Attachment::Image { mime_type: "image/png".into(), data: "not base64".into() };
     assert!(matches!(agent.submit("text".into(), vec![image]).await, Err(CallError::Domain(AgentError::InvalidInput))));
     assert_eq!(agent.state().await?.state.queued, 0);
-    assert!(fixture.requests.prompt.try_recv().is_err());
+    assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
     fixture.shutdown().await
 }
 
@@ -335,17 +336,17 @@ impl AgentFixture {
         Ok(Self { host, client, repo, requests })
     }
 
-    pub(super) async fn session() -> TestResult<(Self, SessionView)> {
+    pub(super) async fn session() -> TestResult<(Self, AttachedSession)> {
         let fixture = Self::open().await?;
         let view = fixture.view().await?;
         Ok((fixture, view))
     }
 
-    pub(super) async fn view(&self) -> TestResult<SessionView> {
-        SessionView::open(&self.client, None).await
+    pub(super) async fn view(&self) -> TestResult<AttachedSession> {
+        AttachedSession::open(&self.client, None).await
     }
 
-    pub(super) async fn shutdown_view(self, view: SessionView) -> TestResult {
+    pub(super) async fn shutdown_view(self, view: AttachedSession) -> TestResult {
         view.session.shutdown().await;
         self.shutdown().await
     }
@@ -355,7 +356,7 @@ impl AgentFixture {
     }
 
     pub(super) async fn prompt(&mut self) -> TestResult<PromptRequest> {
-        self.requests.prompt.recv().await.ok_or(TestError::Ended)
+        self.requests.received::<PromptRequest>().recv().await.ok_or(TestError::Ended)
     }
 
     pub(super) async fn start(&mut self, text: &str) -> TestResult<BlockHandle<Agent>> {

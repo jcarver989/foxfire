@@ -51,7 +51,7 @@ mod host {
     };
     use foxfire_core::composer::submission::Submission;
     use foxfire_core::native::{attached_uri, read_attachment_text, text_resource, validate_attachment_text};
-    use foxfire_core::session_core::SessionCore;
+    use foxfire_core::session_core::AgentSession;
     use foxfire_core::session_model::{SessionModel, WorkspaceAccess};
     use std::path::Path;
     use tokio::task::spawn_blocking;
@@ -129,7 +129,7 @@ mod host {
     }
 
     impl Prepared {
-        pub(in crate::agent) fn submit(self, core: &mut SessionCore) -> Result<(), AgentError> {
+        pub(in crate::agent) fn submit(self, core: &mut AgentSession) -> Result<(), AgentError> {
             core.submit_prepared(self.submission, self.blocks).then_some(()).ok_or(AgentError::InvalidInput)
         }
     }

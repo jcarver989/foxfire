@@ -1,10 +1,10 @@
 use super::{AgentUpdates, BlockSession, Outcome, ReviewDriver};
 use crate::agent::{AgentHost, TranscriptSyncError};
 use crate::workspace;
-use foxfire_core::command::{AgentCommand, Command, RequestId};
+use foxfire_core::command::RequestId;
 use foxfire_core::connection::Session;
 use foxfire_core::runtime::LiveSession;
-use foxfire_core::session_core::{Effect, Input, SessionCore, SessionViewConfig, ViewAction};
+use foxfire_core::session_core::{AgentSession, Effect, Intent, SessionViewConfig, ViewInput};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_runtime::{Runtime, RuntimeError};
 use std::{io, mem};
@@ -24,15 +24,15 @@ pub enum EmbeddedError {
 /// Keep at most one native metadata update in flight, accumulating effects until the view catches up.
 pub(crate) struct Publisher {
     pub commands: mpsc::Receiver<Extension>,
-    pub replies: mpsc::UnboundedSender<Input>,
-    pub updates: mpsc::Sender<Input>,
+    pub replies: mpsc::UnboundedSender<ViewInput>,
+    pub updates: mpsc::Sender<ViewInput>,
     pub effects: Vec<Effect>,
     pub dirty: bool,
     previous: Vec<RequestId>,
 }
 
 impl Publisher {
-    pub(crate) fn publish(&mut self, core: &SessionCore) {
+    pub(crate) fn publish(&mut self, core: &mut AgentSession) {
         if let Ok(permit) = self.updates.try_reserve() {
             permit.send(core.native_update(&mut self.previous, mem::take(&mut self.effects)));
             self.dirty = false;
@@ -47,13 +47,13 @@ pub(crate) type Extension = (NativeAction, oneshot::Sender<()>);
 
 pub(super) struct Embedded {
     pub runtime: Runtime,
-    updates: mpsc::Receiver<Input>,
-    replies: mpsc::UnboundedReceiver<Input>,
+    updates: mpsc::Receiver<ViewInput>,
+    replies: mpsc::UnboundedReceiver<ViewInput>,
     extensions: mpsc::Sender<Extension>,
 }
 
 impl Embedded {
-    pub(super) async fn next(&mut self) -> Option<Input> {
+    pub(super) async fn next(&mut self) -> Option<ViewInput> {
         tokio::select! {
             update = self.updates.recv() => update,
             Some(reply) = self.replies.recv() => Some(reply),
@@ -63,10 +63,10 @@ impl Embedded {
 
 impl BlockSession {
     // Credentials, external endpoints and local file capabilities must never be wire methods.
-    pub(super) fn route(&mut self, command: Command) -> Option<Command> {
-        let Some(local) = &self.local else { return Some(command) };
-        let action: NativeAction = match command {
-            Command::View(ViewAction::Submit(origin, draft))
+    pub(super) fn route(&mut self, intent: Intent) -> Option<Intent> {
+        let Some(local) = &self.local else { return Some(intent) };
+        let action: NativeAction = match intent {
+            Intent::Submit(origin, draft)
                 if origin.is_some()
                     || !draft.links.is_empty()
                     || !draft.media.is_empty()
@@ -74,27 +74,21 @@ impl BlockSession {
                     || !draft.comments.is_empty()
                     || draft.text.trim().is_empty() =>
             {
-                Box::new(move |session| session.core.submit(origin, draft))
+                Box::new(move |s| s.core.submit(origin, draft))
             }
-            Command::View(ViewAction::Suggestion(origin, index)) => {
-                Box::new(move |s| s.core.send_suggestion(origin, index))
-            }
-            Command::View(ViewAction::CancelWorkspacePick) => Box::new(|s| s.core.cancel_workspace_pick()),
-            Command::Agent(AgentCommand::ResumeSession { session_id, cwd }) => {
-                Box::new(move |s| s.core.resume_session(&session_id, &cwd))
-            }
-            Command::Agent(AgentCommand::ListWorkspaces { .. }) => Box::new(|s| s.core.begin_workspace_move()),
-            Command::Agent(AgentCommand::MoveWorkspace { target, .. }) => {
-                Box::new(move |s| s.core.move_workspace(target))
-            }
-            Command::Agent(
-                AgentCommand::AuthenticateMcpServer { .. }
-                | AgentCommand::Authenticate { .. }
-                | AgentCommand::FetchAuthStatus
-                | AgentCommand::SearchPrompts(_)
-                | AgentCommand::SessionPreview { .. },
-            ) => Box::new(move |s| s.runtime.dispatch(command)),
-            _ => return Some(command),
+            Intent::Suggestion(origin, index) => Box::new(move |s| s.core.send_suggestion(origin, index)),
+            Intent::ResumeSession { session_id, cwd } => Box::new(move |s| s.core.resume_session(&session_id, &cwd)),
+            Intent::PreviewSession(session_id) => Box::new(move |s| s.core.preview_session(session_id)),
+            Intent::ListWorkspaces => Box::new(|s| s.core.begin_workspace_move()),
+            Intent::MoveWorkspace(target) => Box::new(move |s| s.core.move_workspace(target)),
+            Intent::CancelWorkspacePick => Box::new(|s| s.core.cancel_workspace_pick()),
+            // A session that moved no longer works in the directory its workspace block reads.
+            Intent::RefreshWorkspace { cwd } if cwd != self.cwd => Box::new(|s| s.core.refresh_workspace_status()),
+            Intent::Authenticate(method_id) => Box::new(move |s| s.core.authenticate(method_id)),
+            Intent::AuthenticateMcpServer(server) => Box::new(move |s| s.core.authenticate_mcp_server(server)),
+            Intent::FetchAuthStatus => Box::new(|s| s.core.fetch_auth_status()),
+            Intent::SearchPrompts(params) => Box::new(move |s| s.core.search_prompts(params)),
+            intent => return Some(intent),
         };
         let extensions = local.extensions.clone();
         self.queue.push_back(Box::pin(async move {

@@ -1,14 +1,14 @@
-use super::{Outcome, failed, resources::read};
+use super::{Outcome, resources::read};
 use crate::agent::{Agent, AgentError, AgentExt, Attachment, SettingValue};
 use crate::files::{InvalidPath, RepoPath};
 use agent_client_protocol::v2::schema::SessionConfigOptionValue;
 use foxfire_acp::artifact::ArtifactId;
 use foxfire_acp::conversation::ConversationId;
 use foxfire_artifacts::client::LoadError;
-use foxfire_core::command::{AgentCommand, Command, CommandResult, Reply};
+use foxfire_core::command::Reply;
 use foxfire_core::composer::attachment::AttachmentOrigin;
 use foxfire_core::composer::submission::Submission;
-use foxfire_core::session_core::{Input, ViewAction};
+use foxfire_core::session_core::{Intent, ViewInput};
 use foxfire_runtime::{BlockHandle, CallError, Client};
 use thiserror::Error;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,25 +29,27 @@ enum CommandError {
     Upload(String),
 }
 
-pub(super) async fn artifact(client: Client, transcript: Option<ConversationId>, id: ArtifactId) -> Option<Input> {
+pub(super) async fn artifact(client: Client, transcript: Option<ConversationId>, id: ArtifactId) -> Option<ViewInput> {
     let result = match transcript {
         Some(transcript) => read(&client, transcript, id).await,
         None => Err(LoadError::Unavailable(CommandError::Unavailable.to_string())),
     };
-    Some(Input::Result(CommandResult::ArtifactLoaded { id, result }))
+    Some(ViewInput::ArtifactLoaded { id, result })
 }
 
-pub(super) async fn execute(agent: Option<BlockHandle<Agent>>, command: Command) -> Outcome {
-    match command {
-        Command::View(ViewAction::Submit(origin, draft)) => match submit(agent.as_ref(), &draft).await {
-            Ok(()) => Outcome::Done,
-            Err(error) => Outcome::Inputs(vec![
-                Input::Result(CommandResult::Reply(origin, Reply::SubmissionRestored(draft))),
-                failed(&error),
-            ]),
+pub(super) async fn execute(agent: Option<BlockHandle<Agent>>, intent: Intent) -> Outcome {
+    let result = match (&agent, intent) {
+        (agent, Intent::Submit(origin, draft)) => match submit(agent.as_ref(), &draft).await {
+            Ok(()) => Ok(Outcome::Done),
+            Err(error) => {
+                let restored = ViewInput::Reply(origin, Reply::SubmissionRestored(draft));
+                return Outcome::Inputs(vec![restored, ViewInput::Failed(error.to_string())]);
+            }
         },
-        command => run(agent.as_ref(), command).await.unwrap_or_else(|error| Outcome::Inputs(vec![failed(&error)])),
-    }
+        (Some(agent), intent) => run(agent, intent).await,
+        (None, _) => Err(CommandError::Unavailable),
+    };
+    result.unwrap_or_else(|error| Outcome::Inputs(vec![ViewInput::Failed(error.to_string())]))
 }
 
 async fn submit(agent: Option<&BlockHandle<Agent>>, draft: &Submission) -> Result<(), CommandError> {
@@ -79,24 +81,21 @@ async fn submit(agent: Option<&BlockHandle<Agent>>, draft: &Submission) -> Resul
     Ok(())
 }
 
-async fn run(agent: Option<&BlockHandle<Agent>>, command: Command) -> Result<Outcome, CommandError> {
-    let agent = agent.ok_or(CommandError::Unavailable)?;
-    match command {
-        Command::View(ViewAction::Review(origin, submission)) => {
+async fn run(agent: &BlockHandle<Agent>, intent: Intent) -> Result<Outcome, CommandError> {
+    match intent {
+        Intent::Review(origin, submission) => {
             agent.submit(submission.formatted, Vec::new()).await?;
-            return Ok(Outcome::Inputs(vec![Input::Result(CommandResult::Reply(origin, Reply::ReviewSubmitted))]));
+            return Ok(Outcome::Inputs(vec![ViewInput::Reply(origin, Reply::ReviewSubmitted)]));
         }
-        Command::View(ViewAction::Answer(id, answer)) => agent.answer(id.0, answer).await,
-        Command::Agent(AgentCommand::ResolveComment(params)) => {
+        Intent::Answer(id, answer) => agent.answer(id.0, answer).await,
+        Intent::ResolveComment(params) => {
             agent.resolve_comment(params.session_id.to_string(), params.number, params.resolved).await
         }
-        Command::Agent(AgentCommand::Cancel(_)) => agent.cancel().await,
-        Command::Agent(AgentCommand::NewSession { .. }) => agent.new_session().await,
-        Command::Agent(AgentCommand::ResumeSession { session_id, .. }) => {
-            agent.resume_session(session_id.to_string()).await
-        }
-        Command::Agent(AgentCommand::ListSessions) => return Ok(Outcome::Listing(agent.list_sessions().await?)),
-        Command::Agent(AgentCommand::SetConfigOption { request, .. }) => {
+        Intent::Cancel => agent.cancel().await,
+        Intent::NewSession => agent.new_session().await,
+        Intent::ResumeSession { session_id, .. } => agent.resume_session(session_id.to_string()).await,
+        Intent::ListSessions => return Ok(Outcome::Listing(agent.list_sessions().await?)),
+        Intent::SetConfigOption(request) => {
             let value = match request.value {
                 SessionConfigOptionValue::Id { value } => SettingValue::Selection(value.to_string()),
                 SessionConfigOptionValue::Boolean { value } => SettingValue::Boolean(value),

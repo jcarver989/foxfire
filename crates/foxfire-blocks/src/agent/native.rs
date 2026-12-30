@@ -5,8 +5,7 @@ use super::{
 use crate::artifact::{Publication, Sources};
 use crate::session::{Extension, Publisher};
 use agent_client_protocol::v2::schema::{
-    CancelSessionNotification, SessionConfigOptionCategory, SessionConfigOptionValue, SessionUpdate,
-    SetSessionConfigOptionRequest,
+    SessionConfigOptionCategory, SessionConfigOptionValue, SessionUpdate, SetSessionConfigOptionRequest,
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
@@ -17,7 +16,7 @@ use foxfire_core::connection::Session;
 use foxfire_core::elicitation::{Elicitation, ElicitationId, form_content};
 use foxfire_core::runtime::LiveSession;
 use foxfire_core::session_config_view::LocalConfigKind;
-use foxfire_core::session_core::{Effect, Input, SessionCore, SessionCoreConfig};
+use foxfire_core::session_core::{AgentInput, AgentSession, Effect, SessionCoreConfig, ViewInput};
 use foxfire_core::session_model::SessionSetting;
 use foxfire_runtime::{
     BlockHandle, BlockKey, Completion, Context, Factory, Instance, Runtime, RuntimeBuilder, RuntimeError, block_impl,
@@ -76,7 +75,7 @@ impl AgentHost {
             let (mut actor, config) = AgentActor::from_session(session, sources);
             let mut view = view;
             while let Some(event) = actor.session.runtime.try_next_event() {
-                actor.session.receive(Input::Event(event));
+                actor.session.receive(AgentInput::Event(event));
             }
             view.effects = actor.session.dispatch();
             actor.publication.update(actor.session.core.conversation());
@@ -143,7 +142,7 @@ impl Instance for AgentActor {
         } else {
             self.session.runtime.next().await
         };
-        if matches!(input, Input::Event(AcpEvent::ConnectionClosed)) {
+        if matches!(input, AgentInput::Event(AcpEvent::ConnectionClosed)) {
             return None;
         }
         Some(Box::new(move |actor, cx| actor.receive(input, cx)))
@@ -158,14 +157,14 @@ impl AgentActor {
     fn from_session(session: Session, sources: Sources) -> (Self, SessionCoreConfig) {
         let handle = session.client().handle.clone();
         let (config, runtime) = session.into_core();
-        let session = LiveSession { core: SessionCore::new(config.clone()), runtime }.concurrent_questions();
+        let session = LiveSession { core: AgentSession::new(config.clone()), runtime };
         let publication = sources.publish(session.core.conversation().id(), handle);
         (Self { session, history: History::default(), publication, view: None }, config)
     }
 
     fn publish_view(&mut self) {
         if let Some(view) = &mut self.view {
-            view.publish(&self.session.core);
+            view.publish(&mut self.session.core);
         }
     }
 
@@ -201,19 +200,20 @@ impl AgentActor {
         }
     }
 
-    fn receive(&mut self, input: Input, cx: &mut Context<Self>) {
-        if matches!(input, Input::Result(CommandResult::PromptSearchResults { .. }))
-            && let Some(view) = &self.view
-        {
-            let _ = view.replies.send(input);
-            return;
-        }
-        if matches!(input, Input::Result(CommandResult::SessionsListed(_))) {
+    fn receive(&mut self, input: AgentInput, cx: &mut Context<Self>) {
+        let input = match (input, &self.view) {
+            (AgentInput::Result(CommandResult::PromptSearchResults { query, result }), Some(view)) => {
+                let _ = view.replies.send(ViewInput::PromptSearch { query, result });
+                return;
+            }
+            (input, _) => input,
+        };
+        if matches!(input, AgentInput::Result(CommandResult::SessionsListed(_))) {
             cx.state_mut().listing_sessions = false;
             cx.state_mut().list_revision += 1;
         }
         let metadata = match &input {
-            Input::Event(AcpEvent::SessionUpdate(notification)) => matches!(
+            AgentInput::Event(AcpEvent::SessionUpdate(notification)) => matches!(
                 notification.update,
                 SessionUpdate::AvailableCommandsUpdate(_) | SessionUpdate::PromptSuggestionsUpdate(_)
             ),
@@ -246,11 +246,7 @@ impl AgentActor {
             if let Some(view) = &mut self.view
                 && !matches!(
                     effect,
-                    Effect::TurnFinished
-                        | Effect::SessionChanged
-                        | Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)
-                        | Effect::ElicitationRequested
-                        | Effect::ElicitationDismissed
+                    Effect::TurnFinished | Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)
                 )
             {
                 view.effects.push(effect);
@@ -336,7 +332,7 @@ impl AgentActor {
         if !self.session.core.foreground().is_idle() && self.session.core.elicitation().is_none() {
             return Err(AgentError::Busy);
         }
-        self.session.core.cancel(CancelSessionNotification::new(self.session.core.session_id().clone()));
+        self.session.core.cancel();
         self.commit(cx);
         Ok(())
     }

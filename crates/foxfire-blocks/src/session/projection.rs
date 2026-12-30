@@ -3,9 +3,9 @@ use crate::agent::{Agent, AgentState, Setting, TranscriptFeed, TranscriptSync, T
 use crate::workspace::WorkspaceState;
 use agent_client_protocol::v2::schema::SessionInfo;
 use foxfire_acp::conversation::ConversationId;
-use foxfire_core::command::{Command, CommandResult};
+use foxfire_core::command::Reply;
 use foxfire_core::elicitation::{ElicitationId, PendingElicitation};
-use foxfire_core::session_core::{Effect, Input, Projection, SessionViewConfig};
+use foxfire_core::session_core::{Effect, Projection, SessionViewConfig, ViewInput};
 use foxfire_core::session_model::{SessionModel, SessionSetting};
 use foxfire_runtime::{BlockHandle, BlockId, Client, RuntimeError, Watch};
 use futures::FutureExt;
@@ -83,7 +83,7 @@ impl AgentUpdates {
         Ok(())
     }
 
-    pub(super) async fn next(connection: &mut Connection, cwd: &Path) -> Result<Input, TranscriptSyncError> {
+    pub(super) async fn next(connection: &mut Connection, cwd: &Path) -> Result<ViewInput, TranscriptSyncError> {
         let Ok(agent) = connection else { return pending().await };
         loop {
             if agent.listing.is_some_and(|revision| agent.state().list_revision >= revision) {
@@ -94,7 +94,7 @@ impl AgentUpdates {
                     .iter()
                     .map(|s| SessionInfo::new(s.id.clone(), cwd.to_owned()).title(s.title.clone()))
                     .collect();
-                return Ok(Input::Result(CommandResult::SessionsListed(Ok(sessions))));
+                return Ok(ViewInput::Reply(None, Reply::SessionsListed(sessions)));
             }
             agent.changed().await?;
             // Coalesce ready edits without waiting for the state and event streams to advance in lockstep.
@@ -103,12 +103,12 @@ impl AgentUpdates {
                 result?;
             }
             if agent.state().transcript == agent.feed.id {
-                return Ok(agent.project(cwd));
+                return Ok(agent.project());
             }
         }
     }
 
-    pub(super) fn project(&mut self, cwd: &Path) -> Input {
+    pub(super) fn project(&mut self) -> ViewInput {
         let state = &self.state.current().state;
         let mut update = mem::take(&mut self.pending);
         let switched = self.previous.replace(state.transcript) != Some(state.transcript);
@@ -123,7 +123,6 @@ impl AgentUpdates {
         }
         if state.completed_turns > self.completed_turns {
             update.effects.push(Effect::TurnFinished);
-            update.effects.push(Effect::Dispatch(Command::ReadWorkspaceStatus { cwd: cwd.to_owned() }));
         }
         self.completed_turns = state.completed_turns;
         update.activity = state.activity;
@@ -138,10 +137,10 @@ impl AgentUpdates {
                 )
             })
             .collect();
-        Input::Projection(Box::new(update))
+        ViewInput::Projection(Box::new(update))
     }
 }
 
-pub(super) fn unavailable(error: &str) -> Input {
-    Input::Projection(Box::new(Projection { unavailable: Some(error.into()), ..Projection::default() }))
+pub(super) fn unavailable(error: &str) -> ViewInput {
+    ViewInput::Projection(Box::new(Projection { unavailable: Some(error.into()), ..Projection::default() }))
 }

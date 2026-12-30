@@ -1,9 +1,9 @@
 use super::*;
 use foxfire_blocks::file_tree::{EntryKind, file_tree_api, list_files};
 use foxfire_blocks::files::FileSelected;
-use foxfire_core::command::{Command, GitReviewCommand};
+use foxfire_core::command::GitReviewCommand;
 use foxfire_core::composer::file_listing::FileListing;
-use foxfire_core::session_core::Effect;
+use foxfire_core::session_core::{Effect, Intent};
 use futures::StreamExt;
 
 #[tokio::test]
@@ -12,7 +12,7 @@ async fn session_lists_nested_workspace_files_without_review() -> TestResult {
     #[cfg(unix)]
     let repo = repo.symlink("src", "alias");
     let fixture = Fixture::open(repo).await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let mut view = AttachedSession::open(&fixture.client, None).await?;
     view.core.on_input(view.session.try_next().ok_or(TestError::Ended)?);
     assert_eq!(view.core.files(), FileListing::Pending);
     view.core.take_effects();
@@ -38,7 +38,7 @@ async fn git_workspace_picker_still_requests_the_review_listing() -> TestResult 
     let repo = TestWorkspace::new().git_init().file("a", "data");
     repo.commit("initial");
     let fixture = Fixture::open(repo).await?;
-    let mut view = SessionView::open(&fixture.client, None).await?;
+    let mut view = AttachedSession::open(&fixture.client, None).await?;
     while let Some(input) = view.session.try_next() {
         view.core.on_input(input);
     }
@@ -46,7 +46,7 @@ async fn git_workspace_picker_still_requests_the_review_listing() -> TestResult 
     view.core.ensure_files();
     assert!(matches!(
         view.core.take_effects().as_slice(),
-        [Effect::Dispatch(Command::GitReview(GitReviewCommand::Open(_)))]
+        [Effect::Dispatch(Intent::GitReview(GitReviewCommand::Open(_)))]
     ));
     view.session.shutdown().await;
     fixture.shutdown().await

@@ -25,8 +25,7 @@ use foxfire_blocks::review::{DeliveryError, ReviewError};
 use foxfire_blocks::session::{BlockSession, SessionLease};
 use foxfire_blocks::workspace::WorkspaceError;
 use foxfire_blocks::{CodeReview, wait_for_document, workspace};
-use foxfire_core::command::CommandResult;
-use foxfire_core::session_core::{Input, SessionCore};
+use foxfire_core::session_core::{SessionView, ViewInput};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::WatchError;
@@ -110,7 +109,7 @@ impl Fixture {
 
 pub(crate) async fn wait_for_review(session: &mut BlockSession) {
     loop {
-        if let Input::Result(CommandResult::GitReview(state)) = session.next().await {
+        if let ViewInput::GitReview(state) = session.next().await {
             assert!(!matches!(state.connection, ConnectionState::Failed(_)), "{state:?}");
             assert!(!state.capabilities.repository);
             if state.snapshot.is_some() {
@@ -124,16 +123,16 @@ async fn ready(diff: &BlockHandle<Diff>, path: &str) -> TestResult<DocumentRevis
     Ok(wait_for_document(&mut diff.watch().await?, &RepoPath::parse(path)?).await?)
 }
 
-struct SessionView {
+struct AttachedSession {
     session: BlockSession,
-    core: SessionCore,
+    core: SessionView,
 }
 
-impl SessionView {
+impl AttachedSession {
     async fn open(client: &Client, lease: Option<SessionLease>) -> TestResult<Self> {
         let (config, mut session) = BlockSession::open(client.clone(), lease).await?;
         assert_eq!(config.model.workspace_access(), WorkspaceAccess::Remote);
-        let mut core = SessionCore::new(config);
+        let mut core = SessionView::new(config);
         core.on_input(session.try_next().ok_or(TestError::Ended)?);
         Ok(Self { session, core })
     }

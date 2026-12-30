@@ -12,15 +12,14 @@ pub use native::EmbeddedError;
 pub(crate) use native::{Extension, Publisher};
 pub use review::ReviewDriver;
 
-use crate::ReviewLease;
 use crate::agent::TranscriptSyncError;
 use crate::workspace::{self, Workspace, WorkspaceExt, WorkspaceState};
-use foxfire_acp::client::AcpEvent;
-use foxfire_core::command::{Command, CommandResult, GitReviewCommand, ReviewSource};
+use foxfire_core::command::{GitReviewCommand, ReviewSource};
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 use foxfire_core::runtime::ReviewOverride;
-use foxfire_core::session_core::{Input, SessionViewConfig, ViewAction};
+use foxfire_core::session_core::{Intent, SessionViewConfig, ViewInput};
 use foxfire_core::session_model::WorkspaceStatus;
-use foxfire_runtime::{BlockHandle, Client, ClientId, Lifetime, RuntimeError, Watch};
+use foxfire_runtime::{BlockHandle, BlockId, Client, ClientId, Lifetime, RuntimeError, Watch};
 #[cfg(not(target_arch = "wasm32"))]
 use futures::future::BoxFuture;
 #[cfg(target_arch = "wasm32")]
@@ -37,7 +36,7 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Default)]
 pub struct SessionLease {
     owner: Option<ClientId>,
-    review: Option<ReviewLease>,
+    review: Option<BlockId>,
     open: bool,
 }
 
@@ -52,14 +51,14 @@ pub struct BlockSession {
     local: Option<native::Embedded>,
     review: ReviewDriver,
     closed: bool,
-    ready: VecDeque<Input>,
+    ready: VecDeque<ViewInput>,
     queue: VecDeque<BoxFuture<'static, Outcome>>,
-    reads: FuturesUnordered<BoxFuture<'static, Option<Input>>>,
+    reads: FuturesUnordered<BoxFuture<'static, Option<ViewInput>>>,
 }
 
 enum Outcome {
     Done,
-    Inputs(Vec<Input>),
+    Inputs(Vec<ViewInput>),
     Listing(u64),
 }
 
@@ -96,7 +95,7 @@ impl BlockSession {
         };
         review.set_remote(agent.is_ok());
         if lease.open && !review.is_open() {
-            review.open(ReviewSource::Local(config.model.working_dir().to_owned()));
+            review.open(ReviewSource::Workspace);
         }
         let mut session = Self::new(client, workspace, status, &config, agent, review);
         session.start_file_listing();
@@ -126,7 +125,7 @@ impl BlockSession {
             reads: FuturesUnordered::new(),
         };
         session.ready.push_back(match &mut session.agent {
-            Ok(agent) => agent.project(&session.cwd),
+            Ok(agent) => agent.project(),
             Err(error) => projection::unavailable(error),
         });
         session
@@ -142,52 +141,52 @@ impl BlockSession {
         self.agent.as_ref().err().map(String::as_str)
     }
 
-    /// Use the configured native review endpoint, if any.
+    /// Use the configured native review endpoint, if any. A remote session keeps its host's.
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
     pub fn set_review_override(&mut self, source: Option<ReviewOverride>) {
-        #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
         if self.embedded() {
-            self.review.source = source;
+            self.review.set_override(source);
         }
-        #[cfg(not(all(feature = "host", not(target_arch = "wasm32"))))]
-        drop(source);
     }
 
-    /// Queue a view command without replaying it on reconnect.
-    pub fn dispatch(&mut self, command: Command) {
+    /// Queue a view's intent without replaying it on reconnect.
+    pub fn dispatch(&mut self, intent: Intent) {
         #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-        let Some(command) = self.route(command) else { return };
-        match command {
-            Command::GitReview(GitReviewCommand::Open(_)) if !self.embedded() => {
-                self.ready.extend(self.review.open(ReviewSource::Local(self.cwd.clone())).map(Input::Result));
+        let Some(intent) = self.route(intent) else { return };
+        match intent {
+            Intent::GitReview(GitReviewCommand::Open(_)) if !self.embedded() => {
+                self.ready.extend(self.review.open(ReviewSource::Workspace));
             }
-            Command::GitReview(command) => self.review.dispatch(command),
-            Command::ReadWorkspaceStatus { .. } => {
+            Intent::GitReview(command) => self.review.dispatch(command),
+            Intent::RefreshWorkspace { .. } => {
                 let workspace = self.workspace.clone();
-                self.reads.push(Box::pin(async move { workspace.refresh().await.err().as_ref().map(failed) }));
+                self.reads.push(Box::pin(async move {
+                    workspace.refresh().await.err().map(|error| ViewInput::Failed(error.to_string()))
+                }));
             }
-            Command::LoadArtifact { id, .. } => {
+            Intent::LoadArtifact(id) => {
                 let transcript = self.agent.as_ref().ok().map(|a| a.feed.id);
                 self.reads.push(Box::pin(commands::artifact(self.client.clone(), transcript, id)));
             }
-            Command::View(ViewAction::Resync) => {
+            Intent::Resync => {
                 if let Ok(agent) = &mut self.agent {
                     agent.feed.resync();
                 }
             }
-            command => {
+            intent => {
                 let agent = self.agent.as_ref().ok().map(|a| a.feed.agent.clone());
-                self.queue.push_back(Box::pin(commands::execute(agent, command)));
+                self.queue.push_back(Box::pin(commands::execute(agent, intent)));
             }
         }
     }
 
     /// Poll for a ready input without waiting for the next change.
-    pub fn try_next(&mut self) -> Option<Input> {
+    pub fn try_next(&mut self) -> Option<ViewInput> {
         self.next().now_or_never()
     }
 
     /// Drive the session until a view input is ready.
-    pub async fn next(&mut self) -> Input {
+    pub async fn next(&mut self) -> ViewInput {
         loop {
             if self.closed {
                 return pending().await;
@@ -211,16 +210,16 @@ impl BlockSession {
                     if let Some(input) = result { return input; }
                     continue;
                 }
-                result = self.review.next() => return Input::Result(result),
+                input = self.review.next() => return input,
                 status = self.status.changed() => {
                     if let Ok(status) = status {
-                        return Input::Result(CommandResult::WorkspaceResolved { cwd: self.cwd.clone(), status: summary(&status.state) });
+                        return ViewInput::WorkspaceStatus { cwd: self.cwd.clone(), status: summary(&status.state) };
                     }
                 }
                 native = async {
                     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
                     if let Some(local) = &mut self.local { return local.next().await; }
-                    pending::<Option<Input>>().await
+                    pending::<Option<ViewInput>>().await
                 } => if let Some(input) = native { return input; },
                 result = AgentUpdates::next(&mut self.agent, &self.cwd) => match result {
                     Ok(input) => return input,
@@ -228,14 +227,14 @@ impl BlockSession {
                         let error = error.to_string();
                         let input = projection::unavailable(&error);
                         self.agent = Err(error);
-                        self.ready.extend(self.review.agent_failed().map(Input::Result));
+                        self.ready.extend(self.review.agent_failed());
                         return input;
                     }
                     Err(error) => self.agent = Err(error.to_string()),
                 }
             }
             self.closed = true;
-            return Input::Event(AcpEvent::ConnectionClosed);
+            return ViewInput::ConnectionClosed;
         }
     }
 
@@ -262,8 +261,4 @@ impl BlockSession {
 
 fn summary(state: &WorkspaceState) -> WorkspaceStatus {
     WorkspaceStatus { display_dir: state.display_dir.clone(), git_ref: state.git_ref.clone() }
-}
-
-fn failed(error: &impl ToString) -> Input {
-    Input::Result(CommandResult::BackgroundFailed(error.to_string()))
 }

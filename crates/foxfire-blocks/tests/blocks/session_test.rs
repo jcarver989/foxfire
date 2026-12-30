@@ -1,10 +1,10 @@
 use super::{
-    Fixture, SessionView, TestError, TestResult,
+    AttachedSession, Fixture, TestError, TestResult,
     agent_test::{AgentFixture, permission, wait},
     wait_for_review,
 };
 use agent_client_protocol::v2::schema::{
-    ContentBlock, EmbeddedResourceResource, RequestPermissionOutcome, RequestPermissionResponse,
+    ContentBlock, EmbeddedResourceResource, PromptRequest, RequestPermissionOutcome, RequestPermissionResponse,
     SessionConfigOptionCategory, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification,
     UsageUpdate,
 };
@@ -14,11 +14,11 @@ use foxfire_blocks::agent::{Activity, AgentExt, SettingValue};
 use foxfire_blocks::diff::Diff;
 use foxfire_blocks::session::BlockSession;
 use foxfire_blocks::workspace::{Workspace, WorkspaceConfig};
-use foxfire_core::command::{Command, CommandResult, GitReviewCommand, Reply, ReviewSource};
+use foxfire_core::command::{GitReviewCommand, Reply, ReviewSource};
 use foxfire_core::composer::{attachment::PromptAttachment, submission::Submission};
 use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
 use foxfire_core::session_config_view::LocalConfigView;
-use foxfire_core::session_core::{Effect, Input, SessionCore, ViewAction};
+use foxfire_core::session_core::{Effect, Intent, SessionView, ViewInput};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::testing::link;
 use foxfire_runtime::{Block, BlockId, BlockKey, Client, RuntimeError};
@@ -31,7 +31,7 @@ use tokio::sync::oneshot;
 #[tokio::test]
 async fn setting_categories_survive_attach_and_changes() -> TestResult {
     let (fixture, mut view) = AgentFixture::session().await?;
-    let current = |core: &SessionCore| {
+    let current = |core: &SessionView| {
         LocalConfigView::new(core.session().config_options()).current_display_name(&SessionConfigOptionCategory::Model)
     };
     assert_eq!(current(&view.core).as_deref(), Some("Base"));
@@ -46,7 +46,7 @@ async fn questions_do_not_wait_for_transcript_delivery() -> TestResult {
     let (client, _, _policy) = link(&RpcServer::new(&fixture.host, Duration::ZERO), "delayed");
     let incoming = client.incoming.filter(|frame| ready(!frame.as_ref().is_ok_and(|s| s.contains("block.event"))));
     let remote = Remote::connect_once(FrameTransport::new(incoming, client.outgoing)).await?;
-    let mut view = SessionView::open(&remote.client(), None).await?;
+    let mut view = AttachedSession::open(&remote.client(), None).await?;
     let agent = fixture.start("work").await?;
     let mut state = agent.watch().await?;
     let _answer = fixture.requests.turns.ask(permission("root"));
@@ -171,7 +171,7 @@ async fn remote_uploads_use_client_bytes_without_disclosing_client_paths() -> Te
         media: vec![PromptAttachment::new(image, local.root())],
         ..Submission::default()
     };
-    view.session.dispatch(Command::View(ViewAction::Submit(None, draft)));
+    view.session.dispatch(Intent::Submit(None, draft));
     let request = view.drive(fixture.prompt()).await?;
     let [ContentBlock::Resource(note), ContentBlock::Image(image)] = request.prompt.as_slice() else {
         panic!("missing uploads")
@@ -193,9 +193,9 @@ async fn shared_history_reattaches_without_replaying_a_prompt() -> TestResult {
     view.drive(fixture.prompt()).await?;
     fixture.requests.turns.reply("response");
     view.until(|core| core.conversation().items().len() >= 2).await;
-    let mut restored = SessionView::open(&fixture.client, Some(view.session.detach())).await?;
+    let mut restored = AttachedSession::open(&fixture.client, Some(view.session.detach())).await?;
     assert_eq!(restored.core.conversation().items().len(), 2);
-    assert!(fixture.requests.prompt.try_recv().is_err());
+    assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
     let answer = fixture.requests.turns.ask(permission("root"));
     restored.until(|core| core.elicitation().is_some()).await;
     let (id, _) = restored.core.elicitation().ok_or(TestError::Ended)?;
@@ -212,12 +212,12 @@ async fn workspace_only_restores_drafts_and_rebinds_only_its_own_review() -> Tes
     let client = &fixture.client;
     let (_, mut first) = BlockSession::open(client.clone(), None).await?;
     assert!(first.agent_error().is_some());
-    first.dispatch(Command::View(ViewAction::Submit(None, "draft".into())));
+    first.dispatch(Intent::Submit(None, "draft".into()));
     first.next().await;
     assert!(
-        matches!(first.next().await,Input::Result(CommandResult::Reply(None,Reply::SubmissionRestored(draft))) if draft.text=="draft")
+        matches!(first.next().await,ViewInput::Reply(None, Reply::SubmissionRestored(draft)) if draft.text=="draft")
     );
-    first.dispatch(Command::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable("no ACP".into()))));
+    first.dispatch(Intent::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable("no ACP".into()))));
     let original = document(&mut first, client).await?;
     let lease = first.detach();
     let (_, mut resumed) = BlockSession::open(client.clone(), Some(lease.clone())).await?;
@@ -268,11 +268,8 @@ async fn coalesced_updates_count_both_turns_and_refresh_once() -> TestResult {
     assert_eq!(state.current().state.completed_turns, 2);
     let effects = view.core.take_effects();
     assert_eq!(effects.iter().filter(|e| matches!(e, Effect::TurnFinished)).count(), 1);
-    assert_eq!(
-        effects.iter().filter(|e| matches!(e, Effect::Dispatch(Command::ReadWorkspaceStatus { .. }))).count(),
-        1
-    );
-    let mut reopened = SessionView::open(&fixture.client, Some(view.session.detach())).await?;
+    assert_eq!(effects.iter().filter(|e| matches!(e, Effect::Dispatch(Intent::RefreshWorkspace { .. }))).count(), 1);
+    let mut reopened = AttachedSession::open(&fixture.client, Some(view.session.detach())).await?;
     assert!(!reopened.core.take_effects().iter().any(|e| matches!(e, Effect::TurnFinished)));
     fixture.shutdown_view(reopened).await
 }
@@ -300,18 +297,18 @@ async fn concurrent_questions_keep_their_session_and_independent_answers() -> Te
     fixture.shutdown_view(view).await
 }
 
-impl SessionView {
+impl AttachedSession {
     fn dispatch(&mut self) {
         for effect in self.core.take_effects() {
-            if let Effect::Dispatch(command) = effect {
-                self.session.dispatch(command);
+            if let Effect::Dispatch(intent) = effect {
+                self.session.dispatch(intent);
             }
         }
     }
 
     async fn next(&mut self) {
         let input = self.session.next().await;
-        assert!(!matches!(input, Input::Result(CommandResult::BackgroundFailed(_))));
+        assert!(!matches!(input, ViewInput::Failed(_)));
         self.core.on_input(input);
     }
 
@@ -332,7 +329,7 @@ impl SessionView {
         self.until(|core| core.take_effects().iter().any(&matches)).await;
     }
 
-    pub(super) async fn until(&mut self, ready: impl Fn(&mut SessionCore) -> bool) {
+    pub(super) async fn until(&mut self, ready: impl Fn(&mut SessionView) -> bool) {
         while !ready(&mut self.core) {
             self.next().await;
         }
