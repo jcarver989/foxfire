@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use url::Url;
 
+/// Maximum byte length of an individual text attachment.
+pub const MAX_EMBED_TEXT_BYTES: usize = 1024 * 1024;
+/// Maximum byte length of a media attachment before encoding.
+pub const MAX_MEDIA_BYTES: usize = 5 * 1024 * 1024;
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PromptAttachment {
     pub path: PathBuf,
@@ -70,8 +75,12 @@ pub fn attach_missing(attachments: &mut Vec<PromptAttachment>, added: impl IntoI
 }
 
 pub fn classify_attachment(path: &Path) -> AttachmentKind {
+    attachment_type(path).0
+}
+
+pub(crate) fn attachment_type(path: &Path) -> (AttachmentKind, String) {
     let mime = mime_guess::from_path(path).first_or_octet_stream().to_string();
-    if is_image_mime_type(&mime) {
+    let kind = if is_image_mime_type(&mime) {
         AttachmentKind::Image
     } else if AUDIO_MIME_TYPES.contains(&mime.as_str()) {
         AttachmentKind::Audio
@@ -79,7 +88,8 @@ pub fn classify_attachment(path: &Path) -> AttachmentKind {
         AttachmentKind::Text
     } else {
         AttachmentKind::Unsupported
-    }
+    };
+    (kind, mime)
 }
 
 /// Whether the MIME type is supported for image attachments.

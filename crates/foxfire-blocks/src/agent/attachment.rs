@@ -41,12 +41,14 @@ pub(super) use host::prepare;
 mod host {
     use super::Attachment;
     use crate::agent::AgentError;
+    use crate::file_tree::WorkspaceFs;
     use crate::files::RepoPath;
     use agent_client_protocol::v2::schema::{ContentBlock, ImageContent};
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
-    use cap_std::{ambient_authority, fs::Dir};
-    use foxfire_core::composer::attachment::{PromptAttachment, is_image_mime_type};
+    use foxfire_core::composer::attachment::{
+        MAX_EMBED_TEXT_BYTES, MAX_MEDIA_BYTES, PromptAttachment, is_image_mime_type,
+    };
     use foxfire_core::composer::submission::Submission;
     use foxfire_core::native::{attached_uri, read_attachment_text, text_resource, validate_attachment_text};
     use foxfire_core::session_core::SessionCore;
@@ -54,8 +56,8 @@ mod host {
     use std::path::Path;
     use tokio::task::spawn_blocking;
 
-    const MAX_TEXT: usize = 1024 * 1024;
-    const MAX_TOTAL: usize = 5 * 1024 * 1024;
+    const MAX_ATTACHMENTS: usize = 32;
+    const MAX_TOTAL: usize = MAX_MEDIA_BYTES;
 
     pub(in crate::agent) struct Prepared {
         submission: Submission,
@@ -67,7 +69,7 @@ mod host {
         text: String,
         attachments: Vec<Attachment>,
     ) -> Result<Prepared, AgentError> {
-        if attachments.len() > 32 || text.len() > MAX_TEXT {
+        if attachments.len() > MAX_ATTACHMENTS || text.len() > MAX_EMBED_TEXT_BYTES {
             return Err(AgentError::InvalidInput);
         }
         let root = (session.workspace_access() == WorkspaceAccess::Local).then(|| session.working_dir().to_owned());
@@ -77,27 +79,29 @@ mod host {
             let mut remaining = MAX_TOTAL;
             let workspace = if attachments.iter().any(|a| matches!(a, Attachment::File { .. })) {
                 let root = root.as_deref().ok_or(AgentError::InvalidInput)?;
-                let dir = Dir::open_ambient_dir(root, ambient_authority()).map_err(|_| AgentError::InvalidInput)?;
-                Some((root, dir))
+                let fs = WorkspaceFs::open(root).map_err(|_| AgentError::InvalidInput)?;
+                Some((root, fs))
             } else {
                 None
             };
             for attachment in attachments {
                 let (block, size) = match attachment {
                     Attachment::File { path } => {
-                        let (root, dir) = workspace.as_ref().ok_or(AgentError::InvalidInput)?;
-                        let text = read_file(dir, &path)?;
+                        let (root, fs) = workspace.as_ref().ok_or(AgentError::InvalidInput)?;
+                        let file = fs.open_file(&path).map_err(|_| AgentError::InvalidInput)?;
+                        let text =
+                            read_attachment_text(file, MAX_EMBED_TEXT_BYTES).map_err(|_| AgentError::InvalidInput)?;
                         submission.mentions.push(PromptAttachment::in_workspace(root.join(path.as_str()), root));
                         resource(&path, text)
                     }
                     Attachment::Text { name, text } => {
                         submission.mentions.push(PromptAttachment::new(name.as_str().into(), Path::new("")));
-                        validate_attachment_text(&text, MAX_TEXT).map_err(|_| AgentError::InvalidInput)?;
+                        validate_attachment_text(&text, MAX_EMBED_TEXT_BYTES).map_err(|_| AgentError::InvalidInput)?;
                         resource(&name, text)
                     }
                     Attachment::Comment { comment } => {
                         let size = serde_json::to_vec(&comment).map_err(|_| AgentError::InvalidInput)?.len();
-                        if size > MAX_TEXT || comment.note.trim().is_empty() {
+                        if size > MAX_EMBED_TEXT_BYTES || comment.note.trim().is_empty() {
                             return Err(AgentError::InvalidInput);
                         }
                         remaining = remaining.checked_sub(size).ok_or(AgentError::InvalidInput)?;
@@ -128,18 +132,6 @@ mod host {
         pub(in crate::agent) fn submit(self, core: &mut SessionCore) -> Result<(), AgentError> {
             core.submit_prepared(self.submission, self.blocks).then_some(()).ok_or(AgentError::InvalidInput)
         }
-    }
-
-    fn read_file(dir: &Dir, path: &RepoPath) -> Result<String, AgentError> {
-        let path = path.as_str();
-        if !dir.metadata(path).is_ok_and(|meta| meta.is_file()) {
-            return Err(AgentError::InvalidInput);
-        }
-        let file = dir.open(path).map_err(|_| AgentError::InvalidInput)?;
-        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-            return Err(AgentError::InvalidInput);
-        }
-        read_attachment_text(file, MAX_TEXT).map_err(|_| AgentError::InvalidInput)
     }
 
     fn resource(name: &RepoPath, text: String) -> (ContentBlock, usize) {

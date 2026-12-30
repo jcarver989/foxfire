@@ -129,6 +129,9 @@ fn client_preparation_returns_only_complete_contents_and_never_reads_agent_paths
     let file = |name: &str, bytes: &[u8]| PromptAttachment::new(workspace.write(name, bytes), workspace.root());
     let note = file("note.xyz", b"hello");
     assert!(matches!(prepare_client_attachment(&note)?, PreparedAttachment::Text { text, .. } if text == "hello"));
+    let nul = file("nul.txt", b"a\0b");
+    assert!(prepare_client_attachment(&nul).is_err());
+    assert_eq!(build_attachments(&[nul], WorkspaceAccess::Local).blocks.len(), 1);
     let image = file("photo.png", b"png");
     assert!(matches!(prepare_client_attachment(&image)?, PreparedAttachment::Image { mime_type, data }
         if mime_type == "image/png" && data == "cG5n"));

@@ -1,5 +1,6 @@
 use crate::composer::attachment::{
-    AttachedFile, AttachmentKind, AttachmentOrigin, AttachmentOutcome, PromptAttachment, classify_attachment,
+    AttachedFile, AttachmentKind, AttachmentOrigin, AttachmentOutcome, MAX_EMBED_TEXT_BYTES, MAX_MEDIA_BYTES,
+    PromptAttachment, attachment_type, classify_attachment,
 };
 use crate::session_model::WorkspaceAccess;
 use agent_client_protocol::v2::schema as acp;
@@ -88,10 +89,13 @@ pub fn prepare_client_attachment(file: &PromptAttachment) -> Result<PreparedAtta
         return Err("Cannot upload an agent workspace file".into());
     }
     let (contents, warning) = prepare_file(file)?;
-    match warning {
-        Some(message) => Err(message),
-        None => Ok(contents),
+    if let Some(message) = warning {
+        return Err(message);
     }
+    if let PreparedAttachment::Text { text, .. } = &contents {
+        validate_attachment_text(text, MAX_EMBED_TEXT_BYTES).map_err(|error| error.to_string())?;
+    }
+    Ok(contents)
 }
 
 /// Encodes local or agent-owned attachments for the active workspace.
@@ -115,13 +119,9 @@ pub fn build_attachments(attachments: &[PromptAttachment], access: WorkspaceAcce
     outcome
 }
 
-const MAX_EMBED_TEXT_BYTES: usize = 1024 * 1024;
-const MAX_MEDIA_BYTES: usize = 5 * 1024 * 1024;
-
 fn prepare_file(file: &PromptAttachment) -> Result<(PreparedAttachment, Option<String>), String> {
     let PromptAttachment { path, display_name, .. } = file;
-    let mime_type = mime_guess::from_path(path).first_or_octet_stream().to_string();
-    let kind = classify_attachment(path);
+    let (kind, mime_type) = attachment_type(path);
     let limit = match kind {
         AttachmentKind::Image | AttachmentKind::Audio => MAX_MEDIA_BYTES,
         AttachmentKind::Text | AttachmentKind::Unsupported => MAX_EMBED_TEXT_BYTES,

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cap_std::ambient_authority;
-use cap_std::fs::{Dir, FileType};
+use cap_std::fs::{Dir, File, FileType};
 use foxfire_runtime::prelude::*;
 use tokio::task::spawn_blocking;
 
@@ -49,6 +49,14 @@ impl WorkspaceFs {
     ) -> Result<T, TreeError> {
         let fs = self.clone();
         spawn_blocking(move || op(&fs)).await.map_err(|_| TreeError::Unavailable)?
+    }
+
+    pub(crate) fn open_file(&self, path: &RepoPath) -> Result<File, TreeError> {
+        let file = self.dir.open(self.check_file(path)?)?;
+        if !file.metadata()?.is_file() {
+            return Err(TreeError::NotFile);
+        }
+        Ok(file)
     }
 
     fn check_file<'a>(&self, path: &'a RepoPath) -> Result<&'a str, TreeError> {
@@ -144,10 +152,7 @@ impl WorkspaceFs {
             return Err(TreeError::LimitExceeded);
         }
         self.run(move |fs| {
-            let mut file = fs.dir.open(fs.check_file(&path)?)?;
-            if !file.metadata()?.is_file() {
-                return Err(TreeError::NotFile);
-            }
+            let mut file = fs.open_file(&path)?;
             file.seek(SeekFrom::Start(offset))?;
             let mut bytes = Vec::new();
             file.take(u64::from(length)).read_to_end(&mut bytes)?;
