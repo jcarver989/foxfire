@@ -26,7 +26,8 @@ struct Claim {
     url: String,
     runtime: RuntimeId,
     session: ClientId,
-    token: String,
+    /// Absent once the runtime has expired it.
+    token: Option<String>,
     view: Option<SessionLease>,
 }
 
@@ -80,14 +81,20 @@ impl Default for RuntimeLease {
 }
 
 impl BlockSession {
-    /// Reattach to the host's conversation, without retrying any previous commands.
+    /// Reattach to the host's conversation. Submissions the previous connection left unsettled are
+    /// retried only against the agent they were sent to, and otherwise given back.
     pub async fn connect(endpoint: Endpoint, lease: &RuntimeLease) -> Result<(SessionViewConfig, Self), OpenError> {
-        let mut claim = lease.0.borrow().clone().filter(|claim| claim.url == endpoint.url);
-        let view = claim.as_mut().and_then(|previous| previous.view.take());
+        let mut claim = lease.0.borrow().clone();
+        if let Some(previous) = &mut claim
+            && previous.url != endpoint.url
+        {
+            previous.token = None;
+            previous.view = previous.view.take().map(SessionLease::into_unsettled);
+        }
         let remote = loop {
             let handshake = async {
                 let link = transport(&endpoint).await?;
-                let token = claim.as_ref().map(|claim| claim.token.clone());
+                let token = claim.as_ref().and_then(|claim| claim.token.clone());
                 Remote::connect(link, token).await.map_err(OpenError::Handshake)
             };
             let connected = tokio::select! {
@@ -95,27 +102,37 @@ impl BlockSession {
                 () = sleep(HANDSHAKE_DEADLINE) => return Err(OpenError::Timeout),
             };
             match connected {
-                Err(OpenError::Handshake(error))
-                    if claim.is_some() && matches!(error.runtime(), RuntimeError::SessionExpired) =>
-                {
-                    claim = None;
-                    lease.0.send_replace(None);
+                Err(OpenError::Handshake(error)) if matches!(error.runtime(), RuntimeError::SessionExpired) => {
+                    let Some(expired) = claim.as_mut().filter(|claim| claim.token.is_some()) else {
+                        return Err(OpenError::Handshake(error));
+                    };
+                    expired.token = None;
+                    lease.0.send_replace(claim.clone());
                 }
                 connected => break connected?,
             }
         };
         let info = remote.info();
-        if claim.is_some_and(|claim| claim.runtime != info.runtime_id || claim.session != info.session_id) {
+        let resumed = claim.as_ref().filter(|claim| claim.token.is_some());
+        if resumed.is_some_and(|claim| claim.runtime != info.runtime_id || claim.session != info.session_id) {
             return Err(OpenError::DifferentSession);
         }
-        lease.0.send_replace(info.resume_token.clone().map(|token| Claim {
+        let view = claim.and_then(|claim| claim.view);
+        lease.0.send_replace(Some(Claim {
             url: endpoint.url,
             runtime: info.runtime_id,
             session: info.session_id,
-            token,
+            token: info.resume_token.clone(),
             view: view.clone(),
         }));
-        Ok(Self::open(remote.client(), view).await?)
+        let opened = Self::open(remote.client(), view).await?;
+        // The open session now owns these, and hands back any still unsettled when it detaches.
+        lease.0.send_modify(|claim| {
+            if let Some(view) = claim.as_mut().and_then(|claim| claim.view.as_mut()) {
+                view.forget_unsettled();
+            }
+        });
+        Ok(opened)
     }
 }
 

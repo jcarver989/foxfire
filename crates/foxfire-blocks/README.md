@@ -35,8 +35,8 @@ Desktop and the terminal client pass an authenticated `Session` to
 returned configuration and drain `BlockSession::try_next` before accepting input.
 Forward the view's dispatched intents to the driver and process `next` on the application
 loop. The agent owns the upstream session, responders and request execution;
-embedded and remote views consume the same agent state watch and revision-pinned transcript stream. The embedded runtime is private to its view and retains native tool details. Shared hosts redact these details and embedded files. Native-only integrations
-(such as sign-in, local resource links and external review endpoints) stay inside
+embedded and remote views consume the same agent state watch and revision-pinned transcript stream. The embedded runtime is private to its view and retains native tool details. Shared hosts redact these details and embedded files unless configured otherwise. Native-only integrations
+(such as sign-in and external review endpoints) stay inside
 the embedded host rather than becoming remotely callable operations. Call `shutdown` when
 the conversation ends. No RPC connection or separate server is needed.
 
@@ -55,8 +55,16 @@ Pass `remote.client()` and `None` to `session::BlockSession::open` for the same
 not prevent browsing changes. Keep the result of `session.detach()` separately
 from the rotating runtime credential. Pass it back when reconnecting to the same
 workspace. The driver reuses the private review only for the same session and
-creates a new one after expiry. Recover conversation state from history;
-never resend unanswered prompts or review submissions. Use `detach` only for
+creates a new one after expiry. Recover conversation state from history.
+
+A `BlockSession` keeps each prompt, suggestion and review it sends until the agent
+takes it. A rejected one returns whole to its sender as `Reply::SubmissionRestored`.
+The detached lease carries any still unsettled: reopening against the same agent
+repeats them under their idempotency keys, which the host sends to the agent at most
+once, and reopening against any other gives them back for the user to decide. Do not resend
+them yourself. `RuntimeLease` does this for WebSocket connections, even when the
+endpoint's address changes. `SessionView::set_prompt_meta` sets the metadata, such as
+an author, for prompts that have none. Use `detach` only for
 handoff; `shutdown` explicitly closes the private review. Remote views apply ACP
 conversation patches and use the completed-turn counter for notifications,
 without inferring turn boundaries from replayed history.
@@ -66,15 +74,26 @@ without inferring turn boundaries from replayed history.
 Register `agent::AgentHost::new(absolute_root, command)` with `.register(builder)`
 before building a workspace runtime. `agent::AgentHost::ensure(&runtime).await?`
 returns the runtime-owned `agent/default` handle. Other clients attach by ID.
+The host resumes the workspace's most recently updated session, or starts the first one;
+an embedded factory gets the same from `AgentHost::open_latest`. A session that cannot be
+resumed fails startup. So does an agent that needs its user to sign in.
+
 `prompt` accepts text only while idle. `submit` can queue a follow-up with an empty
-attachment list or ordered workspace-relative UTF-8 files, inline text, and
+attachment list or ordered workspace-relative files, inline text, links,
 base64-encoded images, and comments pinned to artifacts. The host refuses paths outside the workspace and limits
-attachments to 32 per prompt, 1 MiB per text item and 5 MiB in total.
+attachments to 32 per prompt, 1 MiB per text item and 5 MiB in total. A workspace file
+that is not text, or is over a limit, reaches the agent as a link to open itself.
+The host passes other links on without opening them, and refuses `file:` URIs.
 `submit` also takes optional `meta`, such as a prompt's author, which the agent
 receives as ACP `_meta`, and an optional `idempotencyKey`. After an uncertain outcome,
-resend a submission only with its original key, and only to an agent that speaks
-ACP v2; an ACP v1 agent never sees the key and runs the prompt again.
+resend a submission to the same instance with its original key: it returns `queued` or
+`accepted` without sending the prompt again, or the `rejected` error if the agent refused it.
+The instance remembers the latest 256 settled keys. A `PromptSettled` event tells
+when the agent takes or rejects a queued prompt.
+
 Watch state for activity and unresolved questions, including child session requests.
+It also holds the session's slash `commands`, the `suggestions` that `suggest` sends by ID,
+the start of each `queued` prompt, the latest `prompt` and how the `lastTurn` ended.
 
 Use `agent::TranscriptSync::attach(&handle).await?` to subscribe before reading
 history. Read the replica with `sync.conversation()`. `sync.changed().await?`
@@ -84,9 +103,11 @@ Manual readers concatenate the pages' `patch.items` in order before constructing
 the conversation. Pass the returned cursor unchanged; restart on `stale_cursor`
 if another reader displaces the pinned revision.
 
-Shared patches include plans, usage and nested tool status, but omit raw tool
+By default, shared patches include plans, usage and nested tool status, but omit raw tool
 inputs, outputs, tool content and private ACP metadata. Embedded files and media
-are represented by display text. These restrictions apply to typed block calls
+are represented by display text. `AgentHost::transcripts(TranscriptDetail::Full)`
+includes everything the agent sent instead, for clients trusted with the whole session.
+Either way, items too large for a transport frame are visibly shortened. These restrictions apply to typed block calls
 as well as RPC. Conversation IDs identify generations within the runtime, not
 credentials for access to artifacts.
 

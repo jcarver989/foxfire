@@ -6,6 +6,11 @@ mod code_review_test;
 mod diff_test;
 #[path = "file_tree_test.rs"]
 mod file_tree_test;
+#[path = "launch_test.rs"]
+mod launch_test;
+#[cfg(feature = "websocket")]
+#[path = "remote_test.rs"]
+mod remote_test;
 #[path = "review_test.rs"]
 mod review_test;
 #[path = "session_test.rs"]
@@ -22,6 +27,8 @@ use foxfire_blocks::file_tree::{FileTree, TreeConfig, TreeError};
 use foxfire_blocks::files::{InvalidPath, RepoPath};
 use foxfire_blocks::prelude::*;
 use foxfire_blocks::review::{DeliveryError, ReviewError};
+#[cfg(feature = "websocket")]
+use foxfire_blocks::session::OpenError;
 use foxfire_blocks::session::{BlockSession, SessionLease};
 use foxfire_blocks::workspace::WorkspaceError;
 use foxfire_blocks::{CodeReview, wait_for_document, workspace};
@@ -72,6 +79,9 @@ pub(crate) enum TestError {
     Upstream(#[from] agent_client_protocol::Error),
     #[error(transparent)]
     Receiver(#[from] RecvError),
+    #[cfg(feature = "websocket")]
+    #[error(transparent)]
+    Open(#[from] OpenError),
     #[error("stream ended")]
     Ended,
 }

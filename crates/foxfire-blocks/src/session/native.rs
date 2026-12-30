@@ -77,7 +77,9 @@ impl BlockSession {
             {
                 Box::new(move |s| s.core.submit(origin, draft))
             }
-            Intent::Suggestion(origin, index) => Box::new(move |s| s.core.send_suggestion(origin, index)),
+            Intent::Suggestion(origin, id, draft) => Box::new(move |s| {
+                s.core.send_suggestion(origin, id, draft);
+            }),
             Intent::ResumeSession { session_id, cwd } => Box::new(move |s| s.core.resume_session(&session_id, &cwd)),
             Intent::PreviewSession(session_id) => Box::new(move |s| s.core.preview_session(session_id)),
             Intent::ListWorkspaces => Box::new(|s| s.core.begin_workspace_move()),

@@ -1,13 +1,12 @@
 use super::{Outcome, resources::read};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::agent::UploadError;
-use crate::agent::{Agent, AgentError, AgentExt, Attachment, SettingValue};
+use crate::agent::{Agent, AgentError, AgentExt, Attachment, Delivery, SettingValue};
 use crate::files::{InvalidPath, RepoPath};
 use agent_client_protocol::v2::schema::SessionConfigOptionValue;
 use foxfire_acp::artifact::ArtifactId;
 use foxfire_acp::client::LoadError;
 use foxfire_acp::conversation::ConversationId;
-use foxfire_core::command::Reply;
 use foxfire_core::composer::attachment::AttachmentOrigin;
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::session_core::{Intent, ViewInput};
@@ -17,7 +16,7 @@ use thiserror::Error;
 use tokio::task::spawn_blocking;
 
 #[derive(Debug, Error)]
-enum CommandError {
+pub(super) enum CommandError {
     #[error("Agent unavailable")]
     Unavailable,
     #[error(transparent)]
@@ -40,25 +39,18 @@ pub(super) async fn artifact(client: Client, transcript: Option<ConversationId>,
 }
 
 pub(super) async fn execute(agent: Option<BlockHandle<Agent>>, intent: Intent) -> Outcome {
-    let result = match (&agent, intent) {
-        (agent, Intent::Submit(origin, draft)) => match submit(agent.as_ref(), &draft).await {
-            Ok(()) => Ok(Outcome::Done),
-            Err(error) => {
-                let restored = ViewInput::Reply(origin, Reply::SubmissionRestored(draft));
-                return Outcome::Inputs(vec![restored, ViewInput::Failed(error.to_string())]);
-            }
-        },
-        (Some(agent), intent) => run(agent, intent).await,
-        (None, _) => Err(CommandError::Unavailable),
+    let result = match agent {
+        Some(agent) => run(&agent, intent).await,
+        None => Err(CommandError::Unavailable),
     };
     result.unwrap_or_else(|error| Outcome::Inputs(vec![ViewInput::Failed(error.to_string())]))
 }
 
-async fn submit(agent: Option<&BlockHandle<Agent>>, draft: &Submission) -> Result<(), CommandError> {
-    let agent = agent.ok_or(CommandError::Unavailable)?;
-    if !draft.links.is_empty() {
-        return Err(CommandError::Unsupported("Remote prompts cannot include external resource links"));
-    }
+pub(super) async fn submit(
+    agent: &BlockHandle<Agent>,
+    draft: Submission,
+    key: String,
+) -> Result<Delivery, CommandError> {
     let mut attachments =
         draft.comments.iter().cloned().map(|comment| Attachment::Comment { comment }).collect::<Vec<_>>();
     for file in draft.mentions.iter().chain(&draft.media) {
@@ -78,17 +70,17 @@ async fn submit(agent: Option<&BlockHandle<Agent>>, draft: &Submission) -> Resul
             return Err(CommandError::Unsupported("Browser files must be uploaded before submission"));
         }
     }
-    let key = draft.idempotency_key.as_ref().map(ToString::to_string);
-    agent.submit(draft.text.clone(), attachments, draft.meta.clone(), key).await?;
-    Ok(())
+    attachments.extend(draft.links.into_iter().map(|link| Attachment::Link {
+        name: link.name,
+        uri: link.uri,
+        mime_type: link.mime_type.map(|mime_type| mime_type.to_string()),
+        size: link.size,
+    }));
+    Ok(agent.submit(draft.text, attachments, draft.meta, Some(key)).await?)
 }
 
 async fn run(agent: &BlockHandle<Agent>, intent: Intent) -> Result<Outcome, CommandError> {
     match intent {
-        Intent::Review(origin, submission) => {
-            agent.submit(submission.formatted, Vec::new(), None, None).await?;
-            return Ok(Outcome::Inputs(vec![ViewInput::Reply(origin, Reply::ReviewSubmitted)]));
-        }
         Intent::Answer(id, answer) => agent.answer(id.0, answer).await,
         Intent::ResolveComment(params) => {
             agent.resolve_comment(params.session_id.to_string(), params.number, params.resolved).await

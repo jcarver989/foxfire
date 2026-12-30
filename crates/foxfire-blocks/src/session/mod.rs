@@ -8,6 +8,7 @@ mod projection;
 mod remote;
 mod resources;
 mod review;
+mod submission;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use native::EmbeddedError;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
@@ -34,14 +35,18 @@ use projection::{AgentUpdates, Connection};
 use std::collections::VecDeque;
 use std::future::pending;
 use std::path::PathBuf;
+use submission::{Sent, Source, Unsettled};
 
 /// Opaque view state, not a resume credential. Pass it back after reconnecting
 /// to the same endpoint, including when the transport had to start a fresh lease.
+/// It holds the submissions whose outcome the view had not learned.
 #[derive(Clone, Debug, Default)]
 pub struct SessionLease {
     owner: Option<ClientId>,
     review: Option<BlockId>,
     open: bool,
+    agent: Option<BlockId>,
+    unsettled: Vec<Unsettled>,
 }
 
 /// One view of the shared agent and workspace. Dropping it never cancels a turn.
@@ -58,16 +63,21 @@ pub struct BlockSession {
     ready: VecDeque<ViewInput>,
     queue: VecDeque<BoxFuture<'static, Outcome>>,
     reads: FuturesUnordered<BoxFuture<'static, Option<ViewInput>>>,
+    /// Outlasts the connection to the agent, which fails before the session is detached.
+    agent_id: Option<BlockId>,
+    unsettled: Vec<Unsettled>,
 }
 
 enum Outcome {
     Done,
     Inputs(Vec<ViewInput>),
+    Sent(Sent),
     Listing(u64),
 }
 
 impl BlockSession {
-    /// Open a fresh view with `None`, or rebind the prior view's private blocks.
+    /// Open a fresh view with `None`, or rebind the prior view's private blocks and settle its
+    /// submissions: the same agent is asked what became of each, and any other never gets them.
     /// Drain `try_next` into the new core before accepting user commands.
     pub async fn open(client: Client, lease: Option<SessionLease>) -> Result<(SessionViewConfig, Self), RuntimeError> {
         let blocks = client.list().await?;
@@ -102,6 +112,7 @@ impl BlockSession {
             review.open(ReviewSource::Workspace);
         }
         let mut session = Self::new(client, workspace, status, &config, agent, review);
+        session.recover(lease.agent, lease.unsettled);
         session.start_file_listing();
         Ok((config, session))
     }
@@ -115,6 +126,7 @@ impl BlockSession {
         review: ReviewDriver,
     ) -> Self {
         let mut session = Self {
+            agent_id: agent.as_ref().ok().map(|agent| *agent.feed.agent.id()),
             client,
             workspace,
             status,
@@ -127,6 +139,7 @@ impl BlockSession {
             ready: VecDeque::new(),
             queue: VecDeque::new(),
             reads: FuturesUnordered::new(),
+            unsettled: Vec::new(),
         };
         session.ready.push_back(match &mut session.agent {
             Ok(agent) => agent.project(),
@@ -135,9 +148,15 @@ impl BlockSession {
         session
     }
 
-    /// Retain identity, never queued commands or in-flight submissions.
+    /// Retain identity and unsettled submissions, never other queued commands.
     pub fn detach(self) -> SessionLease {
-        SessionLease { owner: Some(self.client.id()), open: self.review.is_open(), review: self.review.detach() }
+        SessionLease {
+            owner: Some(self.client.id()),
+            open: self.review.is_open(),
+            review: self.review.detach(),
+            agent: self.agent_id,
+            unsettled: self.unsettled,
+        }
     }
 
     /// Agent failure does not prevent reading the workspace or reviewing changes.
@@ -153,11 +172,16 @@ impl BlockSession {
         }
     }
 
-    /// Queue a view's intent without replaying it on reconnect.
+    /// Queue a view's intent. Only submissions outlive the connection, under their idempotency keys.
     pub fn dispatch(&mut self, intent: Intent) {
         #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
         let Some(intent) = self.route(intent) else { return };
         match intent {
+            Intent::Submit(origin, draft) => self.submit(Unsettled::new(origin, draft, Source::Composer)),
+            Intent::Suggestion(origin, id, draft) => {
+                self.submit(Unsettled::new(origin, draft, Source::Suggestion(id)));
+            }
+            Intent::Review(origin, draft) => self.submit(Unsettled::new(origin, draft, Source::Review)),
             Intent::GitReview(GitReviewCommand::Open(_)) if !self.embedded() => {
                 self.ready.extend(self.review.open(ReviewSource::Workspace));
             }
@@ -204,6 +228,7 @@ impl BlockSession {
                     match replies {
                         Outcome::Done => (),
                         Outcome::Inputs(inputs) => self.ready.extend(inputs),
+                        Outcome::Sent(sent) => self.sent(sent),
                         Outcome::Listing(revision) => if !self.embedded() && let Ok(agent) = &mut self.agent {
                             agent.listing = Some(revision);
                         },
@@ -226,8 +251,15 @@ impl BlockSession {
                     pending::<Option<ViewInput>>().await
                 } => if let Some(input) = native { return input; },
                 result = AgentUpdates::next(&mut self.agent, &self.cwd) => match result {
-                    Ok(input) => return input,
+                    Ok(input) => {
+                        self.settle();
+                        return input;
+                    }
                     Err(error) if !self.embedded() => {
+                        self.settle();
+                        if !error.is_transport_lost() {
+                            self.restore_unsettled();
+                        }
                         let error = error.to_string();
                         let input = projection::unavailable(&error);
                         self.agent = Err(error);

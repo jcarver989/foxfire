@@ -1,12 +1,13 @@
 use super::{
     AttachedSession, Fixture, TestError, TestResult,
-    agent_test::{AgentFixture, permission, wait},
+    agent_test::{AgentFixture, AgentFixtureBuilder, permission, suggestions, wait},
     wait_for_review,
 };
+use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
-    ContentBlock, EmbeddedResourceResource, PromptRequest, RequestPermissionOutcome, RequestPermissionResponse,
-    SessionConfigOptionCategory, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification,
-    UsageUpdate,
+    AvailableCommand, AvailableCommandsUpdate, Command, ContentBlock, EmbeddedResourceResource, PromptRequest,
+    RequestPermissionOutcome, RequestPermissionResponse, ResourceLink, SessionConfigOptionCategory, SessionUpdate,
+    StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification, UsageUpdate,
 };
 use foxfire_acp::conversation::{ConversationContent, ConversationItem, ToolStatus};
 use foxfire_acp::testing::{plan_notification, running_state, spawned, thought_chunk, tool_call};
@@ -14,7 +15,7 @@ use foxfire_blocks::agent::{Activity, AgentExt, SettingValue};
 use foxfire_blocks::diff::Diff;
 use foxfire_blocks::session::BlockSession;
 use foxfire_blocks::workspace::{Workspace, WorkspaceConfig};
-use foxfire_core::command::{GitReviewCommand, Reply, ReviewSource};
+use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
 use foxfire_core::composer::{attachment::PromptAttachment, submission::Submission};
 use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
 use foxfire_core::session_config_view::LocalConfigView;
@@ -24,6 +25,7 @@ use foxfire_runtime::testing::link;
 use foxfire_runtime::{Block, BlockId, BlockKey, Client, RuntimeError};
 use foxfire_runtime::{FrameTransport, Remote, RpcServer};
 use futures::StreamExt;
+use serde_json::json;
 use std::future::ready;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -204,6 +206,128 @@ async fn shared_history_reattaches_without_replaying_a_prompt() -> TestResult {
 }
 
 #[tokio::test]
+async fn every_client_sees_the_same_commands_suggestions_and_queue() -> TestResult {
+    let mut fixture = AgentFixtureBuilder::default().full().build().await?;
+    fixture.start("work").await?;
+    let command = AvailableCommand::Command(Command::new("compact", "Shrink the context"));
+    let commands = AvailableCommandsUpdate::new(vec![command]);
+    fixture.requests.turns.update(SessionUpdate::AvailableCommandsUpdate(commands));
+    fixture.requests.turns.update(suggestions(&["Run the tests"]));
+    let mut first = fixture.view().await?;
+    let author = json!({"author":"ada"}).as_object().cloned();
+    first.core.set_prompt_meta(author.clone());
+    first.core.submit(None, "queued".into());
+    first.dispatch();
+    first.drive(fixture.prompt()).await?;
+    let mut second = fixture.view().await?;
+    for view in [&mut first, &mut second] {
+        view.until(|core| core.queued_prompts().len() == 1).await;
+        assert_eq!(view.core.available_commands()[0].name, "compact");
+        assert_eq!(view.core.prompt_suggestions()[0].label, "Run the tests");
+        let queued = &view.core.queued_prompts()[0].submission;
+        assert_eq!((queued.text.as_str(), &queued.meta), ("queued", &author));
+    }
+    second.core.send_suggestion(None, 0);
+    second.dispatch();
+    let suggested = second.drive(fixture.prompt()).await?;
+    assert!(matches!(&suggested.prompt[..], [ContentBlock::Text(text)] if text.text == "Run the tests"));
+    let shown = first.core.queued_prompts()[0].clone();
+    first.until(|core| core.queued_prompts().len() == 2).await;
+    assert_eq!(first.core.queued_prompts()[0], shown, "an entry keeps its identity as the queue grows");
+    fixture.requests.turns.insert_waiting();
+    first.until(|core| core.queued_prompts().is_empty()).await;
+    first.session.shutdown().await;
+    fixture.shutdown_view(second).await
+}
+
+#[tokio::test]
+async fn a_rejected_prompt_returns_whole_to_its_sender_only() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    fixture.start("work").await?;
+    let mut sender = fixture.view().await?;
+    let mut other = fixture.view().await?;
+    let local = TestWorkspace::new();
+    let draft = Submission {
+        mentions: vec![PromptAttachment::new(local.write("notes.txt", "client text"), local.root())],
+        links: vec![ResourceLink::new("bug", "cb://files/1")],
+        ..Submission::from("read this")
+    };
+    let origin = RequestId::next();
+    sender.core.submit(Some(origin), draft.clone());
+    sender.dispatch();
+    sender.drive(fixture.prompt()).await?;
+    other.until(|core| core.queued_prompts().len() == 1).await;
+    fixture.requests.turns.reject_waiting(&Error::internal_error());
+    sender
+        .effect(|effect| matches!(effect, Effect::Reply(to, Reply::SubmissionRestored(restored)) if *to == Some(origin) && *restored == draft))
+        .await;
+    other.until(|core| core.queued_prompts().is_empty()).await;
+    other.list_sessions().await;
+    sender.session.shutdown().await;
+    fixture.shutdown_view(other).await
+}
+
+#[tokio::test]
+async fn a_submission_survives_a_dropped_connection_exactly_once() -> TestResult {
+    for delivered in [false, true] {
+        let mut fixture = AgentFixture::open().await?;
+        let mut view = fixture.view().await?;
+        view.core.submit(None, "hello".into());
+        view.dispatch();
+        if delivered {
+            // Send the request without reading its reply.
+            while let Some(input) = view.session.try_next() {
+                view.core.on_input(input);
+            }
+            fixture.prompt().await?;
+        }
+        let mut restored = AttachedSession::open(&fixture.client, Some(view.session.detach())).await?;
+        if !delivered {
+            restored.drive(fixture.prompt()).await?;
+        }
+        restored.list_sessions().await;
+        assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err(), "delivered: {delivered}");
+        assert!(!restored.core.take_effects().iter().any(|effect| matches!(effect, Effect::Reply(..))));
+        fixture.shutdown_view(restored).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_submission_to_an_agent_that_was_replaced_goes_back_to_the_user() -> TestResult {
+    let (first, mut view) = AgentFixture::session().await?;
+    let mut second = AgentFixture::open().await?;
+    let draft = Submission { links: vec![ResourceLink::new("bug", "cb://files/1")], ..Submission::from("hello") };
+    view.core.submit(None, draft.clone());
+    view.dispatch();
+    let mut moved = AttachedSession::open(&second.client, Some(view.session.detach())).await?;
+    let restored = moved.session.next().await;
+    assert!(matches!(restored, ViewInput::Reply(None, Reply::SubmissionRestored(restored)) if restored == draft));
+    assert!(matches!(moved.session.next().await, ViewInput::Failed(message) if message.contains("restarted")));
+    moved.list_sessions().await;
+    assert!(second.requests.received::<PromptRequest>().try_recv().is_err());
+    first.shutdown().await?;
+    second.shutdown_view(moved).await
+}
+
+#[tokio::test]
+async fn an_agent_that_exits_gives_back_the_prompts_it_held() -> TestResult {
+    let (mut fixture, mut view) = AgentFixture::session().await?;
+    let agent = fixture.start("work").await?;
+    view.core.submit(None, "queued".into());
+    view.dispatch();
+    view.drive(fixture.prompt()).await?;
+    view.until(|core| core.queued_prompts().len() == 1).await;
+    agent.close().await?;
+    view.effect(
+        |effect| matches!(effect, Effect::Reply(None, Reply::SubmissionRestored(draft)) if draft.text == "queued"),
+    )
+    .await;
+    assert_eq!(view.core.queued_prompts(), []);
+    fixture.shutdown_view(view).await
+}
+
+#[tokio::test]
 async fn workspace_only_restores_drafts_and_rebinds_only_its_own_review() -> TestResult {
     let repo = TestWorkspace::new().git_init().file("a", "before\n");
     repo.commit("initial");
@@ -298,7 +422,7 @@ async fn concurrent_questions_keep_their_session_and_independent_answers() -> Te
 }
 
 impl AttachedSession {
-    fn dispatch(&mut self) {
+    pub(super) fn dispatch(&mut self) {
         for effect in self.core.take_effects() {
             if let Effect::Dispatch(intent) = effect {
                 self.session.dispatch(intent);
@@ -312,7 +436,7 @@ impl AttachedSession {
         self.core.on_input(input);
     }
 
-    async fn list_sessions(&mut self) {
+    pub(super) async fn list_sessions(&mut self) {
         self.core.list_sessions();
         self.dispatch();
         self.effect(|effect| {

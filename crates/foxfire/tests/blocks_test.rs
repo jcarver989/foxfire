@@ -11,7 +11,7 @@ use foxfire_blocks::{
     agent::{Activity, AgentState, Answer, HistoryPage},
     file_tree::FileTree,
     files::FileSelected,
-    workspace::{self, WorkspaceState},
+    workspace,
 };
 use foxfire_relay::{BlocksError, BlocksRelay};
 use foxfire_runtime::testing::websocket;
@@ -40,7 +40,7 @@ fn main() -> Result<(), TestError> {
         vec![
             Trial::test("attach", || Ok(attach_opens_a_remote_workspace_view()?)),
             Trial::test("shared_tree", || Ok(separate_cli_processes_share_a_tree_with_a_rust_subscriber()?)),
-            Trial::test("shared_agent", || Ok(cli_clients_share_agent_turns_and_keep_the_workspace_after_exit()?)),
+            Trial::test("shared_agent", || Ok(cli_clients_share_agent_turns_until_the_agent_exits()?)),
         ],
     )
     .exit()
@@ -128,10 +128,10 @@ async fn separate_cli_processes_share_a_tree_with_a_rust_subscriber() -> Result<
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn cli_clients_share_agent_turns_and_keep_the_workspace_after_exit() -> Result<(), TestError> {
+async fn cli_clients_share_agent_turns_until_the_agent_exits() -> Result<(), TestError> {
     let root = tempdir()?;
     let (listener, url) = websocket::bind().await?;
-    let relay = BlocksRelay::new(None).with_agent(vec![env::current_exe()?.display().to_string(), AGENT.into()]);
+    let relay = BlocksRelay::new(Vec::new()).with_agent(vec![env::current_exe()?.display().to_string(), AGENT.into()]);
     let exercise = async {
         let blocks: Vec<BlockInfo> = cli(&url, &["block", "list"]).await?;
         let agent = blocks.iter().find(|b| b.kind == "foxfire.agent").ok_or(TestError::MissingAgent)?;
@@ -142,7 +142,6 @@ async fn cli_clients_share_agent_turns_and_keep_the_workspace_after_exit() -> Re
             let output = cli_command(&url, args).output().await?;
             assert!(!output.status.success(), "only the host controls the agent process");
         }
-        let workspace: BlockInfo = cli(&url, &["block", "ensure", "workspace", "foxfire.workspace", "{}"]).await?;
         let mut watcher =
             cli_command(&url, &["block", "watch", &id]).stdout(Stdio::piped()).kill_on_drop(true).spawn()?;
         let mut states = BufReader::new(watcher.stdout.take().ok_or(TestError::Closed)?).lines();
@@ -167,22 +166,20 @@ async fn cli_clients_share_agent_turns_and_keep_the_workspace_after_exit() -> Re
         assert_ne!(pending.pending[0].id, request_id);
         call("cancel", json!({})).await?;
         wait_for(&mut states, Activity::Idle).await?;
-        call("prompt", json!({"text":"exit"})).await?;
-        while states.next_line().await?.is_some() {}
-        assert!(watcher.wait().await?.success());
-        let blocks: Vec<BlockInfo> = cli(&url, &["block", "list"]).await?;
-        assert!(!blocks.iter().any(|b| b.id == agent.id));
-        let state: Snapshot<WorkspaceState> = cli(&url, &["block", "state", &workspace.id.to_string()]).await?;
-        assert_ne!(state.state.workspace_id, "");
-        Ok::<_, TestError>(())
+        Ok::<_, TestError>((id, watcher, states))
     };
-    tokio::select! {
-        result = exercise => result,
-        result = relay.serve(listener, root.path()) => {
-            result?;
-            Err(TestError::Closed)
-        }
-    }
+    let serve = relay.serve(listener, root.path());
+    tokio::pin!(serve);
+    let (id, _watcher, mut states) = tokio::select! {
+        result = exercise => result?,
+        result = &mut serve => return result.map_err(TestError::from),
+    };
+    // The relay can exit before it answers.
+    let mut exit = cli_command(&url, &["block", "call", &id, "prompt", r#"{"text":"exit"}"#]);
+    let (served, _) = tokio::join!(serve, exit.output());
+    assert!(matches!(served, Err(BlocksError::AgentExited)));
+    while states.next_line().await?.is_some() {}
+    Ok(())
 }
 
 fn inspect_requests(mut transport: FrameTransport, mut inspect: impl FnMut(Value) + Send + 'static) -> FrameTransport {
