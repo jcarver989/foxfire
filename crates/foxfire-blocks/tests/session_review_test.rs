@@ -1,5 +1,6 @@
 #![cfg(all(feature = "host", not(target_arch = "wasm32")))]
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
@@ -9,11 +10,13 @@ use clankerdiff_client::{
 };
 use clankerdiff_core::{DiffSide, LineAnchor, Review, ReviewSubmission, SourcePath};
 use foxfire_blocks::diff::{Diff, DiffView, LiveRequest};
-use foxfire_blocks::file_tree::FileTree;
 use foxfire_blocks::session::ReviewDriver;
 use foxfire_blocks::workspace;
-use foxfire_core::command::{CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource};
+use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
+use foxfire_core::runtime::ReviewOverride;
+use foxfire_core::session_core::ViewInput;
 use foxfire_core::testing::TestWorkspace;
+use foxfire_remote::Invocation;
 use foxfire_runtime::{Block, RuntimeError};
 use futures::FutureExt;
 use thiserror::Error;
@@ -30,7 +33,7 @@ async fn live_reviews_have_private_targets_and_support_navigation_and_comments()
     let client = host.client();
     let mut first = ReviewDriver::new(client.clone());
     let mut second = ReviewDriver::new(client.clone());
-    let open = GitReviewCommand::Open(ReviewSource::Local(repo.root().to_owned()));
+    let open = GitReviewCommand::Open(ReviewSource::Workspace);
     first.dispatch(open.clone());
     assert!(first.next().now_or_never().is_none());
     let doc = document(&mut first, |_| true).await;
@@ -48,16 +51,13 @@ async fn live_reviews_have_private_targets_and_support_navigation_and_comments()
         panic!("{reply:?}")
     };
     assert_eq!(source.text(), "working\n");
-    let tree = client.list().await?.into_iter().find(|info| info.kind == FileTree::NAME).ok_or(Error::Missing)?;
-    let tree = client.attach::<FileTree>(tree.id).await?;
-    assert!(tree.state().await?.state.selected.is_none());
     let diff = client.list().await?.into_iter().find(|info| info.kind == Diff::NAME).ok_or(Error::Missing)?;
     let state = client.attach::<Diff>(diff.id).await?.state().await?;
     assert!(matches!(state.state.view, DiffView::Empty));
     assert!(serde_json::to_value(&state.state)?["live"].is_number());
     second.dispatch(open);
     document(&mut second, |_| true).await;
-    assert_eq!(client.list().await?.len(), 4);
+    assert_eq!(client.list().await?.len(), 2);
     first.dispatch(GitReviewCommand::Event(origin, DiffReviewEvent::SetBase(BaseSelection::Ref("main".into()))));
     let pinned =
         document(&mut first, |doc| doc.commits.as_ref().is_some_and(|stack| stack.base.pinned() == Some("main"))).await;
@@ -86,7 +86,7 @@ async fn repository_actions_require_the_embedded_driver_and_preserve_the_origin(
     let host = workspace::builder(repo.root()).await?.build()?;
     let client = host.client();
     let mut review = ReviewDriver::new(client.clone());
-    review.dispatch(GitReviewCommand::Open(ReviewSource::Local(repo.root().to_owned())));
+    review.dispatch(GitReviewCommand::Open(ReviewSource::Workspace));
     document(&mut review, |_| true).await;
     let event = DiffReviewEvent::RepositoryAction(RepositoryAction::StageAll);
     let wire = serde_json::json!({"embedded": true, "event": event});
@@ -113,12 +113,12 @@ async fn unavailable_workspace_fails_and_closes_without_stale_results() -> Resul
     let host = workspace::builder(repo.root()).await?.build()?;
     let client = host.client();
     let mut review = ReviewDriver::new(client.clone());
-    review.dispatch(GitReviewCommand::Open(ReviewSource::Local(repo.root().to_owned())));
-    let CommandResult::GitReview(state) = review.next().await else { panic!("expected failure") };
+    review.dispatch(GitReviewCommand::Open(ReviewSource::Workspace));
+    let ViewInput::GitReview(state) = review.next().await else { panic!("expected failure") };
     assert!(matches!(state.connection, ConnectionState::Failed(_)));
     assert_eq!(client.list().await?, []);
     assert!(review.is_open());
-    let Some(CommandResult::GitReview(cached)) = review.open(ReviewSource::Local(repo.root().to_owned())) else {
+    let Some(ViewInput::GitReview(cached)) = review.open(ReviewSource::Workspace) else {
         return Err(Error::Missing);
     };
     assert!(Arc::ptr_eq(&state, &cached));
@@ -137,17 +137,17 @@ async fn remote_opens_replay_restricted_state_and_reject_writes() -> Result<(), 
     let client = host.client();
     let mut review = ReviewDriver::new(client.clone());
     review.set_remote(true);
-    let source = ReviewSource::Local(repo.root().to_owned());
+    let source = ReviewSource::Workspace;
     assert!(!review.is_open());
     assert!(review.open(source.clone()).is_none());
     assert!(review.is_open());
     assert!(review.open(source.clone()).is_none());
     let doc = document(&mut review, |_| true).await;
-    let Some(CommandResult::GitReview(state)) = review.open(source.clone()) else { return Err(Error::Missing) };
+    let Some(ViewInput::GitReview(state)) = review.open(source.clone()) else { return Err(Error::Missing) };
     assert!(!state.capabilities.repository);
     assert!(state.capabilities.submit);
-    assert_eq!(client.list().await?.len(), 2);
-    let Some(CommandResult::GitReview(failed)) = review.agent_failed() else { return Err(Error::Missing) };
+    assert_eq!(client.list().await?.len(), 1);
+    let Some(ViewInput::GitReview(failed)) = review.agent_failed() else { return Err(Error::Missing) };
     assert!(!failed.capabilities.submit);
     assert!(state.capabilities.submit);
     assert!(Arc::ptr_eq(failed.snapshot.as_ref().ok_or(Error::Missing)?, &doc));
@@ -157,7 +157,7 @@ async fn remote_opens_replay_restricted_state_and_reject_writes() -> Result<(), 
         DiffReviewEvent::SubmitReview(ReviewSubmission { comments: vec![], formatted: "feedback".into() }),
     ] {
         review.dispatch(GitReviewCommand::Event(origin, event));
-        let CommandResult::Reply(request, Reply::GitReviewAction(Err(error))) = review.next().await else {
+        let ViewInput::Reply(request, Reply::GitReviewAction(Err(error))) = review.next().await else {
             panic!("expected explicit rejection")
         };
         assert_eq!(request, origin);
@@ -166,7 +166,7 @@ async fn remote_opens_replay_restricted_state_and_reject_writes() -> Result<(), 
     assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "");
     review.dispatch(GitReviewCommand::Event(origin, DiffReviewEvent::SetTarget(DiffScope::Staged.into())));
     document(&mut review, |doc| doc.target == DiffScope::Staged.into()).await;
-    let Some(CommandResult::GitReview(state)) = review.open(source.clone()) else { return Err(Error::Missing) };
+    let Some(ViewInput::GitReview(state)) = review.open(source.clone()) else { return Err(Error::Missing) };
     assert!(!state.capabilities.repository && !state.capabilities.submit);
     review.dispatch(GitReviewCommand::Close);
     assert!(!review.is_open());
@@ -184,7 +184,7 @@ async fn replacement_cleans_up_interrupted_creation_and_discards_requests() -> R
     let host = workspace::builder(repo.root()).await?.build()?;
     let client = host.client();
     let mut review = ReviewDriver::new(client.clone());
-    let source = ReviewSource::Local(repo.root().to_owned());
+    let source = ReviewSource::Workspace;
     review.dispatch(GitReviewCommand::Open(source.clone()));
     assert!(review.next().now_or_never().is_none());
     review.dispatch(GitReviewCommand::Event(None, DiffReviewEvent::Refresh));
@@ -195,7 +195,7 @@ async fn replacement_cleans_up_interrupted_creation_and_discards_requests() -> R
     assert!(resumed.is_open());
     resumed.set_remote(false);
     loop {
-        if let CommandResult::GitReview(state) = resumed.next().await {
+        if let ViewInput::GitReview(state) = resumed.next().await {
             assert!(!state.capabilities.repository && !state.capabilities.submit);
             assert!(!matches!(state.connection, ConnectionState::Failed(_)));
             if state.snapshot.is_some() {
@@ -212,33 +212,76 @@ async fn replacement_cleans_up_interrupted_creation_and_discards_requests() -> R
 }
 
 #[tokio::test]
-async fn resuming_a_partial_lease_replaces_both_instances() -> Result<(), Error> {
+async fn resuming_an_expired_lease_opens_a_new_review() -> Result<(), Error> {
     let repo = TestWorkspace::new().git_init().file("file", "original\n");
     repo.commit("initial");
     let host = workspace::builder(repo.root()).await?.build()?;
     let client = host.client();
     let mut review = ReviewDriver::new(client.clone());
-    review.open(ReviewSource::Local(repo.root().to_owned()));
+    review.open(ReviewSource::Workspace);
     document(&mut review, |_| true).await;
     let lease = review.detach().ok_or(Error::Missing)?;
-    let original = client.list().await?;
-    let tree = original.iter().find(|info| info.kind == FileTree::NAME).ok_or(Error::Missing)?;
-    client.attach::<FileTree>(tree.id).await?.close().await?;
+    client.attach::<Diff>(lease).await?.close().await?;
 
     let mut resumed = ReviewDriver::resume(client.clone(), lease);
     document(&mut resumed, |_| true).await;
     let current = client.list().await?;
-    assert_eq!(current.len(), 2);
-    assert!(current.iter().all(|new| original.iter().all(|old| old.id != new.id)));
+    assert_eq!(current.len(), 1);
+    assert_ne!(current[0].id, lease);
     resumed.shutdown().await;
     assert_eq!(client.list().await?, []);
     host.shutdown().await?;
     Ok(())
 }
 
+#[tokio::test]
+async fn a_configured_review_is_served_instead_of_the_workspace() -> Result<(), Error> {
+    let served = TestWorkspace::new().git_init().file("changed.txt", "edited\n");
+    let repo = TestWorkspace::new().git_init().file("local.txt", "local edit\n");
+    let host = workspace::builder(repo.root()).await?.build()?;
+    let mut review = ReviewDriver::new(host.client());
+    review.set_override(Some(stdio(env!("CARGO_BIN_EXE_stdio-diff-server"), &served)));
+    review.open(ReviewSource::Workspace);
+    let doc = document(&mut review, |_| true).await;
+    assert_eq!(doc.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["changed.txt"]);
+    review.shutdown().await;
+    host.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_that_cannot_be_opened_says_why_without_falling_back() -> Result<(), Error> {
+    let repo = TestWorkspace::new().git_init().file("local.txt", "local edit\n");
+    let host = workspace::builder(repo.root()).await?.build()?;
+    let missing = "foxfire-test-no-such-diff-server";
+    let unresolved = "unable to resolve the review endpoint";
+    for (configured, source, reason) in [
+        (Some(stdio(missing, &repo)), ReviewSource::Workspace, missing),
+        (Some(stdio("true", &repo)), ReviewSource::Workspace, "`true`"),
+        (Some(ReviewOverride::Unavailable(unresolved.into())), ReviewSource::Workspace, unresolved),
+        (None, ReviewSource::Unavailable("no diff here".into()), "no diff here"),
+    ] {
+        let mut review = ReviewDriver::new(host.client());
+        review.set_override(configured);
+        review.open(source);
+        let ViewInput::GitReview(state) = review.next().await else { panic!("expected a failure") };
+        assert_eq!(state.label(), "failed");
+        assert!(state.status().is_some_and(|status| status.contains(reason)), "{:?}", state.status());
+        review.shutdown().await;
+    }
+    host.shutdown().await?;
+    Ok(())
+}
+
+fn stdio(program: &str, repo: &TestWorkspace) -> ReviewOverride {
+    let dir = repo.root().to_owned();
+    let args = vec![repo.root_string()];
+    ReviewOverride::Stdio(Invocation { program: program.into(), args, dir, env: BTreeMap::new() })
+}
+
 async fn next_reply(review: &mut ReviewDriver, origin: Option<RequestId>) -> Reply {
     loop {
-        if let CommandResult::Reply(request, reply) = review.next().await {
+        if let ViewInput::Reply(request, reply) = review.next().await {
             assert_eq!(request, origin);
             return reply;
         }
@@ -248,7 +291,7 @@ async fn next_reply(review: &mut ReviewDriver, origin: Option<RequestId>) -> Rep
 async fn document(review: &mut ReviewDriver, matches: impl Fn(&DiffDocument) -> bool) -> Arc<DiffDocument> {
     loop {
         match review.next().await {
-            CommandResult::GitReview(state) => {
+            ViewInput::GitReview(state) => {
                 assert!(!matches!(state.connection, ConnectionState::Failed(_)), "{state:?}");
                 if let Some(doc) = &state.snapshot
                     && matches(doc)
@@ -256,8 +299,9 @@ async fn document(review: &mut ReviewDriver, matches: impl Fn(&DiffDocument) -> 
                     return doc.clone();
                 }
             }
-            CommandResult::Reply(_, Reply::GitReviewAction(Ok(()))) => (),
-            other => panic!("{other:?}"),
+            ViewInput::Reply(_, Reply::GitReviewAction(Ok(()))) => (),
+            ViewInput::Reply(_, reply) => panic!("{reply:?}"),
+            _ => panic!("expected a publication or a reply"),
         }
     }
 }

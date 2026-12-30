@@ -1,8 +1,6 @@
 //! Application-level composition. Neither block needs to know about the other.
 
 use clankerdiff_client::ClientState;
-#[cfg(feature = "session")]
-use foxfire_runtime::BlockId;
 use foxfire_runtime::{BlockHandle, CallError, Client, Event, Lifetime, RuntimeError, Subscription, Watch};
 use std::sync::Arc;
 
@@ -76,14 +74,6 @@ pub async fn follow_selection(
     }
 }
 
-#[cfg(feature = "session")]
-/// The private instances of an open review, without connection-specific handles.
-#[derive(Clone, Copy, Debug)]
-pub struct ReviewLease {
-    tree: BlockId,
-    diff: BlockId,
-}
-
 /// Session-owned views connected by a guard for future file activations.
 /// Drop just `selection` to leave both instances usable but unlinked.
 pub struct CodeReview {
@@ -101,24 +91,6 @@ impl CodeReview {
             let _ = tree.close().await;
         }
         Self::link(client, tree, diff?).await
-    }
-
-    #[cfg(feature = "session")]
-    pub(crate) fn lease(&self) -> ReviewLease {
-        ReviewLease { tree: *self.tree.id(), diff: *self.diff.id() }
-    }
-
-    #[cfg(feature = "session")]
-    pub(crate) async fn resume(client: &Client, ids: ReviewLease) -> Result<Self, RuntimeError> {
-        let (tree, diff) = tokio::join!(client.attach::<FileTree>(ids.tree), client.attach::<Diff>(ids.diff));
-        match (tree, diff) {
-            (Ok(tree), Ok(diff)) => return Self::link(client, tree, diff).await,
-            (Err(RuntimeError::NotFound), Ok(diff)) => diff.close().await?,
-            (Ok(tree), Err(RuntimeError::NotFound)) => tree.close().await?,
-            (Err(RuntimeError::NotFound), Err(RuntimeError::NotFound)) => (),
-            (_, Err(error)) | (Err(error), _) => return Err(error),
-        }
-        Self::create(client).await
     }
 
     async fn link(client: &Client, tree: BlockHandle<FileTree>, diff: BlockHandle<Diff>) -> Result<Self, RuntimeError> {

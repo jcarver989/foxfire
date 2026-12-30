@@ -31,21 +31,21 @@ for generated handle methods. Enable `session` for `BlockSession` and its applic
 ## Embedding a local conversation
 
 Desktop and the terminal client pass an authenticated `Session` to
-`session::BlockSession::embed`. Construct the view's `SessionCore` with the
+`session::BlockSession::embed`. Construct the front end's `SessionView` with the
 returned configuration and drain `BlockSession::try_next` before accepting input.
-Forward dispatch effects to the driver and process `next` on the application
+Forward the view's dispatched intents to the driver and process `next` on the application
 loop. The agent owns the upstream session, responders and request execution;
 embedded and remote views consume the same agent state watch and revision-pinned transcript stream. The embedded runtime is private to its view and retains native tool details. Shared hosts redact these details and embedded files. Native-only integrations
 (such as sign-in, local resource links and external review endpoints) stay inside
 the embedded host rather than becoming remotely callable operations. Call `shutdown` when
 the conversation ends. No RPC connection or separate server is needed.
 
-`session::ReviewDriver` creates a private `FileTree` and `Diff` for each
-review. The live Clankerdiff renderer needs the repository root. A subtree grant
-still supports scoped patch reads but cannot open a whole-repository review.
-Review drafts stay in the renderer. Submit sends Clankerdiff's formatted feedback directly
-to the agent, without creating a temporary review outbox. The diff watch carries a revision;
-`read_live` retrieves that revision separately. Source lookups do not change selection.
+`session::ReviewDriver` creates a private `Diff` for each review. The live Clankerdiff
+renderer needs the repository root. A subtree grant still supports scoped patch reads
+but cannot open a whole-repository review. Review drafts stay in the renderer. Submit
+sends Clankerdiff's formatted feedback directly to the agent, without creating a
+temporary review outbox. The diff watch carries a revision; `read_live` retrieves that
+revision separately. Source lookups do not change selection.
 
 ## Attaching a remote view
 
@@ -54,10 +54,10 @@ Pass `remote.client()` and `None` to `session::BlockSession::open` for the same
 `workspace` and attaches to `agent/default` if available. An agent failure does
 not prevent browsing changes. Keep the result of `session.detach()` separately
 from the rotating runtime credential. Pass it back when reconnecting to the same
-workspace. The driver reuses private review IDs only for the same session and
-creates new instances after expiry. Recover conversation state from history;
+workspace. The driver reuses the private review only for the same session and
+creates a new one after expiry. Recover conversation state from history;
 never resend unanswered prompts or review submissions. Use `detach` only for
-handoff; `shutdown` explicitly closes the private pair. Remote views apply ACP
+handoff; `shutdown` explicitly closes the private review. Remote views apply ACP
 conversation patches and use the completed-turn counter for notifications,
 without inferring turn boundaries from replayed history.
 

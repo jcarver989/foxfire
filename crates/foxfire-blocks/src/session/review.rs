@@ -5,43 +5,44 @@ use std::future::pending;
 use std::sync::Arc;
 
 use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent};
-use foxfire_core::command::{CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource, failed_review};
+use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource, failed_review};
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-use foxfire_core::runtime::{ReviewOverride, ReviewProvider};
-use foxfire_runtime::{BlockHandle, CallError, Client, RuntimeError, Watch};
+use foxfire_core::runtime::{ReviewConnection, ReviewOverride};
+use foxfire_core::session_core::ViewInput;
+use foxfire_runtime::{BlockHandle, BlockId, CallError, Client, Lifetime, RuntimeError, Watch};
 use futures::future::{BoxFuture, OptionFuture};
 use futures::stream::{FuturesUnordered, StreamExt};
 use tokio::sync::{mpsc, watch};
 
-use crate::code_review::{CodeReview, ReviewLease, read_live};
-use crate::diff::{Diff, DiffError, DiffExt, DiffState, LiveReply, LiveRequest, LiveWrite};
+use crate::code_review::read_live;
+use crate::diff::{Diff, DiffConfig, DiffError, DiffExt, DiffState, LiveReply, LiveRequest, LiveWrite};
 
 type Request = (Option<RequestId>, DiffReviewEvent);
 type Closing = FuturesUnordered<BoxFuture<'static, ()>>;
 
-/// A private pair of session-owned blocks per open review.
+/// A private, session-owned `Diff` per open review.
 pub struct ReviewDriver {
     client: Client,
     remote: watch::Sender<Option<bool>>,
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    pub(super) source: Option<ReviewOverride>,
+    source: Option<ReviewOverride>,
     session: Option<Session>,
-    ready: VecDeque<CommandResult>,
+    ready: VecDeque<ViewInput>,
     closing: Closing,
 }
 
 struct Session {
     task: BoxFuture<'static, ()>,
     requests: mpsc::UnboundedSender<Request>,
-    results: mpsc::Receiver<CommandResult>,
-    lease: watch::Receiver<Option<ReviewLease>>,
+    results: mpsc::Receiver<ViewInput>,
+    lease: watch::Receiver<Option<BlockId>>,
     last: Option<Arc<ClientState>>,
 }
 
 struct Worker {
     requests: mpsc::UnboundedReceiver<Request>,
-    results: mpsc::Sender<CommandResult>,
-    lease: watch::Sender<Option<ReviewLease>>,
+    results: mpsc::Sender<ViewInput>,
+    lease: watch::Sender<Option<BlockId>>,
 }
 
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
@@ -72,11 +73,17 @@ impl ReviewDriver {
     }
 
     /// Rebind an open review on the next poll, without replaying any requests.
-    pub fn resume(client: Client, lease: ReviewLease) -> Self {
+    pub fn resume(client: Client, lease: BlockId) -> Self {
         let mut review = Self::new(client.clone());
         let grant = review.remote.subscribe();
         review.session = Some(Session::new(Some(lease), move |worker| worker.workspace(client, grant)));
         review
+    }
+
+    /// Review what a host-configured endpoint serves from the next open, or the workspace with `None`.
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+    pub fn set_override(&mut self, source: Option<ReviewOverride>) {
+        self.source = source;
     }
 
     /// Restrict repository writes and allow submission only with a connected agent.
@@ -85,7 +92,7 @@ impl ReviewDriver {
     }
 
     /// Withdraw submission from the current review and all subsequent publications.
-    pub fn agent_failed(&mut self) -> Option<CommandResult> {
+    pub fn agent_failed(&mut self) -> Option<ViewInput> {
         self.set_remote(false);
         self.cached()
     }
@@ -96,32 +103,32 @@ impl ReviewDriver {
     }
 
     /// Open once, replaying the latest publication on subsequent requests.
-    pub fn open(&mut self, source: ReviewSource) -> Option<CommandResult> {
+    pub fn open(&mut self, source: ReviewSource) -> Option<ViewInput> {
         if !self.is_open() {
             let client = self.client.clone();
             let grant = self.remote.subscribe();
             #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-            let provider = self.source.clone();
+            let configured = self.source.clone();
             self.session = Some(Session::new(None, move |worker| async move {
                 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-                if let Some(provider) = provider {
-                    return worker.provider(ReviewProvider::open(provider)).await;
+                if let Some(configured) = configured {
+                    return worker.connection(configured).await;
                 }
                 match source {
-                    ReviewSource::Unavailable(reason) => worker.fail(reason).await,
-                    ReviewSource::Local(_) => worker.workspace(client, grant).await,
+                    ReviewSource::Unavailable(reason) => worker.fail(ClientError::Transport(reason)).await,
+                    ReviewSource::Workspace => worker.workspace(client, grant).await,
                 }
             }));
         }
         self.cached()
     }
 
-    fn cached(&self) -> Option<CommandResult> {
+    fn cached(&self) -> Option<ViewInput> {
         Some(publication(self.session.as_ref()?.last.as_ref()?, *self.remote.borrow()))
     }
 
-    /// Transfer the pair to a reconnecting view instead of closing it on drop.
-    pub fn detach(mut self) -> Option<ReviewLease> {
+    /// Transfer the review to a reconnecting view instead of closing it on drop.
+    pub fn detach(mut self) -> Option<BlockId> {
         let lease = (*self.session.as_ref()?.lease.borrow())?;
         self.session = None;
         Some(lease)
@@ -151,7 +158,7 @@ impl ReviewDriver {
             GitReviewCommand::Event(_, DiffReviewEvent::CopyFormattedReview(_)) => (),
             GitReviewCommand::Event(origin, event) => {
                 if let Some(reply) = rejection(*self.remote.borrow(), &event) {
-                    self.ready.push_back(CommandResult::Reply(origin, reply));
+                    self.ready.push_back(ViewInput::Reply(origin, reply));
                 } else if let Some(session) = &self.session {
                     let _ = session.requests.send((origin, event));
                 }
@@ -160,7 +167,7 @@ impl ReviewDriver {
     }
 
     /// The worker is polled here, not spawned. Cancelling a poll leaves its calls intact.
-    pub async fn next(&mut self) -> CommandResult {
+    pub async fn next(&mut self) -> ViewInput {
         if let Some(result) = self.ready.pop_front() {
             return result;
         }
@@ -173,7 +180,7 @@ impl ReviewDriver {
                 Some(()) = self.closing.next() => (),
                 () = &mut session.task => unreachable!("review worker exited before close"),
                 Some(result) = session.results.recv() => {
-                    if let CommandResult::GitReview(model) = result {
+                    if let ViewInput::GitReview(model) = result {
                         session.last = Some(model.clone());
                         return publication(&model, *self.remote.borrow());
                     }
@@ -185,7 +192,7 @@ impl ReviewDriver {
 }
 
 impl Session {
-    fn new<T: Future<Output = ()> + Send + 'static>(lease: Option<ReviewLease>, run: impl FnOnce(Worker) -> T) -> Self {
+    fn new<T: Future<Output = ()> + Send + 'static>(lease: Option<BlockId>, run: impl FnOnce(Worker) -> T) -> Self {
         let (requests, incoming) = mpsc::unbounded_channel();
         let (outgoing, results) = mpsc::channel(1);
         let (current, lease) = watch::channel(lease);
@@ -196,19 +203,29 @@ impl Session {
 
 impl Worker {
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    async fn provider(mut self, mut provider: ReviewProvider) {
+    async fn connection(mut self, source: ReviewOverride) {
+        let opened = tokio::select! {
+            () = self.results.closed() => return,
+            opened = ReviewConnection::open(source) => opened,
+        };
+        let mut review = match opened {
+            Ok(review) => review,
+            Err(error) => return self.fail(error).await,
+        };
         loop {
-            let result = tokio::select! {
+            let input = tokio::select! {
                 biased;
                 () = self.results.closed() => return,
-                request = self.requests.recv() => {
-                    let Some((origin, event)) = request else { return };
-                    let Some(reply) = provider.dispatch(GitReviewCommand::Event(origin, event)) else { continue };
+                Some((origin, event)) = self.requests.recv() => {
+                    let Some(reply) = review.dispatch(origin, event) else { continue };
                     reply
                 }
-                result = provider.next() => result,
+                input = review.next() => {
+                    let Some(input) = input else { return self.reject().await };
+                    input
+                }
             };
-            if self.results.send(result).await.is_err() {
+            if self.results.send(input).await.is_err() {
                 return;
             }
         }
@@ -220,19 +237,15 @@ impl Worker {
         if lease.is_none() && self.results.is_closed() {
             return;
         }
-        let opened = match lease {
-            Some(ids) => CodeReview::resume(&client, ids).await,
-            None => CodeReview::create(&client).await,
+        let diff = match open_diff(&client, lease).await {
+            Ok(diff) => diff,
+            Err(error) => return self.fail(ClientError::Transport(error.to_string())).await,
         };
-        let mut review = match opened {
-            Ok(review) => review,
-            Err(error) => return self.fail(error.to_string()).await,
-        };
-        self.lease.send_replace(Some(review.lease()));
+        self.lease.send_replace(Some(*diff.id()));
         let started = tokio::select! {
             biased;
             () = self.results.closed() => None,
-            result = start(&review.diff) => Some(result),
+            result = start(&diff) => Some(result),
         };
         match started {
             None => (),
@@ -240,36 +253,34 @@ impl Worker {
                 let error = tokio::select! {
                     biased;
                     () = self.results.closed() => None,
-                    result = review.selection.finished() => Some(match result {
-                        Ok(()) => RuntimeError::Closed.to_string(),
-                        Err(error) => error.to_string(),
-                    }),
-                    error = publications(&review.diff, watch, &self.results) => Some(error),
-                    () = actions(&review.diff, &mut self.requests, &self.results, grant) => None,
+                    error = publications(&diff, watch, &self.results) => Some(error),
+                    () = actions(&diff, &mut self.requests, &self.results, grant) => None,
                 };
                 if let Some(error) = error {
-                    self.fail(error).await;
+                    self.fail(ClientError::Transport(error)).await;
                 }
             }
             Some(Err(error @ CallError::Runtime(RuntimeError::TransportLost | RuntimeError::Closed))) => {
-                self.fail(error.to_string()).await;
+                self.fail(ClientError::Transport(error.to_string())).await;
             }
             Some(Err(error)) => {
                 self.lease.send_replace(None);
-                let _ = review.close().await;
-                return self.fail(error.to_string()).await;
+                let _ = diff.close().await;
+                return self.fail(ClientError::Transport(error.to_string())).await;
             }
         }
-        let _ = review.close().await;
+        let _ = diff.close().await;
     }
 
-    async fn fail(mut self, reason: String) {
-        let state = failed_review(ClientError::Transport(reason));
-        if self.results.send(CommandResult::GitReview(state)).await.is_err() {
-            return;
+    async fn fail(self, error: ClientError) {
+        if self.results.send(ViewInput::GitReview(failed_review(error))).await.is_ok() {
+            self.reject().await;
         }
+    }
+
+    async fn reject(mut self) {
         while let Some((origin, event)) = self.requests.recv().await {
-            let reply = CommandResult::Reply(origin, Reply::disconnected_review(event));
+            let reply = ViewInput::Reply(origin, Reply::disconnected_review(event));
             if self.results.send(reply).await.is_err() {
                 break;
             }
@@ -277,14 +288,14 @@ impl Worker {
     }
 }
 
-fn publication(state: &Arc<ClientState>, remote: Option<bool>) -> CommandResult {
+fn publication(state: &Arc<ClientState>, remote: Option<bool>) -> ViewInput {
     let mut state = state.clone();
     if let Some(has_agent) = remote {
         let model = Arc::make_mut(&mut state);
         model.capabilities.repository = false;
         model.capabilities.submit &= has_agent;
     }
-    CommandResult::GitReview(state)
+    ViewInput::GitReview(state)
 }
 
 fn rejection(remote: Option<bool>, event: &DiffReviewEvent) -> Option<Reply> {
@@ -294,6 +305,17 @@ fn rejection(remote: Option<bool>, event: &DiffReviewEvent) -> Option<Reply> {
         _ => return None,
     };
     Some(Reply::GitReviewAction(Err(ClientError::Transport(message.into()))))
+}
+
+/// Attach to the review a lease refers to, unless it has expired.
+async fn open_diff(client: &Client, lease: Option<BlockId>) -> Result<BlockHandle<Diff>, RuntimeError> {
+    if let Some(id) = lease {
+        match client.attach::<Diff>(id).await {
+            Err(RuntimeError::NotFound) => (),
+            attached => return attached,
+        }
+    }
+    client.create::<Diff>(DiffConfig::default()).lifetime(Lifetime::Session).await
 }
 
 async fn start(diff: &BlockHandle<Diff>) -> Result<Watch<DiffState>, CallError<DiffError>> {
@@ -307,7 +329,7 @@ async fn start(diff: &BlockHandle<Diff>) -> Result<Watch<DiffState>, CallError<D
 async fn publications(
     diff: &BlockHandle<Diff>,
     mut watch: Watch<DiffState>,
-    results: &mpsc::Sender<CommandResult>,
+    results: &mpsc::Sender<ViewInput>,
 ) -> String {
     let mut requested = None;
     loop {
@@ -319,7 +341,7 @@ async fn publications(
             Some(result) = OptionFuture::from(read) => {
                 requested = revision;
                 match result {
-                    Ok(model) => { let _ = results.send(CommandResult::GitReview(model)).await; }
+                    Ok(model) => { let _ = results.send(ViewInput::GitReview(model)).await; }
                     Err(CallError::Domain(DiffError::StaleDocument)) => (),
                     Err(error) => return error.to_string(),
                 }
@@ -331,14 +353,14 @@ async fn publications(
 async fn actions(
     diff: &BlockHandle<Diff>,
     requests: &mut mpsc::UnboundedReceiver<Request>,
-    results: &mpsc::Sender<CommandResult>,
+    results: &mpsc::Sender<ViewInput>,
     grant: watch::Receiver<Option<bool>>,
 ) {
     while let Some((origin, event)) = requests.recv().await {
         // A queued request may outlive its grant.
         let remote = *grant.borrow();
         let reply = handle(diff, event, remote).await;
-        if results.send(CommandResult::Reply(origin, reply)).await.is_err() {
+        if results.send(ViewInput::Reply(origin, reply)).await.is_err() {
             break;
         }
     }

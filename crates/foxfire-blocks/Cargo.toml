@@ -54,6 +54,13 @@ uuid = { workspace = true, optional = true }
 foxfire-runtime = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 foxfire-core = { workspace = true, features = ["testing"] }
+foxfire-remote = { workspace = true }
+
+[[bin]]
+name = "stdio-diff-server"
+path = "tests/fixtures/stdio_diff_server.rs"
+test = false
+required-features = ["host"]
 
 [[example]]
 name = "code_review"

@@ -5,7 +5,8 @@ mod suite;
 
 use foxfire_blocks::session::BlockSession;
 use foxfire_blocks::workspace;
-use foxfire_core::command::{Command, GitReviewCommand, ReviewSource};
+use foxfire_core::command::{GitReviewCommand, ReviewSource};
+use foxfire_core::session_core::Intent;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::testing::link;
 use foxfire_runtime::{Block, Catalog, Client, Lifetime, Remote, RpcServer, Runtime};
@@ -50,7 +51,7 @@ async fn reconnect_rebinds_private_review_across_distinct_transports() -> TestRe
         token = Some(remote.info().resume_token.clone().ok_or(TestError::Ended)?);
         let (_, mut session) = BlockSession::open(remote.client(), lease.take()).await?;
         if !reconnect {
-            session.dispatch(Command::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable("remote".into()))));
+            session.dispatch(Intent::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable("remote".into()))));
         }
         suite::wait_for_review(&mut session).await;
         let ids: Vec<_> = remote
@@ -61,7 +62,7 @@ async fn reconnect_rebinds_private_review_across_distinct_transports() -> TestRe
             .filter(|b| b.lifetime == Lifetime::Session)
             .map(|b| b.id)
             .collect();
-        assert_eq!(ids.len(), 2);
+        assert_eq!(ids.len(), 1);
         if reconnect {
             assert!(ids.iter().all(|id| original.contains(id)));
             session.shutdown().await;
