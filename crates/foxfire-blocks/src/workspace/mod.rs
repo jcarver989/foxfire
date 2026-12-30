@@ -11,8 +11,13 @@ mod native;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use native::builder;
 
+/// Workspace scope is supplied by the host, never by the caller.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceConfig {}
+
 /// Inspect the current workspace without starting an agent.
-#[block(name = "foxfire.workspace", version = 1, config = (), state = WorkspaceState)]
+#[block(name = "foxfire.workspace", version = 2, config = WorkspaceConfig, state = WorkspaceState)]
 pub trait Workspace {
     /// Re-read the display directory and current Git reference.
     fn refresh() -> Result<(), WorkspaceError>;
@@ -38,5 +43,5 @@ pub enum WorkspaceError {
 /// Get the same runtime-owned status instance from any client session.
 #[cfg(feature = "client")]
 pub async fn ensure(client: &Client) -> Result<BlockHandle<Workspace>, RuntimeError> {
-    client.ensure::<Workspace>(BlockKey::parse("workspace")?, ()).lifetime(Lifetime::Runtime).await
+    client.ensure::<Workspace>(BlockKey::parse("workspace")?, WorkspaceConfig {}).lifetime(Lifetime::Runtime).await
 }

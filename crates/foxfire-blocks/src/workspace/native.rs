@@ -18,7 +18,7 @@ pub async fn builder(root: &Path) -> io::Result<RuntimeBuilder> {
     let repository = diff::Repository::discover(&root).await;
     let review_available = repository.is_some();
     let id = Uuid::new_v4();
-    let workspace = Workspace::bind(Factory::new(move |()| WorkspaceActor::open(root.clone(), id, review_available)));
+    let workspace = Workspace::bind(Factory::new(move |_| WorkspaceActor::open(root.clone(), id, review_available)));
     Ok(Runtime::builder()
         .register(workspace)
         .register(file_tree::definition(fs))
