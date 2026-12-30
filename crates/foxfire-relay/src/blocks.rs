@@ -1,7 +1,8 @@
+use crate::events;
 use foxfire_blocks::agent::{Agent, AgentHost};
 use foxfire_blocks::workspace;
-use foxfire_runtime::{Access, Block, FrameTransport, Grants, RpcServer, RuntimeError};
-use std::io;
+use foxfire_runtime::{Access, Block, BlockKey, FrameTransport, Grants, RpcServer, RuntimeError};
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
@@ -21,6 +22,12 @@ const MAX_CONNECTIONS: usize = 128;
 pub enum BlocksError {
     #[error("blocks listener or workspace: {0}")]
     Io(#[from] io::Error),
+    #[error("runtime readiness check timed out")]
+    Timeout,
+    #[error("runtime handshake failed")]
+    Handshake,
+    #[error("missing runtime-owned block: {0}")]
+    Missing(&'static str),
     #[error("workspace runtime: {0}")]
     Runtime(#[from] RuntimeError),
 }
@@ -29,17 +36,24 @@ pub enum BlocksError {
 pub struct BlocksRelay {
     origin: Option<String>,
     agent: Option<Vec<String>>,
+    events: Option<Box<dyn Write + Send>>,
 }
 
 impl BlocksRelay {
     /// Deny browser connections unless an exact origin is configured.
     pub fn new(origin: Option<String>) -> Self {
-        Self { origin, agent: None }
+        Self { origin, agent: None, events: None }
     }
 
     /// Host the given agent command at `agent/default` alongside the workspace blocks.
     pub fn with_agent(mut self, command: Vec<String>) -> Self {
         self.agent = Some(command);
+        self
+    }
+
+    /// Report shared agent activity to a JSON Lines sink.
+    pub fn events(mut self, sink: impl Write + Send + 'static) -> Self {
+        self.events = Some(Box::new(sink));
         self
     }
 
@@ -52,18 +66,26 @@ impl BlocksRelay {
     pub async fn serve(self, listener: TcpListener, root: &Path) -> Result<(), BlocksError> {
         let address = listener.local_addr()?;
         let builder = workspace::builder(root).await?;
-        let runtime = if let Some(command) = self.agent {
-            let host = AgentHost::new(root.to_owned(), command);
-            let runtime = host.register(builder).build()?;
-            AgentHost::ensure(&runtime).await?;
-            runtime
-        } else {
-            builder.build()?
+        let has_agent = self.agent.is_some();
+        let builder = match self.agent {
+            Some(command) => AgentHost::new(root.to_owned(), command).register(builder),
+            None => builder,
         };
+        let runtime = builder.build()?;
+        let workspace = workspace::ensure(&runtime.client()).await?;
+        let workspace_id = *workspace.id();
+        if has_agent {
+            let agent = AgentHost::ensure(&runtime).await?;
+            if let Some(sink) = self.events {
+                events::report(agent.watch().await?, sink)?;
+            }
+        }
         let server = RpcServer::new(&runtime, Duration::from_secs(30));
-        let (_authority, grants) = watch::channel(Grants::new(|access| match access {
-            Access::Create { kind, .. } => kind != Agent::NAME,
-            Access::Close(info) => info.kind != Agent::NAME,
+        let (_authority, grants) = watch::channel(Grants::new(move |access| match access {
+            Access::Create { kind, key, .. } => {
+                kind != Agent::NAME && key.map(BlockKey::as_str) != Some("agent/default")
+            }
+            Access::Close(info) => info.kind != Agent::NAME && info.id != workspace_id,
             _ => true,
         }));
         let mut connections = JoinSet::new();

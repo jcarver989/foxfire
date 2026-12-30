@@ -1,11 +1,10 @@
 use clap::Parser;
-use foxfire_relay::{BlocksRelay, Cli, Command, EventOutput, Options, Relay, RelayError};
+use foxfire_relay::{BlocksError, BlocksRelay, Cli, Command, EventOutput, Options, validate};
 use std::env::current_dir;
 use std::io::stdout;
 use std::path::absolute;
 use std::process::ExitCode;
 use std::time::Duration;
-use tokio::process::Command as ProcessCommand;
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 
@@ -14,11 +13,10 @@ fn main() -> ExitCode {
         return code;
     }
     let cli = Cli::parse();
-    let mut filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    if cli.blocks_only || matches!(cli.command, Some(Command::Serve { .. })) {
-        // WebSocket debug and trace logs can include complete frames and resume credentials.
-        filter = filter.add_directive("tungstenite=off".parse().expect("static filter"));
-    }
+    // WebSocket debug and trace logs can include complete frames and resume credentials.
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info"))
+        .add_directive("tungstenite=off".parse().expect("static filter"));
     tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -29,34 +27,22 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<(), RelayError> {
-    let io = |context: &str| {
-        let context = context.to_owned();
-        move |source| RelayError::Io { context, source }
+fn run(cli: Cli) -> Result<(), BlocksError> {
+    let runtime = Runtime::new()?;
+    let (Options { listen, cwd, allow_origin }, agent, events) = match cli.command {
+        Some(Command::Validate { url, require_agent, timeout }) => {
+            return runtime.block_on(validate(&url, require_agent, Duration::from_secs(timeout)));
+        }
+        Some(Command::Serve { options, agent, events }) => (options, Some(agent), events),
+        None => (cli.options, None, None),
     };
-    let runtime = Runtime::new().map_err(io("start the runtime"))?;
-    let workspace = |cwd: Option<_>| cwd.map_or_else(current_dir, absolute).map_err(io("find the workspace"));
-    match cli.command {
-        Some(Command::Validate { url, timeout }) => {
-            return runtime.block_on(Relay::validate(url, Duration::from_secs(timeout)));
-        }
-        Some(Command::Serve { options: Options { listen, cwd, agent }, allow_origin }) => {
-            let relay = BlocksRelay::new(allow_origin).with_agent(agent);
-            return Ok(runtime.block_on(relay.run(listen, &workspace(cwd)?))?);
-        }
-        None => {}
+    let root = cwd.map_or_else(current_dir, absolute)?;
+    let mut relay = BlocksRelay::new(allow_origin);
+    if let Some(command) = agent {
+        relay = relay.with_agent(command);
     }
-    let Options { listen, cwd, agent } = cli.options;
-    let cwd = workspace(cwd)?;
-    if cli.blocks_only {
-        return Ok(runtime.block_on(BlocksRelay::new(cli.allow_origin).run(listen, &cwd))?);
+    if let Some(EventOutput::Stdout) = events {
+        relay = relay.events(stdout());
     }
-    let (program, args) = agent.split_first().expect("clap requires the agent's command");
-    let mut command = ProcessCommand::new(program);
-    command.args(args);
-    let mut relay = Relay::new(cwd);
-    if let Some(EventOutput::Stdout) = cli.events {
-        relay = relay.events(stdout()).events_message_meta(cli.events_message_meta);
-    }
-    runtime.block_on(relay.run(listen, command))
+    runtime.block_on(relay.run(listen, &root))
 }

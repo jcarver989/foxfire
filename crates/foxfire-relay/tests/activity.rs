@@ -1,0 +1,136 @@
+use agent_client_protocol::{
+    Stdio,
+    v2::schema::{PermissionOption, PermissionOptionKind},
+};
+use foxfire_acp::testing::{FakeAgent, Question};
+use foxfire_blocks::agent::{Agent, AgentError, AgentExt, Answer};
+use foxfire_runtime::{
+    BlockKey, CallError, Lifetime, Remote, RpcError, RuntimeError, TransportError, connect_websocket,
+};
+use libtest_mimic::{Arguments, Trial};
+use serde_json::{Value, json};
+use std::{env, io, process::Stdio as Pipe};
+use tempfile::tempdir;
+use thiserror::Error;
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+};
+
+const AGENT: &str = "--test-agent";
+const RELAY: &str = env!("CARGO_BIN_EXE_foxfire-relay");
+
+// Run without libtest so this executable can also speak ACP over stdio.
+fn main() -> Result<(), TestError> {
+    if env::args().nth(1).as_deref() == Some(AGENT) {
+        return serve_agent();
+    }
+    libtest_mimic::run(&Arguments::from_args(), vec![Trial::test("relay_activity_and_readiness", || Ok(exercise()?))])
+        .exit()
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn serve_agent() -> Result<(), TestError> {
+    let allow = PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce);
+    let (agent, mut requests) =
+        FakeAgent::new("shared").prompt_asks("Continue?", Question::Permission(vec![allow])).capture();
+    let exit_on_second_prompt = async {
+        requests.prompt.recv().await.ok_or(TestError::Closed)?;
+        requests.prompt.recv().await.ok_or(TestError::Closed)?;
+        Ok(())
+    };
+    tokio::select! {
+        result = agent.agent().connect_to(Stdio::new()) => Ok(result?),
+        result = exit_on_second_prompt => result,
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn exercise() -> Result<(), TestError> {
+    let root = tempdir()?;
+    let mut relay = Command::new(RELAY)
+        .args(["serve", "--listen", "127.0.0.1:0", "--events", "-", "--"])
+        .arg(env::current_exe()?)
+        .arg(AGENT)
+        .current_dir(root.path())
+        .env("RUST_LOG", "foxfire_relay=info")
+        .stdout(Pipe::piped())
+        .stderr(Pipe::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut logs = BufReader::new(relay.stderr.take().ok_or(TestError::Closed)?).lines();
+    let url = loop {
+        let line = logs.next_line().await?.ok_or(TestError::Closed)?;
+        if let Some((_, url)) = line.split_once("serving workspace blocks at ") {
+            break url.to_owned();
+        }
+        eprintln!("{line}");
+    };
+    let mut events = BufReader::new(relay.stdout.take().ok_or(TestError::Closed)?).lines();
+    let first: Value = serde_json::from_str(&events.next_line().await?.ok_or(TestError::Closed)?)?;
+    assert_eq!(
+        first,
+        json!({"seq":1,"sessionId":"shared","activity":"idle","queued":0,"pendingRequests":0,"completedTurns":0})
+    );
+    assert!(Command::new(RELAY).args(["validate", &url, "--require-agent"]).status().await?.success());
+    let client = Remote::connect_once(connect_websocket(&url).await?).await?.client();
+    let blocks = client.list().await?;
+    let info = blocks
+        .iter()
+        .find(|b| b.key.as_ref().map(BlockKey::as_str) == Some("agent/default"))
+        .ok_or(TestError::Closed)?;
+    assert_eq!(info.lifetime, Lifetime::Runtime);
+    let agent = client.attach::<Agent>(info.id).await?;
+    agent.prompt("private prompt".into()).await?;
+    drop((client, agent));
+    let mut seq = 1;
+    let mut answered = false;
+    loop {
+        let line = events.next_line().await?.ok_or(TestError::Closed)?;
+        assert!(!line.contains("private prompt"));
+        let event: Value = serde_json::from_str(&line)?;
+        seq += 1;
+        assert_eq!(event["seq"], seq);
+        if !answered && event["pendingRequests"] == 1 {
+            assert_eq!(event["activity"], "requires_action");
+            let other = Remote::connect_once(connect_websocket(&url).await?).await?.client();
+            let agent = other.attach::<Agent>(info.id).await?;
+            let state = agent.state().await?.state;
+            agent.answer(state.pending[0].id, Answer::Choose("allow".into())).await?;
+            answered = true;
+        } else if answered && event["completedTurns"] == 1 {
+            assert_eq!(event["activity"], "idle");
+            assert_eq!(event["pendingRequests"], 0);
+            break;
+        }
+    }
+    let client = Remote::connect_once(connect_websocket(&url).await?).await?.client();
+    let agent = client.attach::<Agent>(info.id).await?;
+    let mut state = agent.watch().await?;
+    agent.prompt("exit".into()).await?;
+    while state.changed().await.is_ok() {}
+    assert!(!Command::new(RELAY).args(["validate", &url, "--require-agent"]).output().await?.status.success());
+    assert!(Command::new(RELAY).args(["validate", &url]).status().await?.success());
+    relay.kill().await?;
+    Ok(())
+}
+
+#[derive(Debug, Error)]
+enum TestError {
+    #[error("relay stopped reporting")]
+    Closed,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Acp(#[from] agent_client_protocol::Error),
+    #[error(transparent)]
+    Runtime(#[from] RuntimeError),
+    #[error(transparent)]
+    Transport(#[from] TransportError),
+    #[error(transparent)]
+    Rpc(#[from] RpcError),
+    #[error(transparent)]
+    Agent(#[from] CallError<AgentError>),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}

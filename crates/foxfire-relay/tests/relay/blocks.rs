@@ -1,16 +1,18 @@
 use super::support::TestError;
+use foxfire_blocks::workspace;
 use foxfire_relay::BlocksRelay;
-use foxfire_runtime::{Catalog, MAX_FRAME_BYTES, Remote, connect_websocket};
+use foxfire_runtime::{Catalog, MAX_FRAME_BYTES, Remote, RpcError, RuntimeError, connect_websocket};
 use futures::{SinkExt, StreamExt};
-use serde_json::json;
+use serde_json::{Value, json};
 use tempfile::tempdir;
 use tokio::net::TcpListener;
+use tokio::process::Command;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::http::header::{ORIGIN, SEC_WEBSOCKET_PROTOCOL};
 use tokio_tungstenite::tungstenite::http::{HeaderValue, StatusCode};
 use tokio_tungstenite::tungstenite::{Error, Message};
-use tokio_tungstenite::{accept_hdr_async, connect_async};
+use tokio_tungstenite::{accept_async, accept_hdr_async, connect_async};
 
 #[tokio::test]
 async fn local_access_is_native_only_and_path_scoped() -> Result<(), TestError> {
@@ -50,8 +52,22 @@ async fn client_forwards_deployment_headers_and_protocols_to_a_proxy() -> Result
 #[tokio::test]
 async fn native_connection_opens_a_workspace_runtime() -> Result<(), TestError> {
     let url = serve(BlocksRelay::new(None)).await?;
+    let validate = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_foxfire-relay"));
+        cmd.args(["validate", &url]);
+        cmd
+    };
+    assert!(validate().status().await?.success());
+    assert!(!validate().arg("--require-agent").output().await?.status.success());
     let connection = connect_websocket(&url).await?;
     let remote = Remote::connect(connection, None).await?;
+    let client = remote.client();
+    let original = client.list().await?;
+    assert_eq!(original.len(), 1);
+    let shared = workspace::ensure(&client).await?;
+    assert_eq!(shared.id(), &original[0].id);
+    assert!(shared.close().await.is_err());
+    assert_ne!(shared.state().await?.state.workspace_id, "");
     let catalog: Catalog = serde_json::from_value(remote.request("runtime.describe", json!({})).await?)?;
     assert_eq!(catalog.blocks.len(), 4);
     for name in ["foxfire.workspace", "foxfire.file_tree", "foxfire.diff", "foxfire.review"] {
@@ -105,4 +121,28 @@ async fn serve(relay: BlocksRelay) -> Result<String, TestError> {
     let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
     tokio::spawn(async move { relay.serve(listener, root.path()).await });
     Ok(url)
+}
+
+#[tokio::test]
+async fn validator_reports_protocol_mismatch() -> Result<(), TestError> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
+    let peer = async {
+        let (stream, _) = listener.accept().await?;
+        let mut socket = accept_async(stream).await?;
+        let frame = socket.next().await.ok_or(TestError::Closed)??;
+        let request: Value = serde_json::from_str(frame.to_text()?)?;
+        let error = RpcError::from(RuntimeError::UnsupportedVersion { expected: 2, actual: 1 });
+        let reply = json!({"jsonrpc":"2.0", "id":request["id"], "error":error});
+        socket.send(Message::text(reply.to_string())).await?;
+        Ok::<_, TestError>(())
+    };
+    let mut command = Command::new(env!("CARGO_BIN_EXE_foxfire-relay"));
+    let (served, output) = tokio::join!(peer, command.args(["validate", &url]).output());
+    served?;
+    let output = output?;
+    assert!(!output.status.success());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("unsupported version: expected 2, got 1"), "{diagnostic}");
+    Ok(())
 }
