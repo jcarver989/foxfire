@@ -24,11 +24,10 @@ use clankerdiff_core::RepoPath;
 use clankerdiff_rouge::ReviewHandle;
 use foxfire_core::settings::SettingsFile;
 use foxfire_remote::Remotes;
-use foxfire_shell::install;
-use foxfire_shell::workspace::ThreadTab;
+use foxfire_ui::workspace::ThreadTab;
 use rouge::core::{AnyView, Div, View, WindowHandle, dynamic, window_focused, window_handle, window_size, zoom};
 use rouge::persist::Storage;
-use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
+use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, stored, untrack};
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -75,16 +74,16 @@ pub struct DesktopConfig {
 
 #[derive(Clone, Copy)]
 pub struct DesktopApp {
-    pub(crate) threads: ThreadManager,
-    pub(crate) history: History,
-    pub(crate) registry: Registry,
-    pub(crate) preferences: Preferences,
+    pub threads: ThreadManager,
+    pub history: History,
+    pub registry: Registry,
+    pub preferences: Preferences,
     settings: Stored<Option<SettingsFile>>,
     agents: Catalogs,
-    pub(crate) fleet: Fleet,
+    pub fleet: Fleet,
     sidebar: Sidebar,
     shell: ThreadShell,
-    views: Stored<HashMap<usize, (Scope, ThreadView)>>,
+    views: Stored<HashMap<usize, ThreadView>>,
     modal: Signal<Option<Modal>>,
     platform: Stored<Rc<dyn Platform>>,
     clock: Stored<Arc<dyn Clock>>,
@@ -126,7 +125,6 @@ impl DesktopApp {
             saved,
             interface_size,
         } = config;
-        install();
         let toasts = Toasts::install();
         let registry = Registry::restore(saved, storage);
         let preferences = Preferences::load(settings.clone());
@@ -195,7 +193,7 @@ impl DesktopApp {
     }
 
     pub fn diff_review(&self, thread: Thread) -> Option<ReviewHandle> {
-        let view = self.views.with(|views| views.get(&thread.number()).map(|(_, view)| *view))?;
+        let view = self.views.with(|views| views.get(&thread.number()).copied())?;
         view.files().review()
     }
 
@@ -310,33 +308,26 @@ impl DesktopApp {
     }
 
     fn view_of(self, thread: Thread) -> ThreadView {
-        if let Some((_, view)) = self.views.with(|views| views.get(&thread.number()).copied()) {
+        if let Some(view) = self.views.with(|views| views.get(&thread.number()).copied()) {
             return view;
         }
-        let scope = self.scope.child();
-        let view = scope.run(|| {
+        let view = thread.scope().run(|| {
             let past = PastSessions::new(thread, self.threads, self.history, self.agents, self.registry, self.clock);
             ThreadView::new(thread, self.registry, self.platform.get(), &past)
         });
-        self.views.update(|views| views.insert(thread.number(), (scope, view)));
+        self.views.update(|views| views.insert(thread.number(), view));
         view
     }
 
     fn drop_views(self, live: &[Thread]) {
-        let dropped: Vec<Scope> = self.views.update(|views| {
-            let gone: Vec<usize> =
-                views.keys().copied().filter(|number| live.iter().all(|thread| thread.number() != *number)).collect();
-            gone.into_iter().filter_map(|number| views.remove(&number)).map(|(scope, _)| scope).collect()
+        let dropped = self.views.update(|views| {
+            let shown = views.len();
+            views.retain(|number, _| live.iter().any(|thread| thread.number() == *number));
+            views.len() < shown
         });
-        if dropped.is_empty() {
-            return;
+        if dropped {
+            self.history.refresh();
         }
-        self.history.refresh();
-        spawn(async move {
-            for scope in dropped {
-                scope.dispose();
-            }
-        });
     }
 
     fn follow_threads(self, followed: &[(Option<PathBuf>, Option<String>)], launched: Stored<BTreeSet<String>>) {

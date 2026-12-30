@@ -1,7 +1,8 @@
 use crate::target::{AgentConnector, SessionTarget};
-use foxfire_core::runtime::ReviewOverride;
+use foxfire_blocks::session::ReviewOverride;
+use foxfire_blocks::session::RuntimeLease;
 use foxfire_ui::backend::{Opening, SessionLink};
-use foxfire_ui::driver::{OpenedSession, RuntimeLease, drive, open_runtime};
+use foxfire_ui::driver::{OpenedSession, drive};
 use std::sync::Arc;
 use std::time::Instant;
 use tracing::{Span, field};
@@ -27,7 +28,7 @@ pub(super) fn open(
             launches.launched(launched);
         }
         if let Some(endpoint) = connector.runtime_endpoint(&target).await? {
-            return open_runtime(endpoint, lease).await;
+            return OpenedSession::connect(endpoint, lease).await;
         }
         let session = connector.connect(&target, opening).await?;
         let opened = OpenedSession::embed(session).await?;

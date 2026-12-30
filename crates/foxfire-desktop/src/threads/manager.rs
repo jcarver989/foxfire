@@ -146,7 +146,7 @@ impl ThreadManager {
             Some(())
         });
         if removed.flatten().is_some() {
-            thread.stop();
+            self.scope.run(|| thread.stop());
         }
     }
 

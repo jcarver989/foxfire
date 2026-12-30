@@ -3,12 +3,12 @@ use crate::sessions::SessionKey;
 use crate::target::{AgentConnector, SessionTarget};
 use agent_client_protocol::v2::schema::SessionId;
 use chrono::{DateTime, Utc};
-use foxfire_shell::UNTITLED;
-use foxfire_ui::driver::RuntimeLease;
+use foxfire_blocks::session::RuntimeLease;
+use foxfire_ui::UNTITLED;
 use foxfire_ui::thread::Thread as ChatThread;
 pub use foxfire_ui::thread::{ThreadEvent, ThreadStatus};
 use rouge::core::window_focused;
-use rouge::reactive::{Signal, Stored, signal, stored};
+use rouge::reactive::{Scope, Signal, Stored, signal, spawn, stored};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::path::PathBuf;
@@ -20,9 +20,11 @@ pub struct Thread {
     target: Signal<SessionTarget>,
     project: Stored<Option<PathBuf>>,
     opened_at: DateTime<Utc>,
+    scope: Scope,
 }
 
 impl Thread {
+    /// Everything the thread holds, and everything run in its [`Self::scope`], is freed once it stops.
     pub(crate) fn connect(
         number: usize,
         target: SessionTarget,
@@ -31,13 +33,14 @@ impl Thread {
         opened_at: DateTime<Utc>,
     ) -> Self {
         let cwd = target.cwd().map(ToOwned::to_owned);
-        let project = cwd.as_deref().map(git_root);
         let outlives_connections = target.outlives_connections();
-        let target = signal(target);
+        let scope = Scope::new();
+        let (target, project) = scope.run(|| (signal(target), stored(cwd.as_deref().map(git_root))));
         let lease = RuntimeLease::default();
-        let chat = ChatThread::connect(number, cwd, session_id, move |opening| {
+        let open = move |opening| {
             super::driver::open(number, connector.clone(), target.get_untracked(), opening, lease.clone())
-        });
+        };
+        let chat = scope.run(|| ChatThread::connect(number, cwd, session_id, open));
         if outlives_connections {
             let focused = window_focused();
             chat.keep_connected(move || focused.get());
@@ -47,7 +50,17 @@ impl Thread {
                 target.update(|target| target.set_instance(id));
             }
         });
-        Self { chat, target, project: stored(project), opened_at }
+        Self { chat, target, project, opened_at, scope }
+    }
+
+    pub(crate) fn scope(&self) -> Scope {
+        self.scope
+    }
+
+    /// Ends the thread's session at once, and frees the thread after the views that show it have let go of it.
+    pub(crate) fn stop(self) {
+        self.chat.stop();
+        spawn(async move { self.scope.dispose() });
     }
 
     pub fn number(&self) -> usize {

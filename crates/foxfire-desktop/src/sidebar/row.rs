@@ -9,6 +9,7 @@ use crate::ui::{
 };
 use rouge::core::{AnyView, Ground, Ink, MenuItem as WindowMenuItem, Styled, View, div, text, view};
 use rouge::widgets::context_menu;
+use std::iter::once;
 
 #[derive(Clone, PartialEq)]
 pub(super) enum RowIcon {
@@ -42,7 +43,7 @@ pub(super) fn row(sidebar: &Sidebar, row: &Row) -> AnyView {
         let dot = view! { <div size=UNREAD_DOT_SIZE rounded=Radius::Full bg=Ground::Accent/> };
         hint(format!("{selector}-unread"), "Unread response", dot)
     });
-    let title: Vec<_> = std::iter::once(title).chain(unread).collect();
+    let title: Vec<_> = once(title).chain(unread).collect();
     let icon = match row.icon {
         RowIcon::Status(status) => thread_status_icon(&selector, status),
         RowIcon::Instance(state) => instance_icon(&selector, state),
@@ -149,7 +150,7 @@ fn open_row(row: &Row, sidebar: &Sidebar) {
 }
 
 fn title(selector: &str, row: &Row) -> AnyView {
-    let muted = matches!(row.icon, RowIcon::Status(ThreadStatus::Dormant) | RowIcon::Instance(_));
+    let muted = matches!(row.icon, RowIcon::Instance(_));
     let color = if muted { Ink::Muted } else { Ink::Text };
     view! {
         <div test_id={format!("{selector}-title")} min_w=0.0 overflow_hidden>

@@ -13,6 +13,7 @@ use foxfire_core::session_core::{Effect, Intent, SessionView};
 use rouge::reactive::{Callback, Scope, Signal, Stored, Task, batch, effect, memo, signal, sleep, spawn, stored};
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::hash::{Hash, Hasher};
+use std::iter::{from_fn, once};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,7 +44,6 @@ pub enum ThreadStatus {
     NeedsInput,
     Errored,
     Disconnected,
-    Dormant,
 }
 
 #[derive(Clone, Copy)]
@@ -81,7 +81,6 @@ enum Link {
     Connected,
     Failed(ConnectFailure),
     Closed,
-    Stopped,
 }
 
 impl Thread {
@@ -287,7 +286,7 @@ impl Thread {
         let resume = self.state.with_untracked(|state| {
             let allowed = match sign_in {
                 Some(_) => matches!(state.link, Link::Failed(ConnectFailure::AgentSignIn(_))),
-                None => matches!(state.link, Link::Failed(_) | Link::Closed | Link::Stopped),
+                None => matches!(state.link, Link::Failed(_) | Link::Closed),
             };
             allowed.then(|| state.session_id.clone())
         });
@@ -304,11 +303,9 @@ impl Thread {
         });
     }
 
+    /// Lets go of the session, without waiting for the thread's scope to be disposed.
     pub fn stop(&self) {
-        if self.driver.update(Option::take).is_none() {
-            return;
-        }
-        self.state.update(|state| state.link = Link::Stopped);
+        self.driver.set(None);
     }
 
     fn receive(&self, messages: Vec<SessionEvent>, started: Instant) -> bool {
@@ -366,7 +363,7 @@ impl Thread {
             let SessionLink { intents, mut events } = self.connect.with(|open| open(opening));
             let receive = spawn(async move {
                 while let Some(event) = events.recv().await {
-                    let batch = std::iter::once(event).chain(std::iter::from_fn(|| events.try_recv().ok()));
+                    let batch = once(event).chain(from_fn(|| events.try_recv().ok()));
                     if !thread.receive(batch.collect(), started) {
                         return;
                     }
@@ -458,7 +455,6 @@ impl ThreadState {
             Link::Closed | Link::Failed(_) if self.next_attempt().is_some() => ThreadStatus::Reconnecting,
             Link::Failed(_) => ThreadStatus::Errored,
             Link::Closed => ThreadStatus::Disconnected,
-            Link::Stopped => ThreadStatus::Dormant,
             Link::Connected => match self.core.as_ref() {
                 Some(core) if core.elicitation().is_some() => ThreadStatus::NeedsInput,
                 Some(core) if core.waiting_for_response() => ThreadStatus::Running,
@@ -491,7 +487,7 @@ impl Debug for Thread {
 
 impl ThreadStatus {
     pub fn is_stopped(self) -> bool {
-        matches!(self, Self::Errored | Self::Disconnected | Self::Dormant)
+        matches!(self, Self::Errored | Self::Disconnected)
     }
 
     pub fn has_problem(self) -> bool {
