@@ -500,7 +500,7 @@ impl Transcript {
     }
 
     fn user(self, index: usize, hovered: Signal<bool>) -> AnyView {
-        let Some((id, text, comments, blocks)) = self
+        let Some((text, comments, attachments)) = self
             .thread
             .with_core(|core| {
                 let item = core.conversation().items().get(index)?;
@@ -508,26 +508,20 @@ impl Transcript {
                     return None;
                 };
                 let comments = CommentDrafts::extract_sent(blocks, core.conversation());
-                Some((item.id(), prompt_text(blocks), comments, blocks.clone()))
+                // Blocks hold whole images, so they are read in place and decoded once.
+                let attachments = self.attachments.update(|attachments| {
+                    let decoded = attachments.entry(item.id()).or_insert_with(|| {
+                        let blocks = blocks.iter().enumerate();
+                        Rc::new(blocks.filter_map(|(block, content)| Some((block, Attachment::of(content)?))).collect())
+                    });
+                    decoded.clone()
+                });
+                Some((prompt_text(blocks), comments, attachments))
             })
             .flatten()
         else {
             return ().into_any();
         };
-        let attachments = self.attachments.update(|attachments| {
-            attachments
-                .entry(id)
-                .or_insert_with(|| {
-                    Rc::new(
-                        blocks
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(block, content)| Some((block, Attachment::of(content)?)))
-                            .collect(),
-                    )
-                })
-                .clone()
-        });
         let open = Callback::from(move |bytes: Arc<[u8]>| self.preview.set(Some(bytes)));
         view! {
             <div flex col items_end>
@@ -627,7 +621,6 @@ impl Transcript {
             let (title, detail) = match status {
                 ThreadStatus::Idle => return div().into_any(),
                 ThreadStatus::Connecting => ("Connecting…", "Starting the agent for this thread"),
-                ThreadStatus::Dormant => ("Stopped", "This thread's agent is not running"),
                 _ => ("New thread", "Send a prompt to start"),
             };
             view! {
