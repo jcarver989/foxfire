@@ -2,7 +2,7 @@ use super::{AgentSession, TurnEnd};
 use crate::command::{AgentCommand, PromptRejection, Reply, RequestId};
 use crate::composer::attachment::AttachmentOutcome;
 use crate::composer::submission::Submission;
-use crate::session_core::{ForegroundOperation, QueuedPrompt, prompt_suggestion_text};
+use crate::session_core::{Effect, ForegroundOperation, QueuedPrompt};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::artifact::comment::ArtifactComment;
 
@@ -31,14 +31,13 @@ impl AgentSession {
         true
     }
 
-    pub fn send_suggestion(&mut self, origin: Option<RequestId>, index: usize) {
-        let Some(suggestion) = self.state.prompt_suggestions.get(index).filter(|_| self.state.foreground.is_idle())
-        else {
-            return;
-        };
-        let (submission, content) =
-            (Submission::from(prompt_suggestion_text(suggestion).as_str()), suggestion.prompt.clone());
+    /// Send a suggestion exactly as the agent wrote it. False if the agent no longer offers it.
+    pub fn send_suggestion(&mut self, origin: Option<RequestId>, id: u64, submission: Submission) -> bool {
+        let offered = self.state.prompt_suggestions.iter().position(|suggestion| suggestion.id == id);
+        let Some(index) = offered.filter(|_| self.state.foreground.is_idle()) else { return false };
+        let content = self.suggested[index].prompt.clone();
         self.send_prompt(origin, submission, content);
+        true
     }
 
     pub(super) fn finish_submission(&mut self, outcome: AttachmentOutcome) {
@@ -64,6 +63,7 @@ impl AgentSession {
             return;
         };
         let prompt = self.state.queued_prompts.remove(index);
+        self.effects.push(Effect::PromptSettled { idempotency_key: prompt.idempotency_key, accepted: result.is_ok() });
         if let Err(rejection) = result {
             self.reply(prompt.origin, Reply::SubmissionRestored(prompt.submission));
             match rejection {
@@ -118,9 +118,9 @@ impl AgentSession {
         }
         let key = submission.idempotency_key.clone().unwrap_or_else(acp::IdempotencyKey::generate);
         let request_id = RequestId::next();
-        let request = acp::PromptRequest::new(self.session_id().clone(), content).idempotency_key(key);
+        let request = acp::PromptRequest::new(self.session_id().clone(), content).idempotency_key(key.clone());
         self.dispatch(AgentCommand::Prompt { request_id, request });
-        self.state.queued_prompts.push(QueuedPrompt { request_id, origin, submission });
+        self.state.queued_prompts.push(QueuedPrompt { request_id, origin, idempotency_key: key, submission });
     }
 }
 

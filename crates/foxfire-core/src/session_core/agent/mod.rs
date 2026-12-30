@@ -7,7 +7,7 @@ use crate::command::{AgentCommand, CommandResult, Reply, RequestId};
 use crate::elicitation::{ElicitationAnswer, ElicitationId, PendingElicitation};
 use crate::session_model::{SessionSetting, WorkspaceStatus};
 use agent_client_protocol::v2::schema::{
-    AuthStatusResponse, CancelSessionNotification, SessionConfigOption, SetSessionConfigOptionRequest,
+    AuthStatusResponse, CancelSessionNotification, PromptSuggestion, SessionConfigOption, SetSessionConfigOptionRequest,
 };
 use foxfire_acp::aether::PromptSearchParams;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
@@ -19,6 +19,9 @@ use std::ops::Deref;
 /// The owner of an agent's session. It interprets the agent's events and decides what to ask of the agent.
 pub struct AgentSession {
     state: SessionState,
+    /// What the agent wrote for each of the state's prompt suggestions.
+    suggested: Vec<PromptSuggestion>,
+    next_suggestion: u64,
     ended_turn: Option<TurnEnd>,
     workspace_status: Option<WorkspaceStatus>,
     commands: Vec<AgentCommand>,
@@ -48,6 +51,8 @@ impl AgentSession {
     pub fn new(config: SessionCoreConfig) -> Self {
         Self {
             state: SessionState::new(SessionViewConfig::from(config)),
+            suggested: Vec::new(),
+            next_suggestion: 0,
             ended_turn: None,
             workspace_status: None,
             commands: Vec::new(),
@@ -111,7 +116,7 @@ impl AgentSession {
         self.dispatch(AgentCommand::ResolveComment(params));
     }
 
-    /// Keeps draft bodies, sign-in state, and native prompt suggestions off the shared stream.
+    /// Keeps whole drafts and sign-in state off the shared stream.
     pub fn native_update(&mut self, previous_queue: &mut Vec<RequestId>, effects: Vec<Effect>) -> ViewInput {
         let state = &self.state;
         let ids = state.queued_prompts.iter().map(|p| p.request_id);
@@ -126,8 +131,6 @@ impl AgentSession {
             workspace_status: self.workspace_status.take(),
             auth_status: state.session.auth_status().cloned(),
             server_statuses: state.session.server_statuses().to_vec(),
-            commands: state.available_commands.clone(),
-            suggestions: state.prompt_suggestions.clone(),
             foreground: state.foreground.clone(),
             queued,
             effects,

@@ -1,26 +1,27 @@
 use super::{AgentSession, TurnEnd};
 use crate::elicitation::{Elicitation, PendingElicitation, form_fields, into_outcome};
-use crate::session_core::{CommandEntry, ForegroundOperation};
+use crate::session_core::{CommandEntry, Effect, ForegroundOperation, SuggestedPrompt, suggestion_label};
 use crate::session_model::SessionSetting;
 use agent_client_protocol::v2::schema::{
     self as acp, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction, ElicitationMode,
     RequestPermissionResponse, SessionUpdate,
 };
+use foxfire_acp::TurnOutcome;
 use foxfire_acp::aether::McpNotification;
 use foxfire_acp::aether::source_mcp_server_name;
 use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::TurnFinished;
 
 impl AgentSession {
     pub(super) fn on_event(&mut self, event: AcpEvent) {
         let current = self.is_current(&event);
         let source = event.session_id().map(ToString::to_string);
-        if let Some(TurnFinished { stop_reason }) = self.state.conversation.apply_event(&event) {
-            self.end_turn(match stop_reason {
-                Some(acp::StopReason::Cancelled) => TurnEnd::Cancelled,
-                _ => TurnEnd::Finished,
-            });
+        if let Some(turn) = self.state.conversation.apply_event(&event)
+            && !matches!(self.state.foreground, ForegroundOperation::ResumingSession { .. })
+        {
+            let outcome = turn.outcome();
+            self.effects.push(Effect::TurnEnded(outcome));
+            self.end_turn(if outcome == TurnOutcome::Cancelled { TurnEnd::Cancelled } else { TurnEnd::Finished });
         }
         match event {
             AcpEvent::SessionUpdate(notification) if current => self.on_session_update(&notification.update),
@@ -77,7 +78,13 @@ impl AgentSession {
                 self.state.available_commands = update.available_commands.iter().map(command_entry).collect();
             }
             SessionUpdate::PromptSuggestionsUpdate(update) => {
-                self.state.prompt_suggestions.clone_from(&update.suggestions);
+                self.suggested.clone_from(&update.suggestions);
+                let ids = self.next_suggestion..;
+                self.state.prompt_suggestions = ids
+                    .zip(&update.suggestions)
+                    .map(|(id, suggestion)| SuggestedPrompt { id, label: suggestion_label(suggestion) })
+                    .collect();
+                self.next_suggestion += update.suggestions.len() as u64;
             }
             SessionUpdate::ConfigOptionUpdate(update) => {
                 self.set_config_options(update.config_options.clone());

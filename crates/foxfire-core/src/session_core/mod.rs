@@ -9,9 +9,10 @@ use crate::composer::submission::Submission;
 use crate::elicitation::{Elicitation, ElicitationId, PendingElicitation};
 use crate::session_model::{SessionModel, SessionSetting, WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::v2::schema as acp;
+use foxfire_acp::TurnOutcome;
 use foxfire_acp::aether::WorkspaceEntry;
 use foxfire_acp::conversation::Conversation;
-use serde::{Deserialize, Serialize};
+pub use foxfire_acp::prompt::{CommandEntry, SuggestedPrompt};
 use std::mem;
 use std::path::PathBuf;
 
@@ -20,7 +21,7 @@ pub struct SessionState {
     session: SessionModel,
     conversation: Conversation,
     available_commands: Vec<CommandEntry>,
-    prompt_suggestions: Vec<acp::PromptSuggestion>,
+    prompt_suggestions: Vec<SuggestedPrompt>,
     foreground: ForegroundOperation,
     queued_prompts: Vec<QueuedPrompt>,
     questions: Vec<PendingElicitation>,
@@ -48,19 +49,11 @@ pub struct SessionCoreConfig {
     pub workspace_access: WorkspaceAccess,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-pub struct CommandEntry {
-    pub name: String,
-    pub description: String,
-    pub has_input: bool,
-    pub hint: Option<String>,
-    pub skill: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedPrompt {
     pub request_id: RequestId,
     pub origin: Option<RequestId>,
+    pub idempotency_key: acp::IdempotencyKey,
     pub submission: Submission,
 }
 
@@ -71,6 +64,13 @@ pub enum Effect {
     ElicitationRequested,
     ElicitationDismissed,
     TurnFinished,
+    /// The agent stopped working, even if it was cancelled, failed or has more prompts waiting.
+    TurnEnded(TurnOutcome),
+    /// The agent took a prompt, or never will.
+    PromptSettled {
+        idempotency_key: acp::IdempotencyKey,
+        accepted: bool,
+    },
     SessionChanged,
     SessionSettingsChanged(SessionSetting),
     GitReviewChanged,
@@ -128,7 +128,7 @@ impl SessionState {
         &self.available_commands
     }
 
-    pub fn prompt_suggestions(&self) -> &[acp::PromptSuggestion] {
+    pub fn prompt_suggestions(&self) -> &[SuggestedPrompt] {
         &self.prompt_suggestions
     }
 
@@ -191,7 +191,7 @@ impl ForegroundOperation {
     }
 }
 
-pub fn prompt_suggestion_text(suggestion: &acp::PromptSuggestion) -> String {
+fn suggestion_label(suggestion: &acp::PromptSuggestion) -> String {
     let parts = suggestion.prompt.iter().filter_map(|block| match block {
         acp::ContentBlock::Text(text) => Some(text.text.trim()),
         acp::ContentBlock::ResourceLink(link) => Some(link.name.as_str()),

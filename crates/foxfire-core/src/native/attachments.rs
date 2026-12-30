@@ -223,6 +223,15 @@ pub fn text_resource(text: String, uri: String, mime_type: impl Into<String>) ->
     )))
 }
 
+/// Names a file for an agent that shares this filesystem to open itself.
+pub fn workspace_file_link(path: &Path, name: String) -> Result<acp::ContentBlock, PrepareError> {
+    let uri = file_uri(path, &name)?;
+    let link = acp::ResourceLink::new(name, uri)
+        .mime_type(attachment_type(path).1)
+        .size(fs::metadata(path).ok().map(|file| file.len()));
+    Ok(acp::ContentBlock::ResourceLink(link))
+}
+
 /// Names a file that only the agent can read.
 fn agent_file_link(file: &PromptAttachment, access: WorkspaceAccess) -> Option<acp::ContentBlock> {
     (access == WorkspaceAccess::Remote && file.origin == AttachmentOrigin::Agent).then(|| {

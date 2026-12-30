@@ -21,7 +21,7 @@ use foxfire_core::composer::completion_token::Trigger;
 use foxfire_core::composer::prompt_history::PromptHistory;
 use foxfire_core::composer::prompt_search::PromptSearchStatus;
 use foxfire_core::composer::submission::Submission;
-use foxfire_core::session_core::{SessionView, prompt_suggestion_text};
+use foxfire_core::session_core::SessionView;
 use foxfire_core::session_model::WorkspaceAccess;
 use queued::queued_prompts;
 use rouge::core::{
@@ -164,8 +164,9 @@ impl Composer {
             memo(move || thread.with_core(|core| core.queued_prompts().to_vec()).filter(|prompts| !prompts.is_empty()));
         let suggestions = memo(move || {
             let drafting = !self.text.with(|text| text.trim().is_empty()) || running(thread.status());
-            let labels =
-                thread.with_core(|core| core.prompt_suggestions().iter().map(prompt_suggestion_text).collect());
+            let labels = thread.with_core(|core| {
+                core.prompt_suggestions().iter().map(|suggestion| suggestion.label.clone()).collect()
+            });
             labels.filter(|labels: &Vec<String>| !drafting && !labels.is_empty())
         });
         let completion = memo(move || self.completion());

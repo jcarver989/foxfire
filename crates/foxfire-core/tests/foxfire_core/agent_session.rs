@@ -4,6 +4,7 @@ use agent_client_protocol::v2::schema::{
     ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, ImageContent, NewSessionResponse,
     SessionConfigOption, SessionId, SessionUpdate, StopReason,
 };
+use foxfire_acp::TurnOutcome;
 use foxfire_acp::aether::{WorkspaceEntry, WorkspaceListResponse, WorkspaceMoveResponse, WorkspaceMoveTarget};
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{ConversationItem, NoticeLevel};
@@ -16,9 +17,7 @@ use foxfire_core::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{Elicitation, ElicitationAnswer};
 use foxfire_core::session_config_view::LocalConfigOption;
-use foxfire_core::session_core::{
-    AgentSession, Effect, ForegroundOperation, QueuedPrompt, SessionView, prompt_suggestion_text,
-};
+use foxfire_core::session_core::{AgentSession, Effect, ForegroundOperation, QueuedPrompt, SessionView};
 use foxfire_core::session_model::{SessionSetting, WorkspaceAccess, initial_workspace_status};
 use foxfire_core::testing::{SessionCoreConfigBuilder, TestWorkspace};
 use std::iter::from_fn;
@@ -173,14 +172,52 @@ fn skills_complete_like_commands_that_take_the_rest_of_the_prompt() {
 fn the_latest_prompt_suggestions_are_offered_and_one_is_sent_exactly_as_the_agent_wrote_it() {
     let mut core = core();
     receive(&mut core, suggestions(&["Run the tests", "Explain the diff"]));
+    let replaced: Vec<_> = core.prompt_suggestions().iter().map(|suggestion| suggestion.id).collect();
     receive(&mut core, suggestions(&["Commit the fix"]));
-    let offered: Vec<_> = core.prompt_suggestions().iter().map(prompt_suggestion_text).collect();
-    assert_eq!(offered, ["Commit the fix"], "each update replaces the list");
+    let [offered] = core.prompt_suggestions() else { panic!("each update replaces the list") };
+    let offered = offered.clone();
+    assert_eq!(offered.label, "Commit the fix");
 
-    core.send_suggestion(None, 0);
+    for id in replaced {
+        assert!(!core.send_suggestion(None, id, "stale".into()), "a replaced suggestion is never sent");
+    }
+    assert!(core.send_suggestion(None, offered.id, offered.label.as_str().into()));
 
     assert_eq!(sent_prompts(&mut core), [vec![ContentBlock::from("Commit the fix")]]);
     assert_eq!(texts_of(core.queued_prompts()), ["Commit the fix"]);
+}
+
+#[test]
+fn every_live_turn_reports_how_it_ended_and_a_replayed_one_reports_nothing() {
+    for (stop_reason, expected) in [
+        (StopReason::EndTurn, TurnOutcome::Completed),
+        (StopReason::Cancelled, TurnOutcome::Cancelled),
+        (StopReason::Refusal, TurnOutcome::Failed),
+    ] {
+        let mut core = core();
+        started_turn(&mut core, "work");
+        receive(&mut core, idle_notification("test-session", Some(stop_reason.clone())));
+        assert_eq!(outcomes(&mut core), [expected]);
+
+        core.resume_session(&SessionId::new("saved"), Path::new("/workspace"));
+        receive(&mut core, running_notification("saved"));
+        receive(&mut core, idle_notification("saved", Some(stop_reason)));
+        assert_eq!(outcomes(&mut core), []);
+    }
+}
+
+#[test]
+fn an_answered_prompt_settles_under_its_key() {
+    for (result, accepted) in [(Ok(()), true), (Err(PromptRejection::Cancelled), false)] {
+        let mut core = core();
+        let id = submit(&mut core, "first");
+        let key = core.queued_prompts()[0].idempotency_key.clone();
+        deliver(&mut core, answered(id, result));
+        assert!(core.take_effects().iter().any(|effect| matches!(
+            effect,
+            Effect::PromptSettled { idempotency_key, accepted: settled } if (idempotency_key, *settled) == (&key, accepted)
+        )));
+    }
 }
 
 #[test]
@@ -701,6 +738,16 @@ fn other_workspace() -> Vec<WorkspaceEntry> {
         WorkspaceEntry { path: "/workspace".into(), is_current: true },
         WorkspaceEntry { path: "/other".into(), is_current: false },
     ]
+}
+
+fn outcomes(core: &mut AgentSession) -> Vec<TurnOutcome> {
+    core.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            Effect::TurnEnded(outcome) => Some(outcome),
+            _ => None,
+        })
+        .collect()
 }
 
 fn answered(request_id: RequestId, result: Result<(), PromptRejection>) -> CommandResult {

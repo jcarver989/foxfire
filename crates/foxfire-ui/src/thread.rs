@@ -414,6 +414,8 @@ impl Thread {
             Effect::Reply(_, Reply::ArtifactLoaded(content)) => ThreadEvent::ArtifactLoaded(content),
             Effect::ConnectionClosed
             | Effect::ElicitationDismissed
+            | Effect::TurnEnded(_)
+            | Effect::PromptSettled { .. }
             | Effect::SessionChanged
             | Effect::SessionSettingsChanged(_)
             | Effect::WorkspaceFilesChanged

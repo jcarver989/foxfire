@@ -28,6 +28,7 @@ impl App {
             Effect::ElicitationRequested => self.show_elicitation(),
             Effect::ElicitationDismissed => self.close_elicitation(),
             Effect::TurnFinished => self.queue(HostCommand::RingBell),
+            Effect::TurnEnded(_) | Effect::PromptSettled { .. } => {}
             Effect::SessionChanged => self.return_to_conversation(),
             Effect::SessionSettingsChanged(setting) => {
                 if let Some(Overlay::Settings(overlay)) = self.overlay.as_mut() {

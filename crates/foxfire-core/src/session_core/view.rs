@@ -1,15 +1,14 @@
-use super::{CommandEntry, Effect, ForegroundOperation, QueuedPrompt, SessionState, SessionViewConfig};
+use super::{
+    CommandEntry, Effect, ForegroundOperation, QueuedPrompt, SessionState, SessionViewConfig, SuggestedPrompt,
+};
 use crate::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
 use crate::composer::file_listing::FileListing;
 use crate::composer::prompt_search::PromptSearchState;
 use crate::composer::submission::Submission;
 use crate::elicitation::{ElicitationAnswer, ElicitationId, PendingElicitation};
 use crate::session_model::{SessionSetting, WorkspaceAccess, WorkspaceStatus};
-use agent_client_protocol::v2::schema::{
-    AuthStatusResponse, PromptSuggestion, SessionId, SetSessionConfigOptionRequest,
-};
+use agent_client_protocol::v2::schema::{AuthStatusResponse, Meta, SessionId, SetSessionConfigOptionRequest};
 use clankerdiff_client::{ClientState, DiffReviewEvent};
-use clankerdiff_core::ReviewSubmission;
 use foxfire_acp::aether::{McpServerStatusEntry, PromptSearchParams, PromptSearchResponse, WorkspaceMoveTarget};
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
@@ -30,6 +29,7 @@ pub struct SessionView {
     workspace_files: Option<FileListing>,
     artifact_loads: Vec<(ArtifactId, Option<RequestId>)>,
     prompt_search: PromptSearchState,
+    prompt_meta: Option<Meta>,
     effects: Vec<Effect>,
 }
 
@@ -37,8 +37,10 @@ pub struct SessionView {
 #[derive(Debug, Clone)]
 pub enum Intent {
     Submit(Option<RequestId>, Submission),
-    Suggestion(Option<RequestId>, usize),
-    Review(Option<RequestId>, ReviewSubmission),
+    /// Sends the suggestion with this ID. The submission labels it, for a view to show or restore.
+    Suggestion(Option<RequestId>, u64, Submission),
+    /// Sends a review's formatted feedback as a prompt.
+    Review(Option<RequestId>, Submission),
     Answer(ElicitationId, ElicitationAnswer),
     Cancel,
     NewSession,
@@ -85,6 +87,9 @@ pub struct Projection {
     pub snapshot: Option<Conversation>,
     pub edits: Vec<ConversationPatch>,
     pub settings: Option<Vec<LocalConfigOption>>,
+    pub commands: Option<Vec<CommandEntry>>,
+    pub suggestions: Option<Vec<SuggestedPrompt>>,
+    pub queued: Option<Vec<QueuedPrompt>>,
     pub questions: Vec<PendingElicitation>,
     pub activity: Activity,
     pub effects: Vec<Effect>,
@@ -98,8 +103,6 @@ pub struct NativeUpdate {
     pub(super) workspace_status: Option<WorkspaceStatus>,
     pub(super) auth_status: Option<AuthStatusResponse>,
     pub(super) server_statuses: Vec<McpServerStatusEntry>,
-    pub(super) commands: Vec<CommandEntry>,
-    pub(super) suggestions: Vec<PromptSuggestion>,
     pub(super) foreground: ForegroundOperation,
     pub(super) queued: Option<Vec<QueuedPrompt>>,
     pub(super) effects: Vec<Effect>,
@@ -129,6 +132,7 @@ impl SessionView {
             workspace_files: None,
             artifact_loads: Vec::new(),
             prompt_search: PromptSearchState::default(),
+            prompt_meta: None,
             effects: Vec::new(),
         }
     }
@@ -146,6 +150,11 @@ impl SessionView {
 
     pub fn prompt_search(&self) -> &PromptSearchState {
         &self.prompt_search
+    }
+
+    /// Metadata for every prompt this view sends that has none of its own, such as who wrote it.
+    pub fn set_prompt_meta(&mut self, meta: Option<Meta>) {
+        self.prompt_meta = meta;
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
@@ -201,6 +210,7 @@ impl SessionView {
 
     pub fn submit(&mut self, origin: Option<RequestId>, submission: Submission) {
         if self.state.foreground.is_idle() {
+            let submission = self.with_meta(submission);
             self.dispatch(Intent::Submit(origin, submission));
         } else {
             self.effects.push(Effect::Reply(origin, Reply::SubmissionRestored(submission)));
@@ -208,7 +218,10 @@ impl SessionView {
     }
 
     pub fn send_suggestion(&mut self, origin: Option<RequestId>, index: usize) {
-        self.dispatch(Intent::Suggestion(origin, index));
+        if let Some(SuggestedPrompt { id, label }) = self.state.prompt_suggestions.get(index) {
+            let (id, submission) = (*id, self.with_meta(label.as_str().into()));
+            self.dispatch(Intent::Suggestion(origin, id, submission));
+        }
     }
 
     pub fn search_prompts(&mut self, query: &str) {
@@ -323,6 +336,7 @@ impl SessionView {
     pub fn send_review_event(&mut self, origin: Option<RequestId>, event: DiffReviewEvent) {
         if let DiffReviewEvent::SubmitReview(submission) = event {
             if self.state.foreground.is_idle() {
+                let submission = self.with_meta(submission.formatted.as_str().into());
                 self.dispatch(Intent::Review(origin, submission));
             } else {
                 self.notify("Cannot submit review while a prompt or session transition is in progress");
@@ -367,6 +381,10 @@ impl SessionView {
         refusal.is_none()
     }
 
+    fn with_meta(&self, submission: Submission) -> Submission {
+        Submission { meta: submission.meta.or_else(|| self.prompt_meta.clone()), ..submission }
+    }
+
     fn dispatch(&mut self, intent: Intent) {
         self.effects.push(Effect::Dispatch(intent));
     }
@@ -390,8 +408,6 @@ impl SessionView {
             state.session.set_auth_status(status);
         }
         state.session.update_server_statuses(update.server_statuses);
-        state.available_commands = update.commands;
-        state.prompt_suggestions = update.suggestions;
         state.foreground = update.foreground;
         if let Some(queue) = update.queued {
             state.queued_prompts = queue;
@@ -408,12 +424,23 @@ impl SessionView {
         }
         if let Some(error) = update.unavailable {
             self.state.conversation.cancel_pending();
+            self.state.queued_prompts.clear();
             self.report_error(&format!("Agent unavailable: {error}"));
         } else {
             self.state.conversation.set_activity(update.activity);
         }
         if let Some(settings) = update.settings {
             self.state.session.set_config_options(settings);
+        }
+        let state = &mut self.state;
+        if let Some(commands) = update.commands {
+            state.available_commands = commands;
+        }
+        if let Some(suggestions) = update.suggestions {
+            state.prompt_suggestions = suggestions;
+        }
+        if let Some(queued) = update.queued {
+            state.queued_prompts = queued;
         }
         let turn_finished = update.effects.iter().any(|effect| matches!(effect, Effect::TurnFinished));
         self.effects.extend(update.effects);
