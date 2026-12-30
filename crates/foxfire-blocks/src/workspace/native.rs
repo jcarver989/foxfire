@@ -8,9 +8,9 @@ use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 use super::{Workspace, WorkspaceError, WorkspaceState};
-use crate::{diff, file_tree};
+use crate::{diff, file_tree, review};
 
-/// Grant one directory to all three block types. Git is optional.
+/// Build the workspace catalog for one granted directory. Git is optional.
 pub async fn builder(root: &Path) -> io::Result<RuntimeBuilder> {
     let root = tokio::fs::canonicalize(root).await?;
     let path = root.clone();
@@ -22,7 +22,8 @@ pub async fn builder(root: &Path) -> io::Result<RuntimeBuilder> {
     Ok(Runtime::builder()
         .register(workspace)
         .register(file_tree::definition(fs))
-        .register(diff::definition(repository)))
+        .register(diff::definition(repository))
+        .register(review::definition()))
 }
 
 struct WorkspaceActor {
