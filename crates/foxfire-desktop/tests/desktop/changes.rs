@@ -1,11 +1,17 @@
-use crate::support::{Edges, choose, files_mode, replying, serve_diff, texts, write_agents_file};
+use crate::support::{
+    Edges, choose, define_agent, files_mode, replying, serve_diff, serve_websocket, texts, write_agents_file,
+};
+use clankerdiff_client::ConnectionState;
 use clankerdiff_core::{DiffScope, FileStatus, FilesMode, StageState};
 use foxfire_core::testing::FakeGit;
 use foxfire_core::testing::TestWorkspace;
+use foxfire_desktop::target::ProcessTransport;
 use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
-use foxfire_desktop::threads::Thread;
+use foxfire_desktop::threads::{Thread, ThreadStatus};
 use rouge::core::testing::TestError;
 use serde_json::json;
+use std::io;
+use tokio::runtime::Runtime;
 
 #[test]
 fn a_local_review_reaches_the_embedded_agent_once_without_a_diff_endpoint() -> Result<(), TestError> {
@@ -19,6 +25,27 @@ fn a_local_review_reaches_the_embedded_agent_once_without_a_diff_endpoint() -> R
     assert_review_sent(&mut harness, thread, "rename this");
     assert_eq!(texts(thread).iter().filter(|text| text.contains("rename this")).count(), 1);
     Ok(())
+}
+
+#[test]
+fn a_websocket_agent_reviews_the_local_repository() -> Result<(), io::Error> {
+    let repo = TestWorkspace::new().git_init().file("changed.rs", "fn changed() {}\n");
+    let runtime = Runtime::new()?;
+    let server = runtime.block_on(serve_websocket(replying("local", "reply")));
+    let agent = define_agent(repo.root(), "agent", &json!({ "type": "websocket", "url": server.url }));
+    let mut harness = DesktopHarnessBuilder::default().transport(ProcessTransport).build();
+    let thread = harness.threads().new_thread(repo.root().to_owned(), agent);
+
+    harness.wait_for(|| {
+        if matches!(thread.status(), ThreadStatus::Errored | ThreadStatus::Disconnected) {
+            return Some(Err(io::Error::other("WebSocket agent disconnected before review")));
+        }
+        let review = thread.review()?;
+        if let ConnectionState::Failed(error) = &review.connection {
+            return Some(Err(io::Error::other(error.to_string())));
+        }
+        review.snapshot.as_ref().map(|_| Ok(()))
+    })
 }
 
 #[test]

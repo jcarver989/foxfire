@@ -60,6 +60,7 @@ pub struct DesktopHarnessBuilder {
     remotes: Vec<RemoteSpec>,
     now: DateTime<Utc>,
     cli_agent: Option<CommandLine>,
+    transport: Option<Arc<dyn Transport>>,
     settings_file: Option<PathBuf>,
     platform: FakePlatform,
     motion: MotionScale,
@@ -137,6 +138,7 @@ impl Default for DesktopHarnessBuilder {
             remotes: Vec::new(),
             now: parse_time(DEFAULT_NOW),
             cli_agent: Some(CommandLine::new(TEST_AGENT)),
+            transport: None,
             settings_file: None,
             platform: FakePlatform::default(),
             motion: MotionScale::None,
@@ -222,6 +224,12 @@ impl DesktopHarnessBuilder {
         self
     }
 
+    /// Use a real transport for integration tests instead of scripted agents.
+    pub fn transport(mut self, transport: impl Transport + 'static) -> Self {
+        self.transport = Some(Arc::new(transport));
+        self
+    }
+
     /// Starts with only the agents of the user's and projects' files.
     pub fn without_cli_agent(mut self) -> Self {
         self.cli_agent = None;
@@ -275,8 +283,9 @@ impl DesktopHarnessBuilder {
         });
         let platform = self.platform;
         let remotes = Arc::new(self.connector.remotes().clone());
+        let transport = self.transport.unwrap_or_else(|| Arc::new(self.connector.clone()));
         let config = DesktopConfig {
-            connector: Arc::new(AgentConnector::new(remotes.clone(), Arc::new(self.connector.clone()))),
+            connector: Arc::new(AgentConnector::new(remotes.clone(), transport)),
             clock: Arc::new(FakeClock(self.now)),
             agents: Agents::new(self.cli_agent, Some(settings.clone())),
             remotes,
