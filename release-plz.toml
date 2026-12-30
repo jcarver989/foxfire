@@ -119,3 +119,15 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/jcarver989/foxfire/rele
 
 {{ changelog }}
 '''
+
+[[package]]
+name = "foxfire-runtime-macros"
+release = true
+publish = true
+git_tag_enable = false
+
+[[package]]
+name = "foxfire-runtime"
+release = true
+publish = true
+git_tag_enable = false

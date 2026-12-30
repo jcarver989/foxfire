@@ -84,6 +84,8 @@ This is also an internal preview. On a real device, verify keyboard composition,
 ## Crates
 
 - `foxfire-acp`: ACP transport, client utilities, conversation reduction, and optional Aether protocol extensions.
+- `foxfire-runtime`: portable block contracts and typed clients, with an embedded Tokio host. See the [authoring example](crates/foxfire-runtime/src/lib.rs).
+- `foxfire-runtime-macros`: `#[block]`, `#[block_impl]`, and `BlockEvent`, re-exported by `foxfire_runtime::prelude`.
 - `foxfire-core`: UI-independent session and runtime logic.
 - `foxfire`: the terminal client binary (`cargo install foxfire`).
 - `foxfire-tui`: embeddable terminal UI.
