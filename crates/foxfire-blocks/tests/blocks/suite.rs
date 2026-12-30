@@ -26,7 +26,6 @@ use foxfire_blocks::session::{BlockSession, SessionLease};
 use foxfire_blocks::workspace::WorkspaceError;
 use foxfire_blocks::{CodeReview, wait_for_document, workspace};
 use foxfire_core::command::CommandResult;
-use foxfire_core::runtime::SessionDriver;
 use foxfire_core::session_core::{Input, SessionCore};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_core::testing::TestWorkspace;
@@ -133,7 +132,7 @@ struct SessionView {
 impl SessionView {
     async fn open(client: &Client, lease: Option<SessionLease>) -> TestResult<Self> {
         let (config, mut session) = BlockSession::open(client.clone(), lease).await?;
-        assert_eq!(config.workspace_access, WorkspaceAccess::Remote);
+        assert_eq!(config.model.workspace_access(), WorkspaceAccess::Remote);
         let mut core = SessionCore::new(config);
         core.on_input(session.try_next().ok_or(TestError::Ended)?);
         Ok(Self { session, core })

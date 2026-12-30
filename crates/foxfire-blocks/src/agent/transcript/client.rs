@@ -1,5 +1,9 @@
 use foxfire_acp::conversation::Conversation;
 use foxfire_runtime::{BlockHandle, CallError, Events, RuntimeError, WatchError};
+#[cfg(not(target_arch = "wasm32"))]
+use futures::future::BoxFuture;
+#[cfg(target_arch = "wasm32")]
+use futures::future::LocalBoxFuture as BoxFuture;
 use futures::{FutureExt, StreamExt};
 use thiserror::Error;
 
@@ -24,6 +28,7 @@ pub struct TranscriptSync {
     agent: BlockHandle<Agent>,
     view: Conversation,
     events: Option<Events<TranscriptDelta>>,
+    recovery: Option<BoxFuture<'static, Result<Self, TranscriptSyncError>>>,
     reads: usize,
 }
 
@@ -65,7 +70,9 @@ impl TranscriptSync {
             let Ok(mut view) = Conversation::try_from(patch) else { continue 'retry };
             for _ in 0..=256 {
                 match events.next().now_or_never() {
-                    None => return Ok(Self { agent: agent.clone(), view, events: Some(events), reads }),
+                    None => {
+                        return Ok(Self { agent: agent.clone(), view, events: Some(events), recovery: None, reads });
+                    }
                     Some(Some(Ok(event))) => {
                         if !event.data.apply(&mut view) {
                             continue 'retry;
@@ -88,6 +95,7 @@ impl TranscriptSync {
         &self.view
     }
 
+    #[cfg(feature = "session")]
     pub(crate) fn into_conversation(self) -> Conversation {
         self.view
     }
@@ -107,7 +115,13 @@ impl TranscriptSync {
         }
         // Keep recovery pending even if cancelled while fetching.
         self.events = None;
-        let mut fresh = Self::attach(&self.agent).await?;
+        let recovery = self.recovery.get_or_insert_with(|| {
+            let agent = self.agent.clone();
+            Box::pin(async move { Self::attach(&agent).await })
+        });
+        let result = recovery.await;
+        self.recovery = None;
+        let mut fresh = result?;
         fresh.reads += self.reads;
         *self = fresh;
         Ok(())

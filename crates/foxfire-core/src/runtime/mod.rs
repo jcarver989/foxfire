@@ -17,7 +17,6 @@ use crate::connection::Session;
 use crate::session_core::{Effect, Input, SessionCore};
 use agent::Requests;
 use agent_client_protocol::{RawJsonRpcId, RequestCancellation};
-use clankerdiff_client::MaybeSend;
 use foxfire_acp::client::{AcpClientHandle, AcpEvent};
 use foxfire_artifacts::client::ArtifactLoader;
 use futures::StreamExt;
@@ -79,39 +78,10 @@ impl LiveSession {
             .collect()
     }
 
-    pub async fn shutdown(self) {
+    pub async fn shutdown(mut self) {
+        // Unanswered requests must send cancellation before disconnecting their transport.
+        drop(self.core);
         self.runtime.shutdown().await;
-    }
-}
-
-/// The application event loop drives its session without owning its execution resources.
-pub trait SessionDriver: MaybeSend {
-    fn dispatch(&mut self, command: Command);
-    fn next(&mut self) -> impl Future<Output = Input> + MaybeSend;
-    fn try_next(&mut self) -> Option<Input>;
-    fn set_review_override(&mut self, source: Option<ReviewOverride>);
-    fn shutdown(self) -> impl Future<Output = ()> + MaybeSend;
-}
-
-impl SessionDriver for SessionRuntime {
-    fn set_review_override(&mut self, source: Option<ReviewOverride>) {
-        SessionRuntime::set_review_override(self, source);
-    }
-
-    fn dispatch(&mut self, command: Command) {
-        SessionRuntime::dispatch(self, command);
-    }
-
-    async fn next(&mut self) -> Input {
-        SessionRuntime::next(self).await
-    }
-
-    fn try_next(&mut self) -> Option<Input> {
-        self.try_next_event().map(Input::Event)
-    }
-
-    async fn shutdown(mut self) {
-        SessionRuntime::shutdown(&mut self).await;
     }
 }
 

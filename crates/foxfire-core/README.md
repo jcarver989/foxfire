@@ -6,7 +6,7 @@ The UI-agnostic core of the Foxfire [Agent Client Protocol](https://agentclientp
 
 - **`connection::Connection`** / **`connection::Session`**: connect to an ACP agent and open a session
 - **`session_core::SessionCore`**: a session's state (conversation, queued prompts, elicitations, git review). It reduces agent events and user commands into `Effect`s for the host to act on
-- **`runtime::SessionDriver`**: the event-loop interface shared by the embedded desktop and terminal hosts and the remote session runtime
+- **`session_core::SessionViewConfig`**: the initial session model and identity for an application view, without an ACP handshake
 - **`runtime::SessionRuntime`**: runs the commands a `SessionCore` dispatches against the agent and returns their results as `Input`
 - **`composer`**: attachments, `@` file completion, prompt history, and prompt search
 - **`elicitation`**: permission requests and form elicitations

@@ -5,7 +5,8 @@ use super::{
 };
 use agent_client_protocol::v2::schema::{
     ContentBlock, EmbeddedResourceResource, PromptRequest, RequestPermissionOutcome, RequestPermissionResponse,
-    SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification, UsageUpdate,
+    SessionConfigOptionCategory, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification,
+    UsageUpdate,
 };
 use foxfire_acp::conversation::{ConversationContent, ConversationItem, ToolStatus};
 use foxfire_acp::testing::{FakeAgentRequests, plan_notification, running_state, spawned, thought_chunk, tool_call};
@@ -16,11 +17,60 @@ use foxfire_blocks::workspace::{Workspace, WorkspaceConfig};
 use foxfire_core::command::{Command, CommandResult, GitReviewCommand, Reply, ReviewSource};
 use foxfire_core::composer::{attachment::PromptAttachment, submission::Submission};
 use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
-use foxfire_core::runtime::SessionDriver;
+use foxfire_core::session_config_view::LocalConfigView;
 use foxfire_core::session_core::{Effect, Input, SessionCore, ViewAction};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::{Block, BlockId, BlockKey, Client, RuntimeError};
-use tokio::sync::oneshot;
+use foxfire_runtime::{FrameTransport, Grants, Remote, RpcServer};
+use futures::StreamExt;
+use std::future::ready;
+use std::time::Duration;
+use tokio::sync::{oneshot, watch};
+
+#[tokio::test]
+async fn setting_categories_survive_attach_and_changes() -> TestResult {
+    let fixture = AgentFixture::open().await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    let current = |core: &SessionCore| {
+        LocalConfigView::new(core.session().config_options()).current_display_name(&SessionConfigOptionCategory::Model)
+    };
+    assert_eq!(current(&view.core).as_deref(), Some("Base"));
+    fixture.attach().await?.configure("model".into(), SettingValue::Selection("fast".into())).await?;
+    view.until(|core| current(core).as_deref() == Some("Fast")).await;
+    view.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
+
+#[tokio::test]
+async fn questions_do_not_wait_for_transcript_delivery() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let server = RpcServer::new(&fixture.host, Duration::ZERO);
+    let (client, transport) = FrameTransport::pair();
+    let (policy, grants) = watch::channel(Grants::all());
+    tokio::spawn(async move {
+        server.serve(transport, "delayed".into(), grants).await;
+        drop(policy);
+    });
+    let incoming = client.incoming.filter(|frame| ready(!frame.as_ref().is_ok_and(|s| s.contains("block.event"))));
+    let remote = Remote::connect_once(FrameTransport::new(incoming, client.outgoing)).await?;
+    let mut view = SessionView::open(&remote.client(), None).await?;
+    let agent = fixture.start("work").await?;
+    let mut state = agent.watch().await?;
+    let _answer = fixture.requests.turns.ask(permission("root"));
+    wait(&mut state, |s| !s.pending.is_empty()).await?;
+    view.core.list_sessions();
+    view.dispatch();
+    loop {
+        view.next().await;
+        if view.core.take_effects().iter().any(|effect| matches!(effect, Effect::Reply(_, Reply::SessionsListed(_)))) {
+            break;
+        }
+    }
+    assert_eq!(view.core.conversation().items(), []);
+    assert!(view.core.elicitation().is_some());
+    view.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
 
 #[tokio::test]
 async fn local_notices_keep_their_slots_across_edits_and_clear_on_session_switch() -> TestResult {

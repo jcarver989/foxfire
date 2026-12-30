@@ -1,10 +1,10 @@
-use super::{BlockSession, Outcome, ReviewDriver, Updates};
-use crate::agent::AgentHost;
+use super::{AgentUpdates, BlockSession, Outcome, ReviewDriver, Updates};
+use crate::agent::{AgentHost, TranscriptSyncError};
 use crate::workspace;
-use foxfire_core::command::{AgentCommand, Command};
+use foxfire_core::command::{AgentCommand, Command, RequestId};
 use foxfire_core::connection::Session;
 use foxfire_core::runtime::ReviewOverride;
-use foxfire_core::session_core::{Effect, Input, ProjectionCursor, SessionCore, SessionCoreConfig, ViewAction};
+use foxfire_core::session_core::{Effect, Input, SessionCore, SessionViewConfig, ViewAction};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_runtime::{Runtime, RuntimeError};
 use futures::future::BoxFuture;
@@ -18,22 +18,24 @@ pub enum EmbeddedError {
     Workspace(#[from] io::Error),
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
+    #[error(transparent)]
+    Transcript(#[from] TranscriptSyncError),
 }
 
-/// Keep at most one patch in flight, accumulating effects until the view catches up.
+/// Keep at most one native metadata update in flight, accumulating effects until the view catches up.
 pub(crate) struct Publisher {
     pub commands: mpsc::Receiver<Extension>,
     pub replies: mpsc::UnboundedSender<Input>,
     pub updates: mpsc::Sender<Input>,
     pub effects: Vec<Effect>,
     pub dirty: bool,
-    previous: ProjectionCursor,
+    previous: Vec<RequestId>,
 }
 
 impl Publisher {
     pub(crate) fn publish(&mut self, core: &SessionCore) {
         if let Ok(permit) = self.updates.try_reserve() {
-            permit.send(core.project(&mut self.previous, mem::take(&mut self.effects)));
+            permit.send(core.native_update(&mut self.previous, mem::take(&mut self.effects)));
             self.dirty = false;
         } else {
             self.dirty = true;
@@ -78,6 +80,7 @@ impl Embedded {
                 | AgentCommand::FetchAuthStatus
                 | AgentCommand::SearchPrompts(_)
                 | AgentCommand::SessionPreview { .. }
+                | AgentCommand::ResumeSession { .. }
                 | AgentCommand::ListWorkspaces { .. }
                 | AgentCommand::MoveWorkspace { .. },
             ) => true,
@@ -100,7 +103,7 @@ impl Embedded {
 
 impl BlockSession {
     /// Adopt an authenticated agent and its queued resume history without a loopback connection.
-    pub async fn embed(session: Session) -> Result<(SessionCoreConfig, Self), EmbeddedError> {
+    pub async fn embed(session: Session) -> Result<(SessionViewConfig, Self), EmbeddedError> {
         let cwd = session.working_dir().to_owned();
         let mounted = session.workspace_access() == WorkspaceAccess::Local && tokio::fs::try_exists(&cwd).await?;
         let builder = if mounted { workspace::builder(&cwd).await? } else { workspace::catalog(cwd, None) };
@@ -113,16 +116,23 @@ impl BlockSession {
             updates: send,
             effects: Vec::new(),
             dirty: false,
-            previous: ProjectionCursor::default(),
+            previous: Vec::new(),
         };
         let (runtime, agent, mut config) = AgentHost::embed(builder, session, publisher).await?;
         let client = runtime.client();
         let workspace = workspace::ensure(&client).await?;
         let status = workspace.watch().await?;
         config.workspace_status = super::summary(&status.current().state);
+        let config = SessionViewConfig::from(config);
         let review = ReviewDriver::new(client.clone());
-        let updates = Updates::Embedded(Embedded { runtime, updates, replies, extensions, source: None });
-        let driver = Self::new(client, workspace, status, &config, Some(agent), updates, review);
+        let local = Embedded { runtime, updates, replies, extensions, source: None };
+        let conversation = AgentUpdates::subscribe(&agent).await?;
+        let mut updates = Updates::new(Some(conversation), &config);
+        updates.local = Some(local);
+        let mut driver = Self::new(client, workspace, status, &config, Some(agent), updates, review);
+        if mounted {
+            driver.start_file_listing();
+        }
         Ok((config, driver))
     }
 }
