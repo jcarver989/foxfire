@@ -108,16 +108,26 @@ impl ArtifactLoader {
     }
 }
 
+/// Fetch a single version without a cache and verify it against its content digest.
+pub async fn fetch(
+    handle: &AcpClientHandle,
+    session_id: SessionId,
+    id: ArtifactId,
+) -> Result<ArtifactContent, LoadError> {
+    let ArtifactFetchResponse { content } = handle.request(ArtifactFetchParams { session_id, id }).await?;
+    if content.id() != id {
+        return Err(LoadError::Mismatch(id));
+    }
+    Ok(content)
+}
+
 impl<T: ArtifactStore> ReadThrough<T> {
     async fn load(&mut self, session_id: SessionId, id: ArtifactId) -> Result<ArtifactContent, LoadError> {
         match self.store.get(&id).await {
             Err(StoreError::Missing(_)) => {}
             kept => return Ok(kept?),
         }
-        let ArtifactFetchResponse { content } = self.handle.request(ArtifactFetchParams { session_id, id }).await?;
-        if content.id() != id {
-            return Err(LoadError::Mismatch(id));
-        }
+        let content = fetch(&self.handle, session_id, id).await?;
         self.store.put(content.clone()).await?;
         Ok(content)
     }

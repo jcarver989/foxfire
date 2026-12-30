@@ -98,28 +98,25 @@ impl Conversation {
         }
     }
 
+    /// Positions changed since a revision of this generation, in conversation order.
+    pub fn changed_indices(&self, after: Revision) -> Vec<usize> {
+        let mut indices: Vec<_> = self
+            .revisions
+            .range((Excluded((after, ConversationItemId(u64::MAX))), Unbounded))
+            .map(|(_, id)| {
+                self.items.binary_search_by_key(id, ConversationItem::id).expect("indexed conversation item")
+            })
+            .collect();
+        indices.sort_unstable();
+        indices
+    }
+
     pub fn patch_since(&self, previous: Option<(ConversationId, Revision)>) -> ConversationPatch {
-        let after = previous.filter(|(id, _)| *id == self.id).map(|(_, revision)| revision);
-        let items = match after {
-            Some(after) => {
-                let mut changed: Vec<_> = self
-                    .revisions
-                    .range((Excluded((after, ConversationItemId(u64::MAX))), Unbounded))
-                    .map(|(_, id)| *id)
-                    .collect();
-                changed.sort_unstable();
-                changed
-                    .into_iter()
-                    .map(|id| {
-                        let index = self
-                            .items
-                            .binary_search_by_key(&id, ConversationItem::id)
-                            .expect("indexed conversation item");
-                        self.items[index].clone()
-                    })
-                    .collect()
+        let items = match previous {
+            Some((id, after)) if id == self.id => {
+                self.changed_indices(after).into_iter().map(|i| self.items[i].clone()).collect()
             }
-            None => self.items.clone(),
+            _ => self.items.clone(),
         };
         ConversationPatch {
             session_id: self.session_id.clone(),
@@ -399,7 +396,8 @@ impl Conversation {
         self.work.is_idle() && self.tool_position(|tool_call| !tool_call.is_settled()).is_none()
     }
 
-    fn artifacts(&self) -> impl Iterator<Item = &Artifact> {
+    /// Artifacts referenced by this conversation, excluding other sessions.
+    pub fn artifacts(&self) -> impl Iterator<Item = &Artifact> {
         self.items
             .iter()
             .filter_map(|item| match &item.content {
