@@ -4,4 +4,4 @@
 if [ -e /run/foxfire-exporting ]; then
     exec tail -f /dev/null
 fi
-exec foxfire-relay -- aether acp
+exec foxfire-relay serve --listen 0.0.0.0:7777 --cwd /workspace -- aether acp

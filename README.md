@@ -23,6 +23,8 @@ cargo run -p foxfire-desktop -- --agent "my-agent"
 
 The terminal binary is `foxfire`; the desktop binary is `foxfire-desktop`. The default terminal agent command is `aether acp`, which requires Aether on `PATH`. Foxfire is an ACP client, not an agent server.
 
+Local stdio agents run in an embedded workspace, without a relay or a listening socket. Open the repository root to review and submit Git changes from **Files** on desktop or **Ctrl+G** in the terminal. Each conversation owns its agent, and each open review has its own file selection and comparison base. Remote clients use one `/blocks/v1` connection for the conversation and private review views. Upgrade the apps, relay, and Docker image together; ACP WebSocket relay endpoints are not supported.
+
 To measure desktop Cloud thread startup, run `RUST_LOG=warn,foxfire_startup=debug cargo run -p foxfire-desktop` and open a new thread. The logs split out launch, endpoint resolution, WebSocket upgrade, ACP initialization, session opening, and composer readiness. The endpoint timing includes any waits inside the configured command, such as a CLI readiness probe.
 
 ## Browser
@@ -39,10 +41,10 @@ miniserve --interfaces 127.0.0.1 --port 8000 --index index.html target/foxfire-w
 Start a relay in the workspace you want the agent to use (replace `aether acp` with your agent's command):
 
 ```sh
-cargo run -p foxfire-relay -- -- aether acp
+cargo run -p foxfire-relay -- serve --allow-origin http://localhost:8000 -- aether acp
 ```
 
-Open <http://localhost:8000/?relay=ws://127.0.0.1:7777> and select the relay's thread. The relay owns the session: navigating back to Threads keeps your draft, and closing the page does not end the agent. There are no provisioning or stop controls for a relay. Use `wss://` when serving the page over HTTPS.
+Open <http://localhost:8000/?runtime=ws://127.0.0.1:7777/blocks/v1> and select the relay's thread. The relay owns the session: navigating back to Threads keeps your draft, and closing the page does not end the agent. There are no provisioning or stop controls for a relay. Use `wss://` when serving the page over HTTPS.
 
 To supply a different backend, implement `foxfire_ui::backend::HostedBackend` and pass it to `foxfire_web::web_view(backend, platform, storage)`. The third argument is a Rouge `Storage` implementation for appearance preferences. Desktop supplies a session-opening function backed by its existing agent connector; its local and Cloud configuration are unchanged.
 
@@ -55,7 +57,7 @@ cargo rouge run ios
 ROUGE_IOS_DEVICE="iPhone 17 Pro" cargo rouge run ios  # optionally choose by name or UDID
 ```
 
-Start the local relay as above. The simulator connects to `ws://127.0.0.1:7777` when you select its thread. To target a different relay, set `FOXFIRE_RELAY_URL` when building the app. No Apple account or signing credentials are needed for Simulator.
+Start the local relay as above. The simulator connects to `ws://127.0.0.1:7777/blocks/v1` when you select its thread. To target a different relay, set `FOXFIRE_RUNTIME` when building the app. No Apple account or signing credentials are needed for Simulator.
 
 This is an internal preview. Before distributing it, verify keyboard composition and Send visibility on a real iPhone and confirm that the Threads and conversation flows work with VoiceOver.
 
@@ -77,7 +79,7 @@ cargo rouge run android
 ROUGE_ANDROID_DEVICE=Medium_Phone_API_37.0 cargo rouge run android  # optionally choose an AVD or adb serial
 ```
 
-The emulator connects to the development machine's relay at `ws://10.0.2.2:7777`. For a USB-connected phone, run `adb reverse tcp:7777 tcp:7777` and build with `FOXFIRE_RELAY_URL=ws://127.0.0.1:7777 cargo rouge run android`.
+The emulator connects to the development machine's relay at `ws://10.0.2.2:7777/blocks/v1`. For a USB-connected phone, run `adb reverse tcp:7777 tcp:7777` and build with `FOXFIRE_RUNTIME=ws://127.0.0.1:7777/blocks/v1 cargo rouge run android`.
 
 This is also an internal preview. On a real device, verify keyboard composition, **Send** visibility, and the Threads and conversation flows with TalkBack. `cargo rouge build android` builds the release bundle for Google Play; see [PUBLISHING.md](PUBLISHING.md).
 
@@ -92,9 +94,9 @@ This is also an internal preview. On a real device, verify keyboard composition,
 - `foxfire-desktop`: native desktop client.
 - `foxfire-ui`: brand-neutral Rouge views and headless controllers for a host to build an agent app from, and the session backend contract.
 - `foxfire-shell`: Foxfire's shell, workspace, and relay connection shared by its apps.
-- `foxfire-web`: browser host for a relay's live session with `?relay=ws://…`.
+- `foxfire-web`: browser host for a relay's live session with `?runtime=ws://…`.
 - `foxfire-mobile`: iOS and Android hosts for a live relay session.
-- `foxfire-relay`: serves a stdio ACP agent, or a [workspace without an agent](crates/foxfire-relay/README.md#workspace-blocks-without-an-agent) for the [`foxfire api` and `foxfire block` commands](crates/foxfire/README.md#remote-blocks).
+- `foxfire-relay`: hosts workspace blocks with a shared agent, or a [workspace without an agent](crates/foxfire-relay/README.md#workspace-blocks-without-an-agent) for the [`foxfire api` and `foxfire block` commands](crates/foxfire/README.md#remote-blocks).
 - `foxfire-docker`: runs desktop Cloud threads in isolated, warm-built containers on a local Docker engine. See [its setup guide](crates/foxfire-docker/README.md).
 
 ## Configuration

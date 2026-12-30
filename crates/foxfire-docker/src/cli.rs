@@ -45,7 +45,7 @@ pub enum Command {
         #[command(flatten)]
         target: Target,
     },
-    /// Print the WebSocket address of a running instance's relay
+    /// Validate the runtime and agent with foxfire-relay on PATH, then print `{"url": …, "headers": {}}`
     Endpoint {
         #[command(flatten)]
         target: Target,

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
 # A small stand-in for the real image: the same entrypoint and workspace
-# layout, with a relay that only idles and no Cargo build.
+# layout, with a relay that records its arguments and no Cargo build.
 
 FROM alpine:3.22
 RUN apk add --no-cache git \
@@ -10,6 +10,9 @@ RUN apk add --no-cache git \
 COPY --chmod=755 entrypoint.sh /usr/local/bin/foxfire-entrypoint
 COPY --chmod=755 <<'RELAY' /usr/local/bin/foxfire-relay
 #!/bin/sh
+set -eu
+printf '%s\n' "$*" > /tmp/relay-args.tmp
+mv /tmp/relay-args.tmp /tmp/relay-args
 exec tail -f /dev/null
 RELAY
 USER dev

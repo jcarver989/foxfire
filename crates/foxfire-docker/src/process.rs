@@ -17,6 +17,14 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, Error> {
     capture(command, "git", args)
 }
 
+/// Checks the published address from the same network as the desktop.
+pub(crate) fn validate_runtime(url: &str) -> Result<(), Error> {
+    let args = ["validate", url, "--require-agent"];
+    let mut command = Command::new("foxfire-relay");
+    command.args(args);
+    capture(command, "foxfire-relay", &args).map(drop)
+}
+
 /// Runs Docker and returns its standard output, trimmed.
 pub(crate) fn docker(args: &[&str]) -> Result<String, Error> {
     let mut command = Command::new("docker");

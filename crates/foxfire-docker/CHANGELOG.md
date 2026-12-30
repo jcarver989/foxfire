@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Rebuild warm images and replace `acp.websocket` with `runtime` in remotes. The endpoint command now requires a matching host `foxfire-relay` to validate runtime and agent readiness.
+
 ## [0.1.12](https://github.com/jcarver989/foxfire/compare/foxfire-docker-v0.1.11...foxfire-docker-v0.1.12) - 2026-12-23
 
 ### Other

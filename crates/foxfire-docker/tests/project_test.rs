@@ -1,7 +1,10 @@
 use clankerdiff_git::testing::{RepoFixture, RepoFixtureBuilder};
 use foxfire_docker::error::Error;
 use foxfire_docker::project::{Instance, InstanceState, Project, TASK_BRANCH};
+use std::env;
+use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use uuid::Uuid;
@@ -67,7 +70,7 @@ fn list_and_endpoint_follow_suspend_and_resume() -> Result<(), TestError> {
     let test = TestProjectBuilder::new().build()?;
     let id = test.project.launch(None)?;
     assert_eq!(test.project.list()?, [Instance { id: id.clone(), state: InstanceState::Running }]);
-    assert!(test.project.endpoint(&id)?.url.starts_with("ws://127.0.0.1:"));
+    assert_runtime_endpoint(&test, &id)?;
 
     docker(&["container", "stop", &id])?;
     assert_eq!(test.project.list()?, [Instance { id: id.clone(), state: InstanceState::Suspended }]);
@@ -76,7 +79,7 @@ fn list_and_endpoint_follow_suspend_and_resume() -> Result<(), TestError> {
 
     docker(&["container", "start", &id])?;
     assert_eq!(test.project.list()?, [Instance { id: id.clone(), state: InstanceState::Running }]);
-    assert!(test.project.endpoint(&id)?.url.starts_with("ws://127.0.0.1:"));
+    assert_runtime_endpoint(&test, &id)?;
     Ok(())
 }
 
@@ -176,6 +179,8 @@ enum TestError {
     Project(#[from] Error),
     #[error(transparent)]
     Io(#[from] io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
     #[error("`{0}` failed: {1}")]
     Failed(String, String),
 }
@@ -254,6 +259,54 @@ impl Drop for TestProject {
         }
         let _ = docker(&["image", "rm", &self.image]);
     }
+}
+
+fn assert_runtime_endpoint(test: &TestProject, id: &str) -> Result<(), TestError> {
+    let address = docker(&["container", "port", id, "7777/tcp"])?;
+    assert!(address.starts_with("127.0.0.1:"));
+    let url = format!("ws://{address}/blocks/v1");
+    let args = exec(
+        id,
+        &["sh", "-c", "while [ ! -f /tmp/relay-args ]; do :; done; cat /tmp/relay-args && rm /tmp/relay-args"],
+    )?;
+    assert_eq!(args, "serve --listen 0.0.0.0:7777 --cwd /workspace -- aether acp");
+
+    let tools = tempfile::tempdir()?;
+    let relay = tools.path().join("foxfire-relay");
+    fs::write(
+        &relay,
+        r#"#!/bin/sh
+set -eu
+[ "$#" = 3 ] && [ "$1" = validate ] && [ "$2" = "$EXPECTED_URL" ] && [ "$3" = --require-agent ] || exit 2
+echo validator-output
+[ "$READY" = yes ] || { echo 'agent unavailable' >&2; exit 1; }
+"#,
+    )?;
+    let mut permissions = fs::metadata(&relay)?.permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&relay, permissions)?;
+    let mut paths = vec![tools.path().to_owned()];
+    paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+    let path = env::join_paths(paths).map_err(io::Error::other)?;
+    let endpoint = |ready: &str| {
+        Command::new(env!("CARGO_BIN_EXE_foxfire-docker"))
+            .args(["endpoint", &test.name, id, "--image", &test.image])
+            .env("PATH", &path)
+            .env("EXPECTED_URL", &url)
+            .env("READY", ready)
+            .output()
+    };
+    let failed = endpoint("no")?;
+    assert!(!failed.status.success());
+    assert_eq!(failed.stdout, [] as [u8; 0]);
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("agent unavailable"));
+    let ready = endpoint("yes")?;
+    assert!(ready.status.success(), "{}", String::from_utf8_lossy(&ready.stderr));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&ready.stdout)?,
+        serde_json::json!({"url": url, "headers": {}})
+    );
+    Ok(())
 }
 
 /// Runs a command in an instance's workspace.

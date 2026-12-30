@@ -32,7 +32,7 @@ The checkout receives `refs/foxfire/<project>/<id>` from the cache. `<id>` in re
 | --- | --- |
 | `launch <project>` | Fetch and pin main, resolve the warm image, create, stage and start a labeled container, and print `{"id":"<container-id>"}`. |
 | `list <project>` | Filter by helper and project labels and print `{"instances":[{"id":"…","state":"…"}]}`. Map Docker `created`/`restarting` to `starting`, `running` to `running`, `exited` to `suspended`, and `removing` to `stopping`. Report an instance with a live stop marker as `stopping`, which the desktop hides. `dead` containers are reported as `ended` and surfaced by `gc`. |
-| `endpoint <project> <id>` | Verify ownership and print `{"url":"ws://127.0.0.1:<port>","headers":{}}` from Docker's published port. |
+| `endpoint <project> <id>` | Verify ownership and print `{"url":"ws://127.0.0.1:<port>/blocks/v1","headers":{}}` from Docker's published port. |
 | `suspend <project> <id>` / `resume <project> <id>` | Verify ownership, then `docker stop` / `docker start`; `resume` waits for `ready`. |
 | `stop <project> <id>` | Export the work to the cache and the checkout, then `docker rm`. Safe to repeat after any partial failure (see step 4). |
 | `logs <project> <id>` / `shell <project> <id>` | Verify ownership, then `docker logs` / `docker exec -it … bash` with inherited stdio. |
@@ -40,7 +40,7 @@ The checkout receives `refs/foxfire/<project>/<id>` from the cache. `<id>` in re
 | `gc <project>` | Remove managed images that no container uses and base pins with no container, and report owned containers it cannot account for. Never removes a container that lacks an export ref. |
 | `serve`, `ready`, `quiesce`, `snapshot`, `bundle --base <sha>` | In-container only; all but `serve` run via `docker exec`. See steps 3 and 4. |
 
-In `remotes.json`, each lifecycle entry is an array such as `["~/.cargo/bin/foxfire-docker", "stop", "rouge", "$ID"]`, with `"$ID"` as the final argument where an instance is needed. `acp.websocket` calls `endpoint` with `"$ID"`. No `acp.cwd` or `diff` entry is needed because the relay serves both. Only protocol output goes to stdout. Logs go to stderr, and the last stderr line must be a self-contained message, because `CommandRemotes` reports it as the error.
+In `remotes.json`, each lifecycle entry is an array such as `["~/.cargo/bin/foxfire-docker", "stop", "rouge", "$ID"]`, with `"$ID"` as the final argument where an instance is needed. `runtime` calls `endpoint` with `"$ID"`. The runtime serves both conversation and review. Only protocol output goes to stdout. Logs go to stderr, and the last stderr line must be a self-contained message, because `CommandRemotes` reports it as the error.
 
 ## Implementation steps
 
@@ -49,7 +49,7 @@ In `remotes.json`, each lifecycle entry is an array such as `["~/.cargo/bin/foxf
 3. **Launch, connect, suspend and resume.**
    - Run `docker create` with managed, project and base-SHA labels, `FOXFIRE_BASE=<sha>`, bounded log rotation, `--init`, and a randomly allocated loopback port (`127.0.0.1::7777`). Do not use `--rm` or a restart policy.
    - Pin `refs/foxfire/base/<id>`, `docker cp` the bundle in if there is one, and start the container.
-   - On first start, `serve` imports the bundle, checks out the task branch `foxfire/task` at `FOXFIRE_BASE`, and verifies `HEAD` before starting `foxfire-relay -- aether acp` in its own process group (the image sets `FOXFIRE_RELAY_LISTEN=0.0.0.0:7777` and `FOXFIRE_RELAY_CWD=/workspace`). It updates the warmed workspace in place rather than cloning over it; the image's workspace is detached at the warmed commit, so `foxfire/task` is the only branch. `launch` then runs `ready`, which waits for this and reports a failed preparation.
+   - On first start, `serve` imports the bundle, checks out the task branch `foxfire/task` at `FOXFIRE_BASE`, and verifies `HEAD` before starting `foxfire-relay serve -- aether acp` in its own process group (the image sets `FOXFIRE_RELAY_LISTEN=0.0.0.0:7777` and `FOXFIRE_RELAY_CWD=/workspace`). It updates the warmed workspace in place rather than cloning over it; the image's workspace is detached at the warmed commit, so `foxfire/task` is the only branch. `launch` then runs `ready`, which waits for this and reports a failed preparation.
    - On later starts (Resume), the task branch already exists, so `serve` starts the relay straight away. The workspace, its commits and its build artifacts persist across Suspend and Resume. The conversation survives only as far as the agent supports loading a session.
    - On SIGTERM (Suspend), `serve` terminates the relay and agent process group and exits. It does no export work, so Docker's stop grace period is never a correctness concern.
    - If preparation fails or the relay exits, `serve` stays up with its control socket, so Stop can still export. `ready` reports the problem.

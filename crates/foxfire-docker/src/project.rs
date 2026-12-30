@@ -1,5 +1,5 @@
 use crate::error::Error;
-use crate::process::{docker, docker_shown, git};
+use crate::process::{docker, docker_shown, git, validate_runtime};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -53,7 +53,7 @@ pub struct Instance {
     pub state: InstanceState,
 }
 
-/// Where the desktop connects to an instance's relay.
+/// Where the desktop connects to an instance's block runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Endpoint {
     pub url: String,
@@ -192,7 +192,7 @@ impl Project {
             .collect())
     }
 
-    /// The loopback address a running instance's relay is published on.
+    /// Returns the published runtime endpoint once the runtime and agent are ready.
     pub fn endpoint(&self, id: &str) -> Result<Endpoint, Error> {
         if !self.owns(id)? {
             return Err(Error::UnknownInstance(id.to_owned()));
@@ -201,9 +201,11 @@ impl Project {
         let address = published
             .lines()
             .filter_map(|line| line.trim().parse::<SocketAddr>().ok())
-            .find(SocketAddr::is_ipv4)
+            .find(|address| address.is_ipv4() && address.ip().is_loopback())
             .ok_or_else(|| Error::NotRunning(id.to_owned()))?;
-        Ok(Endpoint { url: format!("ws://{address}"), headers: BTreeMap::new() })
+        let url = format!("ws://{address}/blocks/v1");
+        validate_runtime(&url)?;
+        Ok(Endpoint { url, headers: BTreeMap::new() })
     }
 
     /// Finishes an instance: exports its commits and working tree to

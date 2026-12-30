@@ -26,7 +26,7 @@ RUN curl --proto '=https' --tlsv1.2 --silent --show-error --fail https://sh.rust
         | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${RUST_VERSION}" \
     && git config --global user.name "Foxfire agent" \
     && git config --global user.email "agent@foxfire.invalid"
-ARG AETHER_VERSION=0.9.21
+ARG AETHER_VERSION=0.10.19
 RUN cargo install --locked aether-agent-cli --version "${AETHER_VERSION}" --root /home/dev/.local \
     && rm -rf "${CARGO_HOME}/registry" "${CARGO_HOME}/git"
 
@@ -40,6 +40,8 @@ RUN --mount=type=bind,from=foxfire-src,target=/tmp/foxfire-src \
     && rustup toolchain install \
     && cargo build --release --locked --target-dir /tmp/relay-target -p foxfire-relay \
     && install -D --target-directory /home/dev/.local/bin /tmp/relay-target/release/foxfire-relay \
+    && foxfire-relay serve --help > /dev/null \
+    && foxfire-relay validate --help | grep -q -- '--require-agent' \
     && rm -rf /tmp/foxfire /tmp/relay-target
 
 FROM tooling AS workspace
@@ -55,7 +57,5 @@ ENV CARGO_TARGET_DIR=/opt/foxfire-target
 RUN rustup toolchain install \
     && cargo fetch --locked \
     && cargo check --locked --workspace --all-targets --all-features
-ENV FOXFIRE_RELAY_LISTEN=0.0.0.0:7777 \
-    FOXFIRE_RELAY_CWD=/workspace
 EXPOSE 7777
 ENTRYPOINT ["foxfire-entrypoint"]
