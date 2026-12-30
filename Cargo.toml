@@ -40,7 +40,6 @@ foxfire-ui = { path = "crates/foxfire-ui" }
 foxfire-tui = { path = "crates/foxfire-tui", version = "0.2.0" }
 futures = "0.3.32"
 humantime = "2.3"
-indexmap = "2"
 log = "0.4.34"
 mimalloc = { version = "0.1.52", default-features = false }
 mime_guess = "2"
