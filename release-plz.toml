@@ -131,3 +131,9 @@ name = "foxfire-runtime"
 release = true
 publish = true
 git_tag_enable = false
+
+[[package]]
+name = "foxfire-blocks"
+release = true
+publish = true
+git_tag_enable = false
