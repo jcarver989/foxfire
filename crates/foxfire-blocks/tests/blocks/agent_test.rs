@@ -1,9 +1,9 @@
 use super::{AttachedSession, TestError, TestResult};
 use agent_client_protocol::v2::schema::{
-    AgentCapabilities, CancelSessionNotification, ContentBlock, EmbeddedResourceResource, Implementation,
-    NewSessionResponse, PermissionOption, PermissionOptionKind, PromptCapabilities, PromptImageCapabilities,
-    PromptRequest, ReplayFrom, RequestPermissionOutcome, RequestPermissionRequest, ResumeSessionRequest,
-    SessionCapabilities, SessionInfo, SetSessionConfigOptionRequest, StopReason,
+    AgentCapabilities, CancelSessionNotification, ContentBlock, EmbeddedResourceResource, IdempotencyKey,
+    Implementation, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptCapabilities,
+    PromptImageCapabilities, PromptRequest, ReplayFrom, RequestPermissionOutcome, RequestPermissionRequest,
+    ResumeSessionRequest, SessionCapabilities, SessionInfo, SetSessionConfigOptionRequest, StopReason,
 };
 use foxfire_acp::conversation::ConversationContent;
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, model_select};
@@ -17,6 +17,7 @@ use foxfire_blocks::files::RepoPath;
 use foxfire_core::{connection::Connection, session_model::WorkspaceAccess, testing::TestWorkspace};
 use foxfire_runtime::{BlockHandle, CallError, Client, Runtime, RuntimeError, Watch};
 use serde_json::json;
+use std::os::unix::fs::symlink;
 use tokio::sync::mpsc;
 
 #[tokio::test]
@@ -83,7 +84,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     let page = agent.history(None, Some(1)).await?;
     assert!(page.next.is_some());
     assert!(matches!(agent.prompt("busy".into()).await, Err(CallError::Domain(AgentError::Busy))));
-    agent.submit("second".into(), Vec::new()).await?;
+    agent.submit("second".into(), Vec::new(), None, None).await?;
     for _ in 0..2 {
         fixture.prompt().await?;
     }
@@ -113,7 +114,12 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     assert_eq!(state.current().state.settings, []);
     assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
     agent
-        .submit(String::new(), vec![Attachment::Text { name: RepoPath::parse("note.txt")?, text: "next".into() }])
+        .submit(
+            String::new(),
+            vec![Attachment::Text { name: RepoPath::parse("note.txt")?, text: "next".into() }],
+            None,
+            None,
+        )
         .await?;
     let next = fixture.prompt().await?;
     assert_eq!(next.session_id.to_string(), "saved");
@@ -143,6 +149,8 @@ async fn submissions_preserve_attachment_order_and_queue_behind_a_live_turn() ->
                 Attachment::Image { mime_type: "image/png".into(), data: data.into() },
                 Attachment::Text { name: RepoPath::parse("note.txt")?, text: "inline".into() },
             ],
+            None,
+            None,
         )
         .await?;
     let request = fixture.prompt().await?;
@@ -172,6 +180,39 @@ async fn submissions_preserve_attachment_order_and_queue_behind_a_live_turn() ->
 }
 
 #[tokio::test]
+async fn a_submission_carries_its_metadata_and_the_key_a_retry_repeats() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let agent = fixture.attach().await?;
+    let meta = json!({ "example/prompt": { "authorId": "ada" } }).as_object().cloned();
+    let note = || -> Result<_, TestError> {
+        Ok(vec![Attachment::Text { name: RepoPath::parse("note.txt")?, text: "note".into() }])
+    };
+
+    for attachments in [Vec::new(), note()?] {
+        agent.submit("hello".into(), attachments, meta.clone(), Some("key".into())).await?;
+        let request = fixture.prompt().await?;
+        assert_eq!(request.idempotency_key, IdempotencyKey::new("key").ok());
+        let [ContentBlock::Text(text), ..] = request.prompt.as_slice() else {
+            panic!("unexpected prompt: {:?}", request.prompt);
+        };
+        assert_eq!(text.meta, meta);
+        fixture.requests.turns.end(StopReason::EndTurn);
+    }
+
+    agent.submit(String::new(), note()?, meta.clone(), None).await?;
+    let request = fixture.prompt().await?;
+    assert!(request.idempotency_key.is_some(), "a submission without a key is given one");
+    assert!(matches!(&request.prompt[..], [ContentBlock::Resource(note)] if note.meta == meta));
+    fixture.requests.turns.end(StopReason::EndTurn);
+
+    for key in [String::new(), "x".repeat(256)] {
+        let refused = agent.submit("hello".into(), Vec::new(), None, Some(key)).await;
+        assert!(matches!(refused, Err(CallError::Domain(AgentError::InvalidInput))));
+    }
+    fixture.shutdown().await
+}
+
+#[tokio::test]
 async fn invalid_attachments_reject_the_entire_submission() -> TestResult {
     let mut fixture = AgentFixture::open().await?;
     let agent = fixture.attach().await?;
@@ -181,26 +222,32 @@ async fn invalid_attachments_reject_the_entire_submission() -> TestResult {
     #[cfg(unix)]
     let outside = TestWorkspace::new().file("private", "secret");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(outside.root(), fixture.repo.path("escape"))?;
+    symlink(outside.root(), fixture.repo.path("escape"))?;
     for path in ["missing", "binary", "nul", "large", "escape/private"] {
         let attachments = vec![
             Attachment::Text { name: RepoPath::parse("first.txt")?, text: "valid".into() },
             Attachment::File { path: RepoPath::parse(path)? },
         ];
-        let result = agent.submit("do not send".into(), attachments).await;
+        let result = agent.submit("do not send".into(), attachments, None, None).await;
         assert!(matches!(result, Err(CallError::Domain(AgentError::InvalidInput))));
     }
     for path in ["../private", "/private", "C:\\private", "a/../private"] {
         assert!(serde_json::from_value::<Attachment>(json!({"kind":"file", "path":path})).is_err());
     }
-    assert!(matches!(agent.submit(" ".into(), vec![]).await, Err(CallError::Domain(AgentError::InvalidInput))));
+    assert!(matches!(
+        agent.submit(" ".into(), vec![], None, None).await,
+        Err(CallError::Domain(AgentError::InvalidInput))
+    ));
     for text in ["a\0b".to_owned(), "x".repeat(1024 * 1024 + 1)] {
         let note = Attachment::Text { name: RepoPath::parse("note.txt")?, text };
-        let result = agent.submit("text".into(), vec![note]).await;
+        let result = agent.submit("text".into(), vec![note], None, None).await;
         assert!(matches!(result, Err(CallError::Domain(AgentError::InvalidInput))));
     }
     let image = Attachment::Image { mime_type: "image/png".into(), data: "not base64".into() };
-    assert!(matches!(agent.submit("text".into(), vec![image]).await, Err(CallError::Domain(AgentError::InvalidInput))));
+    assert!(matches!(
+        agent.submit("text".into(), vec![image], None, None).await,
+        Err(CallError::Domain(AgentError::InvalidInput))
+    ));
     assert_eq!(agent.state().await?.state.queued, 0);
     assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
     fixture.shutdown().await
@@ -212,9 +259,9 @@ async fn remote_workspace_paths_never_resolve_against_the_hosts_disk() -> TestRe
     let agent = fixture.attach().await?;
     fixture.repo.write("note.txt", "local secret");
     let name = RepoPath::parse("note.txt")?;
-    let result = agent.submit(String::new(), vec![Attachment::File { path: name.clone() }]).await;
+    let result = agent.submit(String::new(), vec![Attachment::File { path: name.clone() }], None, None).await;
     assert!(matches!(result, Err(CallError::Domain(AgentError::InvalidInput))));
-    agent.submit(String::new(), vec![Attachment::Text { name, text: "supplied".into() }]).await?;
+    agent.submit(String::new(), vec![Attachment::Text { name, text: "supplied".into() }], None, None).await?;
     let request = fixture.prompt().await?;
     let [ContentBlock::Resource(note)] = request.prompt.as_slice() else { panic!("expected inline resource") };
     assert!(matches!(&note.resource, EmbeddedResourceResource::TextResourceContents(t) if t.text == "supplied"));

@@ -1,12 +1,16 @@
+#[cfg(all(feature = "session", not(target_arch = "wasm32")))]
+use crate::files::InvalidPath;
 use crate::files::RepoPath;
 use foxfire_acp::artifact::comment::ArtifactComment;
 #[cfg(all(feature = "session", not(target_arch = "wasm32")))]
 use foxfire_core::{
     composer::attachment::PromptAttachment,
-    native::{PreparedAttachment, prepare_client_attachment},
+    native::{PrepareError, PreparedAttachment, prepare_client_attachment},
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+#[cfg(all(feature = "session", not(target_arch = "wasm32")))]
+use thiserror::Error;
 
 /// Prompt content supplied by a client. Only workspace files are read on the host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -22,14 +26,26 @@ pub enum Attachment {
     Image { mime_type: String, data: String },
 }
 
+/// Why a client's own file could not be uploaded with a prompt.
+#[cfg(all(feature = "session", not(target_arch = "wasm32")))]
+#[derive(Debug, Error)]
+pub(crate) enum UploadError {
+    #[error(transparent)]
+    Name(#[from] InvalidPath),
+    #[error(transparent)]
+    Contents(#[from] PrepareError),
+    #[error("Remote uploads must be images or UTF-8 text")]
+    Audio,
+}
+
 #[cfg(all(feature = "session", not(target_arch = "wasm32")))]
 impl Attachment {
-    pub(crate) fn from_client_file(file: &PromptAttachment) -> Result<Self, String> {
-        let name = RepoPath::parse(&file.display_name).map_err(|e| e.to_string())?;
+    pub(crate) fn from_client_file(file: &PromptAttachment) -> Result<Self, UploadError> {
+        let name = RepoPath::parse(&file.display_name)?;
         match prepare_client_attachment(file)? {
             PreparedAttachment::Text { text, .. } => Ok(Self::Text { name, text }),
             PreparedAttachment::Image { mime_type, data } => Ok(Self::Image { mime_type, data }),
-            PreparedAttachment::Audio { .. } => Err("Remote uploads must be images or UTF-8 text".into()),
+            PreparedAttachment::Audio { .. } => Err(UploadError::Audio),
         }
     }
 }
@@ -66,15 +82,14 @@ mod host {
 
     pub(in crate::agent) async fn prepare(
         session: &SessionModel,
-        text: String,
+        mut submission: Submission,
         attachments: Vec<Attachment>,
     ) -> Result<Prepared, AgentError> {
-        if attachments.len() > MAX_ATTACHMENTS || text.len() > MAX_EMBED_TEXT_BYTES {
+        if attachments.len() > MAX_ATTACHMENTS || submission.text.len() > MAX_EMBED_TEXT_BYTES {
             return Err(AgentError::InvalidInput);
         }
         let root = (session.workspace_access() == WorkspaceAccess::Local).then(|| session.working_dir().to_owned());
         spawn_blocking(move || {
-            let mut submission = Submission { text, ..Submission::default() };
             let mut blocks = Vec::with_capacity(attachments.len());
             let mut remaining = MAX_TOTAL;
             let workspace = if attachments.iter().any(|a| matches!(a, Attachment::File { .. })) {
@@ -142,12 +157,13 @@ mod host {
 
 #[cfg(all(test, feature = "session", not(target_arch = "wasm32")))]
 mod tests {
-    use super::Attachment;
+    use super::{Attachment, UploadError};
     use foxfire_core::composer::attachment::PromptAttachment;
+    use foxfire_core::native::PrepareError;
     use foxfire_core::testing::TestWorkspace;
 
     #[test]
-    fn uploads_use_only_the_validated_label_and_reject_audio_and_truncation() -> Result<(), String> {
+    fn uploads_use_only_the_validated_label_and_reject_audio_and_truncation() -> Result<(), UploadError> {
         let workspace = TestWorkspace::new();
         let file = |name: &str, bytes: &[u8]| PromptAttachment::new(workspace.write(name, bytes), workspace.root());
         let mut note = file("private/note.txt", b"hello");
@@ -160,12 +176,12 @@ mod tests {
         note.display_name = "../note.txt".into();
         assert!(Attachment::from_client_file(&note).is_err());
         let audio = file("voice.wav", &[1]);
-        assert_eq!(
-            Attachment::from_client_file(&audio).err().as_deref(),
-            Some("Remote uploads must be images or UTF-8 text")
-        );
+        assert!(matches!(Attachment::from_client_file(&audio), Err(UploadError::Audio)));
         let large = file("large.txt", &vec![b'x'; 1024 * 1024 + 1]);
-        assert_eq!(Attachment::from_client_file(&large).err().as_deref(), Some("Truncated large.txt to 1048576 bytes"));
+        assert!(matches!(
+            Attachment::from_client_file(&large),
+            Err(UploadError::Contents(PrepareError::Truncated(name))) if name == "large.txt"
+        ));
         Ok(())
     }
 }

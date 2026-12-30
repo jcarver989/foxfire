@@ -1,7 +1,7 @@
 //! A shared conversation. The host, never a client, chooses the process and workspace.
 
 pub use foxfire_acp::config::LocalConfigOption as Setting;
-use foxfire_acp::conversation::{ConversationId, Revision};
+use foxfire_acp::conversation::ConversationId;
 pub use foxfire_acp::{
     Activity,
     artifact_review::ArtifactReviewSubmission,
@@ -10,10 +10,13 @@ pub use foxfire_acp::{
 use foxfire_runtime::block;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use thiserror::Error;
 
 mod attachment;
 pub use attachment::Attachment;
+#[cfg(all(feature = "session", not(target_arch = "wasm32")))]
+pub(crate) use attachment::UploadError;
 mod transcript;
 pub use transcript::*;
 
@@ -25,12 +28,21 @@ mod native;
 pub use native::AgentHost;
 
 /// Control a live agent. Watch state for progress and subscribe to transcript deltas for output.
-#[block(name = "foxfire.agent", version = 5, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
+#[block(name = "foxfire.agent", version = 6, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
 pub trait Agent {
     /// Accept a text prompt if the session is idle. Does not wait for the response.
     fn prompt(text: String) -> Result<(), AgentError>;
     /// Queue a prompt with ordered attachments. Text may be empty when attachments are present.
-    fn submit(text: String, attachments: Vec<Attachment>) -> Result<(), AgentError>;
+    ///
+    /// `meta` is passed to the agent as ACP `_meta`, on the first content block that takes it.
+    /// To retry a submission whose outcome is unknown, repeat its `idempotency_key` of 1 to 255
+    /// characters. Only an agent that speaks ACP v2 recognizes the repeat.
+    fn submit(
+        text: String,
+        attachments: Vec<Attachment>,
+        meta: Option<Map<String, Value>>,
+        idempotency_key: Option<String>,
+    ) -> Result<(), AgentError>;
     /// Cancel the current turn and dismiss outstanding questions.
     fn cancel() -> Result<(), AgentError>;
     /// Answer one outstanding request by its block-local ID, exactly once.
@@ -65,7 +77,6 @@ pub struct AgentState {
     /// Completed turns over the lifetime of this instance, even across coalesced state updates.
     pub completed_turns: u64,
     pub transcript: ConversationId,
-    pub revision: Revision,
     pub pending: Vec<PendingRequest>,
     pub settings: Vec<Setting>,
     pub listing_sessions: bool,

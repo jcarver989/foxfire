@@ -70,6 +70,10 @@ returns the runtime-owned `agent/default` handle. Other clients attach by ID.
 attachment list or ordered workspace-relative UTF-8 files, inline text, and
 base64-encoded images, and comments pinned to artifacts. The host refuses paths outside the workspace and limits
 attachments to 32 per prompt, 1 MiB per text item and 5 MiB in total.
+`submit` also takes optional `meta`, such as a prompt's author, which the agent
+receives as ACP `_meta`, and an optional `idempotencyKey`. After an uncertain outcome,
+resend a submission only with its original key, and only to an agent that speaks
+ACP v2; an ACP v1 agent never sees the key and runs the prompt again.
 Watch state for activity and unresolved questions, including child session requests.
 
 Use `agent::TranscriptSync::attach(&handle).await?` to subscribe before reading

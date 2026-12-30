@@ -1,10 +1,12 @@
 use super::{Outcome, resources::read};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::agent::UploadError;
 use crate::agent::{Agent, AgentError, AgentExt, Attachment, SettingValue};
 use crate::files::{InvalidPath, RepoPath};
 use agent_client_protocol::v2::schema::SessionConfigOptionValue;
 use foxfire_acp::artifact::ArtifactId;
+use foxfire_acp::client::LoadError;
 use foxfire_acp::conversation::ConversationId;
-use foxfire_artifacts::client::LoadError;
 use foxfire_core::command::Reply;
 use foxfire_core::composer::attachment::AttachmentOrigin;
 use foxfire_core::composer::submission::Submission;
@@ -25,8 +27,8 @@ enum CommandError {
     #[error("{0}")]
     Unsupported(&'static str),
     #[cfg(not(target_arch = "wasm32"))]
-    #[error("{0}")]
-    Upload(String),
+    #[error(transparent)]
+    Upload(#[from] UploadError),
 }
 
 pub(super) async fn artifact(client: Client, transcript: Option<ConversationId>, id: ArtifactId) -> Option<ViewInput> {
@@ -69,22 +71,22 @@ async fn submit(agent: Option<&BlockHandle<Agent>>, draft: &Submission) -> Resul
                 let file = file.clone();
                 let attachment = spawn_blocking(move || Attachment::from_client_file(&file))
                     .await
-                    .map_err(|_| CommandError::Unsupported("Could not read the attachment"))?
-                    .map_err(CommandError::Upload)?;
+                    .map_err(|_| CommandError::Unsupported("Could not read the attachment"))??;
                 attachments.push(attachment);
             }
             #[cfg(target_arch = "wasm32")]
             return Err(CommandError::Unsupported("Browser files must be uploaded before submission"));
         }
     }
-    agent.submit(draft.text.clone(), attachments).await?;
+    let key = draft.idempotency_key.as_ref().map(ToString::to_string);
+    agent.submit(draft.text.clone(), attachments, draft.meta.clone(), key).await?;
     Ok(())
 }
 
 async fn run(agent: &BlockHandle<Agent>, intent: Intent) -> Result<Outcome, CommandError> {
     match intent {
         Intent::Review(origin, submission) => {
-            agent.submit(submission.formatted, Vec::new()).await?;
+            agent.submit(submission.formatted, Vec::new(), None, None).await?;
             return Ok(Outcome::Inputs(vec![ViewInput::Reply(origin, Reply::ReviewSubmitted)]));
         }
         Intent::Answer(id, answer) => agent.answer(id.0, answer).await,

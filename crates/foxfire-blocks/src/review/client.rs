@@ -32,7 +32,7 @@ pub async fn deliver(review: &BlockHandle<Review>, id: u64, agent: &BlockHandle<
     let result = match pending.target {
         ReviewConfig::Resource { name, revision } => {
             let body = if feedback.is_empty() { "Approved" } else { &feedback };
-            agent.submit(format!("Review of {name} at {revision}:\n{body}"), Vec::new()).await
+            agent.submit(format!("Review of {name} at {revision}:\n{body}"), Vec::new(), None, None).await
         }
         ReviewConfig::Request { request_id, .. } => {
             let verdict = if feedback.is_empty() {
