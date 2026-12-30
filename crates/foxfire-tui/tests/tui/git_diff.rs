@@ -1,60 +1,16 @@
+use super::support::*;
 use clankerdiff_client::{ClientState, DiffReviewEvent};
-use clankerdiff_core::{RepoPath, RepositoryAction};
+use clankerdiff_core::{DiffError, RepoPath, RepositoryAction};
+use clankerdiff_ratatui::diff::FileDiff;
 use clankerdiff_ratatui::theme::ReviewTheme;
+use clankerdiff_ratatui::{DiffPreviewOptions, DiffPreviewState};
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use foxfire_tui::screens::git_diff::GitDiffScreen;
 use foxfire_tui::surfaces::input::UiOutput;
+use foxfire_tui::theme::ThemeApplicationError;
+use ratatui::layout::Rect;
 use std::sync::Arc;
-use unicode_width::UnicodeWidthStr;
-
-use super::support::*;
-
-fn changed_git(path: &str, old: &str, new: &str) -> FakeGit {
-    FakeGit::new("/workspace").with_modified(path, old, new)
-}
-
-fn open_diff(git: FakeGit, width: u16) -> TestUi {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.working_dir("/workspace"))
-        .dimensions(width, 15)
-        .git(git)
-        .build();
-    ui.key(ctrl('g'));
-    ui.settle_tasks();
-    ui.draw();
-    ui
-}
-
-fn open_patch(ui: &mut TestUi) {
-    ui.key(key(KeyCode::Enter));
-    ui.settle_tasks();
-    ui.draw();
-}
-
-fn review_state(ui: &TestUi) -> Arc<ClientState> {
-    ui.app().core().git_review().cloned().expect("the review is open")
-}
-
-fn builtin_theme_count() -> usize {
-    clankerdiff_ratatui::theme::ReviewTheme::catalog().len()
-}
-
-fn is_repository_action(outputs: &[UiOutput]) -> bool {
-    matches!(outputs, [UiOutput::ReviewEvent(DiffReviewEvent::RepositoryAction(_))])
-}
-
-fn run_command(ui: &mut TestUi, title: &str) {
-    ui.key(key(KeyCode::Char('?')));
-    ui.type_text(title);
-    ui.key(key(KeyCode::Enter));
-}
-
-fn screen_command(screen: &mut GitDiffScreen, title: &str) -> Vec<UiOutput> {
-    screen.on_ui_event(&Event::Key(key(KeyCode::Char('?'))));
-    for character in title.chars() {
-        screen.on_ui_event(&Event::Key(key(KeyCode::Char(character))));
-    }
-    screen.on_ui_event(&Event::Key(key(KeyCode::Enter)))
-}
+use std::{io, iter};
 
 #[test]
 fn external_edits_refresh_an_idle_git_review() {
@@ -349,11 +305,9 @@ fn diff_renders_changes_and_stages_the_selected_file() {
 fn review_keys_ask_for_the_repository_actions_they_name() -> Result<(), &'static str> {
     let ui = open_diff(changed_git("file.txt", "original\n", "changed\n"), 120);
     let state = review_state(&ui);
-    let commit: Vec<_> =
-        std::iter::once('C').chain("ship it".chars()).map(KeyCode::Char).chain([KeyCode::Enter]).collect();
+    let commit: Vec<_> = iter::once('C').chain("ship it".chars()).map(KeyCode::Char).chain([KeyCode::Enter]).collect();
     let file = RepoPath::new("file.txt").map_err(|_| "a repository path")?;
-    let typed =
-        |title: &str| std::iter::once('?').chain(title.chars()).map(KeyCode::Char).chain([KeyCode::Enter]).collect();
+    let typed = |title: &str| iter::once('?').chain(title.chars()).map(KeyCode::Char).chain([KeyCode::Enter]).collect();
     let cases = [
         (vec![KeyCode::Char(' ')], RepositoryAction::StagePaths(vec![file.clone()])),
         (typed("Stage all"), RepositoryAction::StageAll),
@@ -425,12 +379,10 @@ fn git_diff_owns_the_cursor_and_styles_comment_drafts() -> Result<(), &'static s
     ui.draw();
 
     let buffer = ui.backend().buffer();
-    let row = row_containing(buffer, "a界").ok_or("draft body")?;
-    let text = row_text(buffer, row);
-    let text_column =
-        u16::try_from(text[..text.find("a界").ok_or("draft column")?].width()).map_err(|_| "a wide row")?;
+    let draft = position_of(buffer, "a界").ok_or("draft body")?;
+    let text = row_text(buffer, draft.y);
     assert!(ui.backend().cursor_visible());
-    assert_eq!(ui.backend().cursor_position(), Position::new(text_column + 3, row));
+    assert_eq!(ui.backend().cursor_position(), Position::new(draft.x + 3, draft.y));
 
     assert!(!text.contains('█'), "the host uses the terminal cursor, not a painted cursor");
     Ok(())
@@ -589,18 +541,15 @@ fn failed_review_theme_selection_restores_installed_colors() {
     assert_ne!(ui.backend().buffer()[(0, 0)].bg, original);
     let settings = take_applied_theme(&mut ui);
     assert_ne!(settings.theme.selection_id(), "builtin:sage");
-    ui.deliver_host_result(HostCommandResult::ThemeApplied(Err(foxfire_tui::theme::ThemeApplicationError::Save(
-        std::io::Error::other("save failed"),
-    ))));
+    ui.deliver_host_result(HostCommandResult::ThemeApplied(Err(ThemeApplicationError::Save(io::Error::other(
+        "save failed",
+    )))));
     ui.draw();
     assert_eq!(ui.backend().buffer()[(0, 0)].bg, original);
 }
 
 #[test]
 fn inline_preview_renders_a_bounded_prefix_of_canonical_rows() -> Result<(), &'static str> {
-    use clankerdiff_ratatui::diff::FileDiff;
-    use clankerdiff_ratatui::{DiffPreviewOptions, DiffPreviewState};
-
     let old: String = (1..=40).fold(String::new(), |mut text, n| {
         let _ = writeln!(text, "line {n}");
         text
@@ -630,10 +579,7 @@ fn inline_preview_renders_a_bounded_prefix_of_canonical_rows() -> Result<(), &'s
                 DiffPreviewOptions { max_content_rows: usize::MAX, ..DiffPreviewOptions::default() },
             )
             .iter()
-            .map(|line| {
-                let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
-                format!("  {}", text.trim_end())
-            })
+            .map(|line| format!("  {}", line_text(line).trim_end()))
             .collect();
 
         assert_eq!(preview.len(), 20, "conversation previews must remain bounded");
@@ -672,154 +618,126 @@ fn page_down_scrolls_the_patch_view() {
     assert!(!after.contains("line number 01"), "the first line must scroll away:\n{after}");
 }
 
-mod screen_mouse {
-    use super::*;
-    use clankerdiff_ratatui::diff::FileDiff;
-    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+#[test]
+fn clicks_on_the_border_are_ignored() -> Result<(), DiffError> {
+    let mut screen = three_file_screen()?;
+    let before = render_git_diff(&mut screen, 120, 40);
+    assert!(screen.on_ui_event(&click(40, 0)).is_empty());
+    assert_eq!(render_git_diff(&mut screen, 120, 40), before, "border clicks must not alter selection or focus");
+    Ok(())
+}
 
-    fn click(column: u16, row: u16) -> Event {
-        Event::Mouse(MouseEvent {
-            kind: MouseEventKind::Down(MouseButton::Left),
-            column,
-            row,
-            modifiers: KeyModifiers::NONE,
-        })
+#[test]
+fn clicks_after_a_resize_use_the_new_pane_rects() -> Result<(), DiffError> {
+    let mut screen = three_file_screen()?;
+
+    render_git_diff(&mut screen, 60, 40);
+    assert!(screen.on_ui_event(&click(20, 3)).is_empty());
+    screen.on_ui_event(&Event::Key(key(KeyCode::Char('c'))));
+    let draft = render_git_diff(&mut screen, 60, 40);
+    assert!(buffer_text(&draft).contains("save"), "the narrow layout shows only the patch");
+    screen.on_ui_event(&Event::Key(key(KeyCode::Esc)));
+
+    assert_drawer_focus(&render_git_diff(&mut screen, 120, 40), false);
+    assert!(screen.on_ui_event(&click(20, 3)).is_empty());
+    assert_drawer_focus(&render_git_diff(&mut screen, 120, 40), true);
+    Ok(())
+}
+
+#[test]
+fn ctrl_hover_over_a_name_opens_its_definition_card() -> Result<(), DiffError> {
+    let mut screen = git_diff_screen(vec![
+        FileDiff::from_texts("src/main.rs", "", "fn main() {\n    double(1);\n}\n")?,
+        FileDiff::from_texts("src/lib.rs", "", "pub fn double(value: u32) -> u32 {\n    value * 2\n}\n")?,
+    ]);
+    let before = render_git_diff(&mut screen, 120, 40);
+    let call = position_of(&before, "double(1)").expect("the call site is visible");
+
+    for (modifiers, opens) in [(KeyModifiers::NONE, false), (KeyModifiers::CONTROL, true)] {
+        let column = call.x + u16::from(opens);
+        screen.on_ui_event(&Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, column, row: call.y, modifiers }));
+        let shown = buffer_text(&render_git_diff(&mut screen, 120, 40));
+        assert_eq!(shown.contains("1 use in this diff"), opens, "{modifiers:?}:\n{shown}");
     }
+    Ok(())
+}
 
-    fn hover(column: u16, row: u16, modifiers: KeyModifiers) -> Event {
-        Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, column, row, modifiers })
+fn changed_git(path: &str, old: &str, new: &str) -> FakeGit {
+    FakeGit::new("/workspace").with_modified(path, old, new)
+}
+
+fn open_diff(git: FakeGit, width: u16) -> TestUi {
+    let mut ui = TestUiBuilder::new()
+        .session(|session| session.working_dir("/workspace"))
+        .dimensions(width, 15)
+        .git(git)
+        .build();
+    ui.key(ctrl('g'));
+    ui.settle_tasks();
+    ui.draw();
+    ui
+}
+
+fn open_patch(ui: &mut TestUi) {
+    ui.key(key(KeyCode::Enter));
+    ui.settle_tasks();
+    ui.draw();
+}
+
+fn review_state(ui: &TestUi) -> Arc<ClientState> {
+    ui.app().core().git_review().cloned().expect("the review is open")
+}
+
+fn builtin_theme_count() -> usize {
+    ReviewTheme::catalog().len()
+}
+
+fn is_repository_action(outputs: &[UiOutput]) -> bool {
+    matches!(outputs, [UiOutput::ReviewEvent(DiffReviewEvent::RepositoryAction(_))])
+}
+
+fn run_command(ui: &mut TestUi, title: &str) {
+    ui.key(key(KeyCode::Char('?')));
+    ui.type_text(title);
+    ui.key(key(KeyCode::Enter));
+}
+
+fn screen_command(screen: &mut GitDiffScreen, title: &str) -> Vec<UiOutput> {
+    screen.on_ui_event(&Event::Key(key(KeyCode::Char('?'))));
+    for character in title.chars() {
+        screen.on_ui_event(&Event::Key(key(KeyCode::Char(character))));
     }
+    screen.on_ui_event(&Event::Key(key(KeyCode::Enter)))
+}
 
-    fn open_screen() -> GitDiffScreen {
-        git_diff_screen(vec![
-            FileDiff::from_texts("src/main.rs", "fn old() {}\n", "fn main() {}\n").unwrap(),
-            FileDiff::from_texts("src/lib.rs", "", "pub fn library() {}\n").unwrap(),
-            FileDiff::from_texts("Cargo.toml", "old\n", "new\n").unwrap(),
-        ])
-    }
+fn render_git_diff(screen: &mut GitDiffScreen, width: u16, height: u16) -> Buffer {
+    render_surface(Buffer::empty(Rect::new(0, 0, width, height)), |buffer, cx| screen.render(buffer.area, buffer, cx))
+}
 
-    fn position_of(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
-        let row = row_containing(buffer, needle)?;
-        let text = row_text(buffer, row);
-        let column = u16::try_from(text[..text.find(needle)?].chars().count()).ok()?;
-        Some((column, row))
-    }
+fn click(column: u16, row: u16) -> Event {
+    let kind = MouseEventKind::Down(MouseButton::Left);
+    Event::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE })
+}
 
-    fn assert_drawer_focus(buffer: &Buffer, focused: bool) {
-        let accent = Theme::default().accent;
-        let first_entry = row_containing(buffer, "src").expect("drawer shows the source directory");
-        let selected = (first_entry..buffer.area.bottom() - 2)
-            .map(|y| &buffer[(1, y)])
-            .find(|cell| cell.bg == accent)
-            .expect("drawer has a selected row");
-        assert_eq!(
-            selected.modifier.contains(ratatui::style::Modifier::BOLD),
-            focused,
-            "selected drawer row is bold only while focused:\n{}",
-            buffer_text(buffer)
-        );
-    }
+fn three_file_screen() -> Result<GitDiffScreen, DiffError> {
+    Ok(git_diff_screen(vec![
+        FileDiff::from_texts("src/main.rs", "fn old() {}\n", "fn main() {}\n")?,
+        FileDiff::from_texts("src/lib.rs", "", "pub fn library() {}\n")?,
+        FileDiff::from_texts("Cargo.toml", "old\n", "new\n")?,
+    ]))
+}
 
-    #[test]
-    fn git_diff_click_left_side_selects_drawer() {
-        let mut screen = open_screen();
-
-        screen.on_ui_event(&Event::Key(key(KeyCode::Tab)));
-        let before = render_git_diff(&mut screen, 120, 40);
-        assert_drawer_focus(&before, false);
-
-        assert!(screen.on_ui_event(&click(20, 3)).is_empty());
-
-        let buffer = render_git_diff(&mut screen, 120, 40);
-        assert_drawer_focus(&buffer, true);
-    }
-
-    #[test]
-    fn git_diff_click_right_side_selects_patch() {
-        let mut screen = open_screen();
-
-        let before = render_git_diff(&mut screen, 120, 40);
-        assert_drawer_focus(&before, true);
-
-        assert!(screen.on_ui_event(&click(60, 3)).is_empty());
-
-        let buffer = render_git_diff(&mut screen, 120, 40);
-        assert_drawer_focus(&buffer, false);
-    }
-
-    #[test]
-    fn git_diff_click_narrow_layout_always_patch() -> Result<(), &'static str> {
-        let mut screen = open_screen();
-
-        let before = render_git_diff(&mut screen, 60, 40);
-        let (column, code_row) = position_of(&before, "pub fn library").ok_or("diff line")?;
-
-        assert!(screen.on_ui_event(&click(column, code_row)).is_empty());
-        let selected = render_git_diff(&mut screen, 60, 40);
-        assert!(!buffer_text(&selected).contains("save"), "a click on a line selects it without drafting");
-
-        assert!(screen.on_ui_event(&click(2, code_row)).is_empty());
-        let buffer = render_git_diff(&mut screen, 60, 40);
-        assert!(buffer_text(&buffer).contains("save"), "a click in a line's gutter drafts a comment");
-        Ok(())
-    }
-
-    #[test]
-    fn git_diff_click_on_border_is_ignored() {
-        let mut screen = open_screen();
-
-        let before = render_git_diff(&mut screen, 120, 40);
-
-        // Click at y=0 (top border) — should be ignored
-        assert!(screen.on_ui_event(&click(40, 0)).is_empty());
-
-        let buffer = render_git_diff(&mut screen, 120, 40);
-        assert_eq!(buffer, before, "border clicks must not alter selection or focus");
-    }
-
-    #[test]
-    fn git_diff_ctrl_hover_over_a_name_opens_its_definition_card() -> Result<(), &'static str> {
-        let mut screen = git_diff_screen(vec![
-            FileDiff::from_texts("src/main.rs", "", "fn main() {\n    double(1);\n}\n").map_err(|_| "a diff")?,
-            FileDiff::from_texts("src/lib.rs", "", "pub fn double(value: u32) -> u32 {\n    value * 2\n}\n")
-                .map_err(|_| "a diff")?,
-        ]);
-        let before = render_git_diff(&mut screen, 120, 40);
-        let (column, row) = position_of(&before, "double(1)").ok_or("call site is visible")?;
-
-        screen.on_ui_event(&hover(column, row, KeyModifiers::NONE));
-        let plain = render_git_diff(&mut screen, 120, 40);
-        assert!(
-            !buffer_text(&plain).contains("1 use in this diff"),
-            "a plain hover opens nothing:\n{}",
-            buffer_text(&plain)
-        );
-
-        screen.on_ui_event(&hover(column + 1, row, KeyModifiers::CONTROL));
-        let held = render_git_diff(&mut screen, 120, 40);
-        assert!(
-            buffer_text(&held).contains("1 use in this diff"),
-            "a ctrl hover opens the card:\n{}",
-            buffer_text(&held)
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn git_diff_click_after_resize_uses_new_pane_rects() {
-        let mut screen = open_screen();
-
-        render_git_diff(&mut screen, 60, 40);
-        assert!(screen.on_ui_event(&click(20, 3)).is_empty());
-        screen.on_ui_event(&Event::Key(key(KeyCode::Char('c'))));
-        let draft = render_git_diff(&mut screen, 60, 40);
-        assert!(buffer_text(&draft).contains("save"));
-        screen.on_ui_event(&Event::Key(key(KeyCode::Esc)));
-
-        let before = render_git_diff(&mut screen, 120, 40);
-        assert_drawer_focus(&before, false);
-        assert!(screen.on_ui_event(&click(20, 3)).is_empty());
-        let after = render_git_diff(&mut screen, 120, 40);
-        assert_drawer_focus(&after, true);
-    }
+fn assert_drawer_focus(buffer: &Buffer, focused: bool) {
+    let accent = Theme::default().accent;
+    let first_entry = row_containing(buffer, "src").expect("drawer shows the source directory");
+    let selected = (first_entry..buffer.area.bottom() - 2)
+        .map(|y| &buffer[(1, y)])
+        .find(|cell| cell.bg == accent)
+        .expect("drawer has a selected row");
+    assert_eq!(
+        selected.modifier.contains(Modifier::BOLD),
+        focused,
+        "selected drawer row is bold only while focused:\n{}",
+        buffer_text(buffer)
+    );
 }

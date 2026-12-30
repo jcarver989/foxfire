@@ -1,10 +1,11 @@
 use super::support::*;
 use foxfire_acp::aether::PromptSearchParams;
+use std::{env, iter};
 use tokio::sync::mpsc::error::TryRecvError;
 
 #[test]
 fn remote_prompt_search_keeps_server_paths_and_accepts_results() {
-    let cwd = std::env::var_os("HOME").map_or_else(|| "/server".into(), std::path::PathBuf::from);
+    let cwd = env::var_os("HOME").map_or_else(|| "/server".into(), PathBuf::from);
     let mut ui =
         TestUiBuilder::new().session(|session| session.remote_workspace().prompt_search()).dimensions(160, 24).build();
     search(&mut ui, "h", vec![PromptSearchResult { cwd: cwd.clone(), ..prompt_search_hit("hello world", 0, 1) }]);
@@ -16,56 +17,33 @@ fn remote_prompt_search_keeps_server_paths_and_accepts_results() {
 }
 
 #[test]
-fn ctrl_r_is_noop_when_prompt_search_capability_is_missing() {
-    let mut app = TestUi::new();
-    app.type_text("draft");
-    app.key(ctrl('r'));
-    assert_eq!(app.app().composer().text(), "draft");
-}
-
-#[test]
-fn ctrl_r_opens_prompt_search_when_capability_is_enabled() {
-    let mut app = searchable();
-    app.type_text("draft");
-    app.key(ctrl('r'));
-    assert!(app.app().composer().prompt_search().is_some());
-    assert_eq!(app.app().composer().text(), "draft");
-}
-
-#[test]
-fn prompt_search_shows_the_query_and_a_loading_state() {
-    for query in ["h", "ñ"] {
-        let mut ui = searchable();
-        start_search(&mut ui, query);
-
-        ui.assert_viewport_contains(&format!("history search: {query}"));
-        ui.assert_viewport_contains("searching");
+fn ctrl_r_opens_prompt_search_only_when_the_agent_supports_it() {
+    for (mut ui, opens) in [(TestUi::new(), false), (searchable(), true)] {
+        ui.type_text("draft");
+        ui.key(ctrl('r'));
+        assert_eq!(ui.app().composer().prompt_search().is_some(), opens);
+        assert_eq!(ui.app().composer().text(), "draft");
     }
 }
 
 #[test]
-fn prompt_search_empty_query_renders_instruction() {
-    let mut ui = searchable();
-    ui.key(ctrl('r'));
+fn prompt_search_shows_the_query_and_the_state_of_the_search() {
+    for (query, results, shown) in [
+        ("", None, "type to search prompt history"),
+        ("h", None, "searching"),
+        ("ñ", None, "searching"),
+        ("h", Some(vec![prompt_search_hit("hello world", 0, 1)]), "hello world"),
+        ("zzz", Some(vec![]), "no matching prompts"),
+    ] {
+        let mut ui = searchable();
+        start_search(&mut ui, query);
+        if let Some(results) = results {
+            answer_search(&mut ui, query, Ok(prompt_search_response(query, results)));
+        }
 
-    ui.assert_viewport_contains("history search:");
-    ui.assert_viewport_contains("type to search prompt history");
-}
-
-#[test]
-fn prompt_search_shows_results_after_response() {
-    let mut ui = searchable();
-    search(&mut ui, "h", vec![prompt_search_hit("hello world", 0, 1)]);
-
-    ui.assert_viewport_contains("hello world");
-}
-
-#[test]
-fn prompt_search_no_results_shows_no_matches() {
-    let mut ui = searchable();
-    search(&mut ui, "zzz", vec![]);
-
-    ui.assert_viewport_contains("no matching prompts");
+        ui.assert_viewport_contains(&format!("history search: {query}"));
+        ui.assert_viewport_contains(shown);
+    }
 }
 
 #[test]
@@ -80,41 +58,24 @@ fn prompt_search_failure_is_shown_in_the_open_picker() {
 }
 
 #[test]
-fn prompt_search_enter_without_selection_restores_draft() {
-    let mut app = searchable();
-    app.type_text("draft");
-    search(&mut app, "zzz", vec![]);
+fn closing_prompt_search_without_a_choice_restores_the_draft() {
+    for (draft, found, close) in [
+        ("draft", Some(("zzz", vec![])), KeyCode::Enter),
+        ("original draft", Some(("h", vec![prompt_search_hit("hello world", 0, 5)])), KeyCode::Esc),
+        ("line1\nline2", None, KeyCode::Esc),
+    ] {
+        let mut ui = searchable();
+        ui.paste(draft);
+        match found {
+            Some((query, results)) => search(&mut ui, query, results),
+            None => ui.key(ctrl('r')),
+        }
 
-    app.key(key(KeyCode::Enter));
+        ui.key(key(close));
 
-    assert!(app.app().composer().prompt_search().is_none());
-    assert_eq!(app.app().composer().text(), "draft");
-}
-
-#[test]
-fn prompt_search_escape_restores_draft() {
-    let mut app = searchable();
-    app.type_text("original draft");
-    search(&mut app, "h", vec![prompt_search_hit("hello world", 0, 5)]);
-
-    app.key(key(KeyCode::Esc));
-
-    assert!(app.app().composer().prompt_search().is_none());
-    assert_eq!(app.app().composer().text(), "original draft");
-}
-
-#[test]
-fn prompt_search_escape_restores_multiline_draft() {
-    let mut app = searchable();
-    app.type_text("line1");
-    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
-    app.type_text("line2");
-
-    app.key(ctrl('r'));
-    app.key(key(KeyCode::Esc));
-
-    assert!(app.app().composer().prompt_search().is_none());
-    assert_eq!(app.app().composer().text(), "line1\nline2");
+        assert!(ui.app().composer().prompt_search().is_none());
+        assert_eq!(ui.app().composer().text(), draft);
+    }
 }
 
 #[test]
@@ -152,14 +113,27 @@ fn prompt_search_result_replacement_resets_selection_to_first() {
 }
 
 #[test]
-fn prompt_search_prefills_selected_result_with_cursor_at_match() {
-    let mut ui = searchable();
-    search(&mut ui, "q", vec![prompt_search_hit("the quick brown fox", 4, 9)]);
+fn prompt_search_previews_then_accepts_a_result_with_the_cursor_at_the_match_end() {
+    for (results, steps, prompt, match_end) in [
+        (vec![prompt_search_hit("the quick brown fox", 4, 9)], 0, "the quick brown fox", 9),
+        (vec![prompt_search_hit("hello", 0, 1), prompt_search_hit("hi there", 0, 1)], 1, "hi there", 1),
+    ] {
+        let mut ui = searchable();
+        ui.type_text("draft");
+        search(&mut ui, "q", results);
+        for _ in 0..steps {
+            ui.key(key(KeyCode::Down));
+        }
 
-    ui.assert_viewport_contains("the quick brown fox");
+        ui.assert_viewport_contains(prompt);
+        assert_eq!(ui.app().composer().cursor_position(), (0, match_end));
 
-    let (row, col) = ui.app().composer().cursor_position();
-    assert_eq!((row, col), (0, 9), "cursor should be at match end position 9");
+        ui.key(key(KeyCode::Enter));
+
+        assert!(ui.app().composer().prompt_search().is_none());
+        assert_eq!(ui.app().composer().text(), prompt);
+        assert_eq!(ui.app().composer().cursor_position(), (0, match_end));
+    }
 }
 
 #[test]
@@ -231,38 +205,10 @@ fn prompt_search_query_editing_triggers_multiple_searches() {
     app.key(ctrl('r'));
     app.type_text("ab");
 
-    let queries: Vec<_> = std::iter::from_fn(|| app.agent().received::<PromptSearchParams>().try_recv().ok())
+    let queries: Vec<_> = iter::from_fn(|| app.agent().received::<PromptSearchParams>().try_recv().ok())
         .map(|params| params.query)
         .collect();
     assert_eq!(queries, ["a", "ab"]);
-}
-
-#[test]
-fn prompt_search_enter_preserves_cursor_at_match_end() {
-    let mut app = searchable();
-    app.type_text("draft");
-    search(&mut app, "q", vec![prompt_search_hit("the quick brown fox", 4, 9)]);
-
-    app.key(key(KeyCode::Enter));
-
-    assert!(app.app().composer().prompt_search().is_none());
-    assert_eq!(app.app().composer().text(), "the quick brown fox");
-    let (row, col) = app.app().composer().cursor_position();
-    assert_eq!((row, col), (0, 9), "cursor must be at match end (9), not end of prompt");
-}
-
-#[test]
-fn prompt_search_enter_preserves_cursor_after_manual_navigation() {
-    let mut app = searchable();
-    search(&mut app, "h", vec![prompt_search_hit("hello", 0, 1), prompt_search_hit("hi there", 0, 1)]);
-
-    app.key(key(KeyCode::Down));
-    app.key(key(KeyCode::Enter));
-
-    assert!(app.app().composer().prompt_search().is_none());
-    assert_eq!(app.app().composer().text(), "hi there");
-    let (row, col) = app.app().composer().cursor_position();
-    assert_eq!((row, col), (0, 1), "cursor must be at match end (1) for 'hi there'");
 }
 
 #[test]

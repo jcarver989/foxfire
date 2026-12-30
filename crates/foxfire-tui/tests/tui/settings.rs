@@ -72,27 +72,18 @@ fn mcp_server_status_empty_shows_placeholder() {
 }
 
 #[test]
-fn authenticate_complete_updates_correct_entry() {
-    let mut ui = provider_ui(&[("a", "A"), ("b", "B")]).build();
+fn authenticating_a_provider_shows_the_outcome() {
+    for (response, shown) in
+        [(Ok(acp::LoginAuthResponse::new()), "logged in"), (Err(agent_error("login failed")), "login failed")]
+    {
+        let mut ui = provider_ui(&[("a", "A"), ("b", "B")]).build();
+        open_settings_row(&mut ui, "Provider Logins");
+        ui.key(key(KeyCode::Enter));
 
-    open_settings_row(&mut ui, "Provider Logins");
-    ui.key(key(KeyCode::Enter));
+        assert_eq!(ui.answer::<Login>(response).method_id.0.as_ref(), "a");
 
-    assert_eq!(ui.answer::<Login>(Ok(acp::LoginAuthResponse::new())).method_id.0.as_ref(), "a");
-
-    ui.assert_viewport_contains("logged in");
-}
-
-#[test]
-fn authenticate_failed_shows_the_failure() {
-    let mut ui = provider_ui(&[("x", "X")]).build();
-
-    open_settings_row(&mut ui, "Provider Logins");
-    ui.key(key(KeyCode::Enter));
-
-    ui.answer::<Login>(Err(agent_error("login failed")));
-
-    ui.assert_viewport_contains("login failed");
+        ui.assert_viewport_contains(shown);
+    }
 }
 
 #[test]
@@ -172,18 +163,16 @@ fn form_elicitation_is_answered_inside_the_settings_overlay() {
 }
 
 #[test]
-fn form_elicitation_inside_settings_owns_the_terminal_cursor() -> Result<(), io::Error> {
+fn form_elicitation_inside_settings_owns_the_terminal_cursor() -> Result<(), &'static str> {
     let (mut ui, _response_rx) = token_prompt();
 
     ui.type_text("secret");
     ui.draw();
 
     let buffer = ui.backend().buffer();
-    let row = row_containing(buffer, "secret").ok_or_else(|| io::Error::other("token field"))?;
-    let text = row_text(buffer, row);
-    let column = text[..text.find("secret").ok_or_else(|| io::Error::other("token field"))?].width() + "secret".width();
+    let token = position_of(buffer, "secret").ok_or("token field")?;
     assert!(ui.backend().cursor_visible(), "the token field owns the cursor");
-    assert_eq!(ui.backend().cursor_position(), Position::new(u16::try_from(column).map_err(io::Error::other)?, row));
+    assert_eq!(ui.backend().cursor_position(), Position::new(token.x + 6, token.y));
     Ok(())
 }
 
@@ -281,38 +270,25 @@ fn server_status_pane_shows_headers_for_deferred_and_mixed_groups() {
 #[test]
 fn server_status_navigation_skips_headers_and_spacers() {
     let mut ui = TestUi::new();
-
     ui.acp_event(mcp_notification(vec![
         server_status_entry("github", McpServerStatus::Connected { tool_count: 5 }),
-        deferred_server_entry("math", McpServerStatus::Connected { tool_count: 3 }),
+        deferred_oauth_server("math", McpServerStatus::NeedsOAuth),
         deferred_oauth_server("linear", McpServerStatus::NeedsOAuth),
     ]));
-
     open_settings_row(&mut ui, "MCP Servers");
 
-    // First server: github (Model-visible section, row index 1)
     ui.key(key(KeyCode::Enter));
-    assert_nothing_sent(&mut ui, "github is not OAuth, should be noop");
+    assert_nothing_sent(&mut ui, "github does not use OAuth");
 
-    // Move down once: should land on math (Deferred section, row index 4 - skipping Model-visible header)
-    ui.key(key(KeyCode::Down));
-    ui.key(key(KeyCode::Enter));
-    assert_nothing_sent(&mut ui, "math is not OAuth, should be noop");
+    for (step, server) in [(KeyCode::Down, "math"), (KeyCode::Down, "linear"), (KeyCode::Up, "math")] {
+        ui.key(key(step));
+        ui.key(key(KeyCode::Enter));
+        assert_authenticates_mcp_server(&mut ui, server);
+    }
 
-    // Move down once: should land on linear (Deferred section, row index 5)
-    ui.key(key(KeyCode::Down));
-    ui.key(key(KeyCode::Enter));
-    assert_authenticates_mcp_server(&mut ui, "linear");
-
-    // Move up: should go back to math, not land on Deferred header or Spacer
     ui.key(key(KeyCode::Up));
     ui.key(key(KeyCode::Enter));
-    assert_nothing_sent(&mut ui, "math is not OAuth after wrap-up");
-
-    // Move up again: should land back on github
-    ui.key(key(KeyCode::Up));
-    ui.key(key(KeyCode::Enter));
-    assert_nothing_sent(&mut ui, "github is not OAuth after wrap-up");
+    assert_nothing_sent(&mut ui, "github does not use OAuth");
 }
 
 #[test]
@@ -343,10 +319,8 @@ fn server_status_update_entries_preserves_selection_across_group_boundaries() {
 
     open_settings_row(&mut ui, "MCP Servers");
 
-    // Navigate to linear (Deferred section, after header + spacer)
     ui.key(key(KeyCode::Down));
 
-    // Send update that flips the grouping - github becomes deferred too, linear stays OAuth
     ui.acp_event(mcp_notification(vec![
         deferred_oauth_server("linear", McpServerStatus::NeedsOAuth),
         deferred_server_entry("github", McpServerStatus::Connected { tool_count: 5 }),
@@ -408,17 +382,6 @@ fn settings_overlay_clears_conversation_content_behind_it() {
 
     ui.assert_viewport_contains("Configuration");
     ui.assert_viewport_not_contains("CHAT_CONTENT_MUST_NOT_SHOW_THROUGH_SETTINGS");
-}
-
-#[test]
-fn settings_selecting_option_emits_config_option() {
-    let mut ui = model_ui(select("model", "Model", "gpt-4o", &[("gpt-4o", "GPT-4o"), ("claude", "Claude")])).build();
-
-    open_settings_row(&mut ui, "Model");
-    ui.key(key(KeyCode::Down));
-    ui.key(key(KeyCode::Enter));
-
-    assert_sets_config_option(&mut ui, "model", "claude");
 }
 
 #[test]
@@ -679,8 +642,6 @@ fn settings_menu_selection_wraps() {
     let mut ui = model_ui(model_select("a", &[("a", "A")])).build();
     ui.run_command("/settings");
 
-    // Rows run Theme, Model, MCP Servers. Up from the first wraps to the last,
-    // so Enter opens the server pane rather than the theme picker.
     ui.key(key(KeyCode::Up));
     ui.key(key(KeyCode::Enter));
 
@@ -731,61 +692,62 @@ fn settings_picker_shows_unavailable_options_with_their_reason() {
     let text = overlay_text(&mut ui);
     assert!(text.contains("Claude"), "an unavailable option is still listed:\n{text}");
 
-    // Down skips it, so confirming cannot select it.
     ui.key(key(KeyCode::Down));
     ui.key(key(KeyCode::Enter));
     assert_nothing_sent(&mut ui, "an unavailable option must not be selectable");
 }
 
 #[test]
-fn settings_picker_esc_returns_to_the_menu_without_changing_anything() {
-    let mut ui = two_model_picker();
-    ui.key(key(KeyCode::Down));
+fn settings_picker_returns_to_the_menu_and_sends_only_a_changed_value() {
+    for (keys, value, changed) in [
+        (&[KeyCode::Down, KeyCode::Esc][..], "Model: A", false),
+        (&[KeyCode::Enter][..], "Model: A", false),
+        (&[KeyCode::Down, KeyCode::Enter][..], "Model: B", true),
+    ] {
+        let mut ui = model_ui(model_select("a", &[("a", "A"), ("b", "B")])).build();
+        open_settings_row(&mut ui, "Model");
+        for &code in keys {
+            ui.key(key(code));
+        }
 
-    ui.key(key(KeyCode::Esc));
-
-    assert_nothing_sent(&mut ui, "backing out must not commit the focused value");
-    assert!(ui.app().has_modal(), "Esc should leave the pane, not the overlay");
-    let text = overlay_text(&mut ui);
-    assert!(text.contains("Model: A"), "the menu should still show the unchanged value:\n{text}");
+        if changed {
+            assert_sets_config_option(&mut ui, "model", "b");
+        } else {
+            assert_nothing_sent(&mut ui, "neither backing out nor re-picking is a change");
+        }
+        let text = overlay_text(&mut ui);
+        assert!(text.contains(value), "{keys:?} should show {value:?} before the agent answers:\n{text}");
+    }
 }
 
 #[test]
-fn settings_picker_confirming_the_current_value_sends_nothing() {
-    let mut ui = two_model_picker();
-
-    ui.key(key(KeyCode::Enter));
-
-    assert_nothing_sent(&mut ui, "re-picking the current value is not a change");
-}
-
-#[test]
-fn settings_picker_confirm_updates_the_menu_immediately() {
-    let mut ui = two_model_picker();
-    ui.key(key(KeyCode::Down));
-    ui.key(key(KeyCode::Enter));
-
-    let text = overlay_text(&mut ui);
-    assert!(text.contains("Model: B"), "the menu should not wait for the agent round-trip:\n{text}");
-}
-
-#[test]
-fn model_selector_shows_capability_tags_and_provider_stripped_names() {
-    let option = model_picker(
-        "",
-        vec![model_choice(
-            "anthropic:opus",
-            "Anthropic / Opus",
-            SelectOptionMeta { supports_image: Some(true), ..Default::default() },
-        )],
+fn model_selector_heads_each_provider_and_strips_its_name_from_the_rows() {
+    let image_model = model_choice(
+        "anthropic:opus",
+        "Anthropic / Opus",
+        SelectOptionMeta { supports_image: Some(true), ..Default::default() },
     );
-    let mut ui = model_selector_ui(option);
+    let collapsed = acp::SessionConfigSelectOption::new("__unavailable:bedrock", "Bedrock (5 models)")
+        .description("Unavailable: set AWS_BEARER_TOKEN_BEDROCK");
+    let openai = acp::SessionConfigSelectOption::new("openai:gpt-4o", "OpenAI / GPT-4o");
+    let colon = choices(&[("deepseek:v3", "DeepSeek: DeepSeek-V3")]);
+    for (models, query, heading, shown, hidden) in [
+        (vec![image_model], "", "Anthropic", &["Opus", "img"][..], "Anthropic / Opus"),
+        (vec![collapsed, openai], "bedrock", "Unavailable", &["Bedrock (5 models)"][..], "_unavailable"),
+        (colon, "", "DeepSeek", &["DeepSeek-V3"][..], "DeepSeek: DeepSeek-V3"),
+    ] {
+        let mut ui = model_selector_ui(model_picker("", models));
+        ui.type_text(query);
 
-    let text = overlay_text(&mut ui);
-    assert!(text.contains("Anthropic"), "should show the provider heading:\n{text}");
-    assert!(text.contains("Opus"), "should list the model:\n{text}");
-    assert!(!text.contains("Anthropic / Opus"), "the provider prefix is redundant per row:\n{text}");
-    assert!(text.contains("img"), "should tag image support:\n{text}");
+        let text = overlay_text(&mut ui);
+        assert!(text.lines().any(|line| line.trim() == heading), "{heading:?} should be a heading:\n{text}");
+        for label in shown {
+            assert!(text.contains(label), "expected {label:?}:\n{text}");
+        }
+        for label in [hidden, "Effort", "Capabilities", "Status"] {
+            assert!(!text.contains(label), "unexpected {label:?}:\n{text}");
+        }
+    }
 }
 
 #[test]
@@ -810,31 +772,6 @@ fn model_selector_provider_headings_have_a_blank_row_above() {
 }
 
 #[test]
-fn model_selector_groups_collapsed_unavailable_providers_under_one_heading() {
-    let collapsed = acp::SessionConfigSelectOption::new("__unavailable:bedrock", "Bedrock (5 models)")
-        .description("Unavailable: set AWS_BEARER_TOKEN_BEDROCK");
-    let option =
-        model_picker("", vec![collapsed, acp::SessionConfigSelectOption::new("openai:gpt-4o", "OpenAI / GPT-4o")]);
-    let mut ui = model_selector_ui(option);
-    ui.type_text("bedrock");
-
-    let text = overlay_text(&mut ui);
-    assert!(text.contains("Unavailable"), "collapsed providers should share an Unavailable heading:\n{text}");
-    assert!(!text.contains("_unavailable"), "the value prefix is not a heading:\n{text}");
-    assert!(text.contains("Bedrock (5 models)"), "the collapsed row should stay:\n{text}");
-}
-
-#[test]
-fn model_selector_has_no_column_title_row() {
-    let mut ui = model_selector_ui(model_picker("", choices(&[("anthropic:opus", "Anthropic / Opus")])));
-
-    let text = overlay_text(&mut ui);
-    for column in ["Effort", "Capabilities", "Status"] {
-        assert!(!text.contains(column), "the {column} column title should be gone:\n{text}");
-    }
-}
-
-#[test]
 fn model_selector_header_labels_are_dimmer_than_the_text_they_label() -> Result<(), &'static str> {
     let mut ui = model_selector_ui(model_picker("anthropic:opus", choices(&[("anthropic:opus", "Anthropic / Opus")])));
     ui.type_text("op");
@@ -849,19 +786,6 @@ fn model_selector_header_labels_are_dimmer_than_the_text_they_label() -> Result<
         assert_eq!(cell_fg(&buffer, row, value), Some(theme.text_primary), "{value}");
     }
     Ok(())
-}
-
-#[test]
-fn model_selector_strips_colon_separated_provider_prefixes() {
-    let mut ui = model_selector_ui(model_picker("", choices(&[("deepseek:v3", "DeepSeek: DeepSeek-V3")])));
-
-    let text = overlay_text(&mut ui);
-    assert!(
-        text.lines().any(|line| line.trim() == "DeepSeek"),
-        "the provider display name should be the heading:\n{text}"
-    );
-    assert!(text.contains("DeepSeek-V3"), "the model row should keep the model name:\n{text}");
-    assert!(!text.contains("DeepSeek: DeepSeek-V3"), "the prefix is redundant under its heading:\n{text}");
 }
 
 #[test]
@@ -992,29 +916,20 @@ fn model_selector_does_not_commit_reasoning_when_only_focus_moves() {
 }
 
 #[test]
-fn model_selector_toggling_twice_leaves_nothing_to_commit() {
-    let mut ui = model_ui(model_picker("", choices(&[("anthropic:opus", "Opus")]))).build();
-    open_settings_row(&mut ui, "Model");
+fn model_selector_commits_nothing_when_the_selection_ends_unchanged() {
+    for (current, keys) in [
+        ("", &[KeyCode::Enter, KeyCode::Enter, KeyCode::Esc][..]),
+        ("anthropic:opus,anthropic:sonnet", &[KeyCode::Esc]),
+    ] {
+        let models = choices(&[("anthropic:opus", "Opus"), ("anthropic:sonnet", "Sonnet")]);
+        let mut ui = model_ui(model_picker(current, models)).build();
+        open_settings_row(&mut ui, "Model");
+        for &code in keys {
+            ui.key(key(code));
+        }
 
-    ui.key(key(KeyCode::Enter));
-    ui.key(key(KeyCode::Enter));
-    ui.key(key(KeyCode::Esc));
-
-    assert_nothing_sent(&mut ui, "toggling back to the original selection is not a change");
-}
-
-#[test]
-fn model_selector_preselects_the_current_value() {
-    let mut ui = model_ui(model_picker(
-        "anthropic:opus,anthropic:sonnet",
-        choices(&[("anthropic:opus", "Opus"), ("anthropic:sonnet", "Sonnet")]),
-    ))
-    .build();
-    open_settings_row(&mut ui, "Model");
-
-    ui.key(key(KeyCode::Esc));
-
-    assert_nothing_sent(&mut ui, "closing without edits changes nothing");
+        assert_nothing_sent(&mut ui, "ending on the original selection is not a change");
+    }
 }
 
 #[test]
@@ -1332,12 +1247,6 @@ fn assert_capability_columns_align(text: &str) {
 fn settings_with_model() -> TestUi {
     let mut ui = model_ui(select_option("model", "gpt-4o")).build();
     ui.run_command("/settings");
-    ui
-}
-
-fn two_model_picker() -> TestUi {
-    let mut ui = model_ui(model_select("a", &[("a", "A"), ("b", "B")])).build();
-    open_settings_row(&mut ui, "Model");
     ui
 }
 

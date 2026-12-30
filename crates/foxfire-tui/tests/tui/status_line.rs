@@ -1,9 +1,8 @@
+use super::support::*;
 use clankerdiff_ratatui::composite_color;
 use clankerdiff_ratatui::theme::{ReviewTheme, Rgba, ThemeError};
 use foxfire_core::session_model::WorkspaceStatus;
 use foxfire_tui::settings::{StatusLineSegmentConfig as Segment, StatusLineSettings, StatusLineStyle};
-
-use super::support::*;
 
 const CWD: Segment = Segment::Cwd { max_width: None };
 const MODEL: Segment = Segment::Model { max_width: None };
@@ -13,21 +12,14 @@ type Role = fn(&Theme) -> Color;
 
 #[test]
 fn every_builtin_renders_distinct_status_roles() -> Result<(), ThemeError> {
+    let options = vec![sonnet_model(), reasoning_option("medium", LEVELS), mode_option("code", &["code"])];
+    let mut ui = TestUiBuilder::new().session(|session| session.config_options(options)).dimensions(180, 20).build();
+    ui.acp_event(mcp_notification(vec![McpServerStatusEntry::new("linear", McpServerStatus::NeedsOAuth)]));
     for descriptor in ReviewTheme::catalog() {
         let review = ReviewTheme::builtin(&descriptor.id)?;
         let palette = review.ui;
-        let settings = UiSettings {
-            theme: foxfire_tui::settings::ThemeSettings::Builtin { id: descriptor.id },
-            ..Default::default()
-        };
-        let mut ui = TestUiBuilder::new().settings(settings).dimensions(180, 20).build();
-        ui.acp_event(config_update(vec![
-            sonnet_model(),
-            reasoning_option("medium", LEVELS),
-            mode_option("code", &["code"]),
-        ]));
+        apply_theme(&mut ui, review);
         ui.acp_event(context_usage(150_000, 200_000));
-        ui.acp_event(mcp_notification(vec![McpServerStatusEntry::new("linear", McpServerStatus::NeedsOAuth)]));
         let buffer = ui.viewport();
         for (text, color) in [
             ("aether", palette.info),
@@ -60,8 +52,7 @@ fn ui_only_theme_switch_recolors_status_mentions_and_message_surfaces() {
     ] {
         review.ui.info = info;
         review.ui.surface = surface;
-        let settings = Box::new(UiSettings::default());
-        ui.deliver_host_result(HostCommandResult::ThemeApplied(Ok((settings, Theme::from_review(review.clone())))));
+        apply_theme(&mut ui, review.clone());
         let buffer = ui.viewport();
         let color = composite_color(info, review.ui.canvas);
         assert_text_color(&buffer, "aether", color);
@@ -142,61 +133,68 @@ fn status_line_ctrl_c_confirmation_replaces_right_side_until_it_disarms() {
 }
 
 #[test]
-fn status_line_model_max_width_truncates() {
-    let settings = segments(vec![CWD], vec![Segment::Model { max_width: Some(10) }]);
-    let mut ui = TestUiBuilder::new().settings(settings).dimensions(120, 15).build();
-    ui.acp_event(config_update(vec![model_select("long", &[("long", "Very Long Model Name Indeed")])]));
-
-    ui.assert_viewport_not_contains("Very Long Model Name Indeed");
+fn status_line_shows_the_configured_segments_that_have_a_value() {
+    type Case<'a> = (UiSettings, Vec<acp::SessionConfigOption>, u16, &'a [&'a str], &'a [&'a str]);
+    let long_model = model_select("long", &[("long", "Very Long Model Name Indeed")]);
+    let two_models = model_select(
+        "claude-sonnet,claude-opus",
+        &[("claude-sonnet", "Claude Sonnet"), ("claude-opus", "Claude Opus")],
+    );
+    let mode = mode_select("code", &[("code", "Code")]);
+    let cases: [Case; 7] = [
+        (
+            segments(vec![CWD], vec![Segment::Model { max_width: Some(10) }]),
+            vec![long_model],
+            120,
+            &["…"],
+            &["Very Long Model Name Indeed"],
+        ),
+        (
+            segments(vec![CWD], vec![Segment::Agent, MODEL]),
+            vec![sonnet_model()],
+            40,
+            &["aether", "Claude Sonnet", "~/code/demo"],
+            &[],
+        ),
+        (segments(vec![CWD], vec![Segment::Agent, Segment::Mode, MODEL]), vec![], 120, &["aether"], &["··"]),
+        (segments(vec![CWD, Segment::GitRef], vec![]), vec![], 60, &["~/code/demo · main"], &["main ·"]),
+        (segments(vec![CWD], vec![Segment::Agent]), vec![sonnet_model()], 120, &[], &["Claude Sonnet", "main"]),
+        (UiSettings::default(), vec![two_models], 120, &["Claude Sonnet, Claude Opus"], &[]),
+        (UiSettings::default(), vec![sonnet_model(), mode], 120, &["Code"], &[]),
+    ];
+    for (settings, options, width, shown, hidden) in cases {
+        let mut ui = TestUiBuilder::new()
+            .session(|session| session.config_options(options))
+            .settings(settings)
+            .dimensions(width, 15)
+            .build();
+        for text in shown {
+            ui.assert_viewport_contains(text);
+        }
+        for text in hidden {
+            ui.assert_viewport_not_contains(text);
+        }
+    }
 }
 
 #[test]
-fn status_line_narrow_wraps_to_two_rows() {
-    let settings = segments(vec![CWD], vec![Segment::Agent, MODEL]);
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![sonnet_model()]))
-        .settings(settings)
-        .dimensions(40, 15)
-        .build();
+fn status_line_uses_one_row_when_wide_or_without_a_right_side() {
+    let left_only = segments(vec![CWD, Segment::Agent, MODEL], vec![]);
+    for (settings, width) in [(UiSettings::default(), 160), (left_only, 30)] {
+        let options = vec![sonnet_model(), reasoning_option("medium", LEVELS)];
+        let mut ui = TestUiBuilder::new()
+            .session(|session| session.config_options(options))
+            .settings(settings)
+            .dimensions(width, 15)
+            .build();
+        ui.acp_event(context_usage(100_000, 200_000));
 
-    ui.assert_viewport_contains("aether");
-    ui.assert_viewport_contains("Claude Sonnet");
-    ui.assert_viewport_contains("~/code/demo");
-}
-
-#[test]
-fn status_line_wide_stays_on_one_row() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![sonnet_model(), reasoning_option("medium", LEVELS)]))
-        .dimensions(160, 15)
-        .build();
-    ui.acp_event(context_usage(100_000, 200_000));
-
-    let text = ui.viewport_text();
-    assert!(text.contains("~/code/demo"), "status line should be on viewport, got:\n{text}");
-
-    let status_rows: Vec<&str> = text
-        .lines()
-        .filter(|line| line.contains("~/code/demo") || line.contains("aether") || line.contains("ctx"))
-        .collect();
-    assert_eq!(status_rows.len(), 1, "all status segments should be on one row, got:\n{text}");
-}
-
-#[test]
-fn status_line_missing_segments_no_doubled_separators() {
-    let settings = segments(vec![CWD], vec![Segment::Agent, Segment::Mode, MODEL]);
-    let mut ui = TestUiBuilder::new().settings(settings).dimensions(120, 15).build();
-
-    ui.assert_viewport_not_contains("··");
-}
-
-#[test]
-fn status_line_empty_right_no_separator_remnant() {
-    let settings = segments(vec![CWD, Segment::GitRef], vec![]);
-    let mut ui = TestUiBuilder::new().settings(settings).dimensions(60, 15).build();
-
-    ui.assert_viewport_contains("~/code/demo · main");
-    ui.assert_viewport_not_contains("main ·");
+        let text = ui.viewport_text();
+        let is_status =
+            |line: &&str| ["~/code/demo", "aether", "Claude Sonnet", "ctx"].iter().any(|s| line.contains(s));
+        assert_eq!(text.lines().filter(is_status).count(), 1, "width {width}:\n{text}");
+        assert!(text.contains("~/code/demo"), "width {width}:\n{text}");
+    }
 }
 
 #[test]
@@ -260,22 +258,14 @@ fn status_line_zero_width_no_panic() {
 }
 
 #[test]
-fn status_line_multi_model_comma_separated() {
-    let mut ui = status_ui();
-    let both = &[("claude-sonnet", "Claude Sonnet"), ("claude-opus", "Claude Opus")];
-    ui.acp_event(config_update(vec![model_select("claude-sonnet,claude-opus", both)]));
-
-    ui.assert_viewport_contains("Claude Sonnet, Claude Opus");
-}
-
-#[test]
-fn status_line_reordered_segments_render_in_configured_order() {
+fn status_line_reordered_segments_render_in_configured_order() -> Result<(), &'static str> {
     let mut ui = TestUiBuilder::new().settings(segments(vec![Segment::Agent], vec![CWD])).dimensions(120, 15).build();
 
     let text = ui.viewport_text();
-    let agent_pos = text.find("aether").expect("should contain agent");
-    let cwd_pos = text.find("~/code/demo").expect("should contain cwd");
+    let agent_pos = text.find("aether").ok_or("the agent segment")?;
+    let cwd_pos = text.find("~/code/demo").ok_or("the directory segment")?;
     assert!(agent_pos < cwd_pos, "agent should render before cwd, got:\n{text}");
+    Ok(())
 }
 
 #[test]
@@ -293,44 +283,6 @@ fn status_line_unicode_truncation_uses_display_width() {
 }
 
 #[test]
-fn status_line_mode_displays_current_mode() {
-    let mut ui = status_ui();
-    ui.acp_event(config_update(vec![sonnet_model(), mode_select("code", &[("code", "Code")])]));
-
-    ui.assert_viewport_contains("Code");
-}
-
-#[test]
-fn status_line_hidden_segments_do_not_appear() {
-    let settings = segments(vec![CWD], vec![Segment::Agent]);
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![sonnet_model()]))
-        .settings(settings)
-        .dimensions(120, 15)
-        .build();
-
-    ui.assert_viewport_not_contains("Claude Sonnet");
-    ui.assert_viewport_not_contains("main");
-}
-
-#[test]
-fn status_line_narrow_without_right_produces_one_line() {
-    let settings = segments(vec![CWD, Segment::Agent, MODEL], vec![]);
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![sonnet_model()]))
-        .settings(settings)
-        .dimensions(30, 15)
-        .build();
-
-    let text = ui.viewport_text();
-    let status_rows: Vec<&str> = text
-        .lines()
-        .filter(|line| line.contains("~/code/demo") || line.contains("aether") || line.contains("Claude Sonnet"))
-        .collect();
-    assert_eq!(status_rows.len(), 1, "omitting right should produce exactly 1 status row, got:\n{text}");
-}
-
-#[test]
 fn status_line_two_row_overflow_truncates_at_display_width() {
     for display_dir in ["~/very-long-directory-name-that-should-be-truncated", "~/日本語の長いディレクトリパス"]
     {
@@ -345,6 +297,11 @@ fn status_line_two_row_overflow_truncates_at_display_width() {
 
         ui.assert_viewport_contains("…");
     }
+}
+
+fn apply_theme(ui: &mut TestUi, review: ReviewTheme) {
+    let applied = (Box::new(UiSettings::default()), Theme::from_review(review));
+    ui.deliver_host_result(HostCommandResult::ThemeApplied(Ok(applied)));
 }
 
 fn segments(left: Vec<Segment>, right: Vec<Segment>) -> UiSettings {
