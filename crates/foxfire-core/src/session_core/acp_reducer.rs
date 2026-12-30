@@ -44,7 +44,10 @@ impl SessionCore {
                     },
                 ));
             }
-            AcpEvent::McpNotification(notification) => self.on_mcp_notification(&notification),
+            AcpEvent::McpNotification(McpNotification::ServerStatus { servers }) => {
+                self.session.update_server_statuses(servers);
+                self.settings_changed(SessionSetting::ServerStatuses);
+            }
             AcpEvent::AuthStatusUpdated(update) => {
                 self.set_auth_status(acp::AuthStatusResponse::new(update.state).accounts(update.accounts));
             }
@@ -68,12 +71,6 @@ impl SessionCore {
         }
         self.questions.push(pending);
         self.effects.push(Effect::ElicitationRequested);
-    }
-
-    fn on_mcp_notification(&mut self, notification: &McpNotification) {
-        let McpNotification::ServerStatus { servers } = notification;
-        self.session.update_server_statuses(servers);
-        self.settings_changed(SessionSetting::ServerStatuses);
     }
 
     fn is_current(&self, event: &AcpEvent) -> bool {

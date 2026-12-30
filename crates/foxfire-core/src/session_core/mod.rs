@@ -3,7 +3,7 @@ mod projection;
 mod prompts;
 mod transitions;
 
-pub use projection::{Projection, ProjectionCursor, ViewAction};
+pub use projection::{NativeUpdate, Projection, ViewAction};
 
 pub use prompts::{QueuedPrompt, prompt_suggestion_text};
 
@@ -26,6 +26,8 @@ use std::sync::Arc;
 
 pub enum Input {
     Projection(Box<Projection>),
+    Native(Box<NativeUpdate>),
+    WorkspaceFiles(FileListing),
     Event(AcpEvent),
     Elicitation(PendingElicitation),
     Result(CommandResult),
@@ -43,9 +45,23 @@ pub struct SessionCore {
     pub(crate) questions: Vec<PendingElicitation>,
     pub(crate) concurrent_questions: bool,
     git_review: GitReview,
+    workspace_files: Option<FileListing>,
     artifact_loads: Vec<(ArtifactId, Option<RequestId>)>,
     prompt_search: PromptSearchState,
     effects: Vec<Effect>,
+}
+
+/// Initial presentation shared by the application hosts. No ACP handshake is required for a view.
+#[derive(Clone)]
+pub struct SessionViewConfig {
+    pub session_id: acp::SessionId,
+    pub model: SessionModel,
+}
+
+impl From<SessionCoreConfig> for SessionViewConfig {
+    fn from(config: SessionCoreConfig) -> Self {
+        Self { session_id: config.session_response.session_id.clone(), model: SessionModel::from_config(config) }
+    }
 }
 
 #[derive(Clone)]
@@ -75,6 +91,7 @@ pub enum Effect {
     SessionChanged,
     SessionSettingsChanged(SessionSetting),
     GitReviewChanged,
+    WorkspaceFilesChanged,
     WorkspacesListed(Vec<WorkspaceEntry>),
     PromptSearchUpdated,
     ConnectionClosed,
@@ -100,11 +117,12 @@ pub enum ForegroundOperation {
 }
 
 impl SessionCore {
-    pub fn new(config: SessionCoreConfig) -> Self {
-        let conversation = Conversation::new(config.session_response.session_id.clone());
+    pub fn new(config: impl Into<SessionViewConfig>) -> Self {
+        let config = config.into();
+        let conversation = Conversation::new(config.session_id);
         Self {
             projected: false,
-            session: SessionModel::from_config(config),
+            session: config.model,
             conversation,
             available_commands: Vec::new(),
             prompt_suggestions: Vec::new(),
@@ -114,6 +132,7 @@ impl SessionCore {
             questions: Vec::new(),
             concurrent_questions: false,
             git_review: GitReview::Closed,
+            workspace_files: None,
             artifact_loads: Vec::new(),
             prompt_search: PromptSearchState::default(),
             effects: Vec::new(),
@@ -165,7 +184,14 @@ impl SessionCore {
     }
 
     pub fn files(&self) -> FileListing {
-        FileListing::of(self.git_review().map(Arc::as_ref))
+        self.workspace_files.clone().unwrap_or_else(|| FileListing::of(self.git_review().map(Arc::as_ref)))
+    }
+
+    /// Only review-backed workspaces need to open a review to browse files.
+    pub fn ensure_files(&mut self) {
+        if self.workspace_files.is_none() {
+            self.ensure_git_review();
+        }
     }
 
     pub fn prompt_search(&self) -> &PromptSearchState {
@@ -187,6 +213,11 @@ impl SessionCore {
     pub fn on_input(&mut self, input: Input) {
         match input {
             Input::Projection(update) => self.apply_projection(*update),
+            Input::Native(update) => self.apply_native(*update),
+            Input::WorkspaceFiles(files) => {
+                self.workspace_files = Some(files);
+                self.effects.push(Effect::WorkspaceFilesChanged);
+            }
             Input::Elicitation(pending) => self.ask(pending),
             Input::Event(event) => self.on_acp_event(event),
             Input::Result(result) => self.on_command_result(result),

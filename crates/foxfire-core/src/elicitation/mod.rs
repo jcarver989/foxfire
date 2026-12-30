@@ -105,17 +105,6 @@ impl PendingElicitation {
         }
     }
 
-    pub(crate) fn for_view(&self) -> Self {
-        Self {
-            id: self.id,
-            elicitation: self.elicitation.clone(),
-            request_id: self.request_id.clone(),
-            session: self.session.clone(),
-            withdrawal: None,
-            reply: None,
-        }
-    }
-
     pub fn answer(mut self, answer: ElicitationAnswer) {
         if let Some(reply) = self.reply.take() {
             reply(&self.elicitation, answer);

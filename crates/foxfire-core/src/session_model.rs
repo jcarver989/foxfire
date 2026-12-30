@@ -127,6 +127,27 @@ impl SessionModel {
         None
     }
 
+    /// An attached workspace does not expose the host's credentials or native capabilities.
+    pub fn remote(
+        agent_name: String,
+        config_options: Vec<LocalConfigOption>,
+        workspace_status: WorkspaceStatus,
+    ) -> Self {
+        Self {
+            agent_name,
+            working_dir: workspace_status.display_dir.clone().into(),
+            workspace_access: WorkspaceAccess::Remote,
+            workspace_status,
+            session_capabilities: None,
+            capabilities: AetherCapabilities::default(),
+            config_options,
+            auth_methods: Vec::new(),
+            supports_auth_status: false,
+            auth_status: None,
+            server_statuses: Vec::new(),
+        }
+    }
+
     pub(crate) fn from_config(config: SessionCoreConfig) -> Self {
         let SessionCoreConfig {
             initialize_response,
@@ -154,12 +175,16 @@ impl SessionModel {
         }
     }
 
-    pub(crate) fn update_server_statuses(&mut self, statuses: &[McpServerStatusEntry]) {
-        self.server_statuses = statuses.to_vec();
+    pub(crate) fn update_server_statuses(&mut self, statuses: Vec<McpServerStatusEntry>) {
+        self.server_statuses = statuses;
     }
 
     pub(crate) fn set_auth_status(&mut self, auth_status: acp::AuthStatusResponse) {
         self.auth_status = Some(auth_status);
+    }
+
+    pub(crate) fn set_config_options(&mut self, options: Vec<LocalConfigOption>) {
+        self.config_options = options;
     }
 
     pub(crate) fn update_config_options(&mut self, config_options: Vec<acp::SessionConfigOption>) {
@@ -187,7 +212,7 @@ impl SessionModel {
         self.working_dir = working_dir;
     }
 
-    pub(crate) fn set_workspace_status(&mut self, workspace_status: WorkspaceStatus) {
+    pub fn set_workspace_status(&mut self, workspace_status: WorkspaceStatus) {
         self.workspace_status = workspace_status;
     }
 }

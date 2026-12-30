@@ -494,8 +494,10 @@ fn an_agent_config_update_replaces_the_session_selections() {
     let mut core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![model("slow"), mode]).build());
     assert_eq!(selections(&core), [("model", "slow"), ("mode", "plan")]);
 
+    let pending = core.native_update(&mut Vec::new(), Vec::new());
     let update = SessionUpdate::ConfigOptionUpdate(acp::ConfigOptionUpdate::new(vec![model("fast")]));
     receive(&mut core, on_session("test-session", update));
+    core.on_input(pending);
 
     assert_eq!(selections(&core), [("model", "fast")]);
     assert!(matches!(core.take_effects()[..], [Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)]));

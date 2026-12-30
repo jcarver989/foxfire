@@ -140,9 +140,7 @@ impl ConversationPatch {
             }
         }
         patch.activity = activity;
-        if activity != Activity::Idle {
-            patch.work = WorkState::Running;
-        }
+
         *self = patch;
     }
 
