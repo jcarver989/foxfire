@@ -1,9 +1,9 @@
 use super::BlockSession;
-use crate::file_tree::{EntryKind, FileTree, FileTreeExt, TreeConfig, TreeError};
+use crate::file_tree::{FileTree, TreeConfig, TreeError, list_files};
 use clankerdiff_core::RepoPath;
 use foxfire_core::composer::file_listing::{FileListing, RepoFiles};
 use foxfire_core::session_core::Input;
-use foxfire_runtime::{BlockHandle, CallError, Client, Lifetime};
+use foxfire_runtime::{CallError, Client, Lifetime};
 use std::path::PathBuf;
 
 impl BlockSession {
@@ -30,33 +30,8 @@ async fn list(client: Client, root: PathBuf) -> Result<RepoFiles, CallError<Tree
         .lifetime(Lifetime::Session)
         .await
         .map_err(CallError::Runtime)?;
-    let paths = walk(&tree).await;
+    let paths = list_files(&tree).await;
     let _ = tree.close().await;
-    Ok(RepoFiles { root, paths: paths?.into() })
-}
-
-async fn walk(tree: &BlockHandle<FileTree>) -> Result<Vec<RepoPath>, CallError<TreeError>> {
-    let mut directories = vec![None];
-    let mut paths = Vec::new();
-    while let Some(directory) = directories.pop() {
-        let mut cursor = None;
-        loop {
-            let page = tree.list(directory.clone(), cursor).await?;
-            for entry in page.entries {
-                match entry.kind {
-                    EntryKind::Directory => directories.push(Some(entry.path)),
-                    EntryKind::File => {
-                        if let Ok(path) = RepoPath::new(entry.path.as_str()) {
-                            paths.push(path);
-                        }
-                    }
-                    EntryKind::Symlink | EntryKind::Other => (),
-                }
-            }
-            let Some(next) = page.next else { break };
-            cursor = Some(next);
-        }
-    }
-    paths.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
-    Ok(paths)
+    let paths = paths?.into_iter().filter_map(|path| RepoPath::new(path.as_str()).ok()).collect::<Vec<_>>();
+    Ok(RepoFiles { root, paths: paths.into() })
 }

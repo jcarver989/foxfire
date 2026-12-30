@@ -1,5 +1,5 @@
 use super::*;
-use foxfire_blocks::file_tree::{EntryKind, file_tree_api};
+use foxfire_blocks::file_tree::{EntryKind, file_tree_api, list_files};
 use foxfire_blocks::files::FileSelected;
 use foxfire_core::command::{Command, GitReviewCommand};
 use foxfire_core::composer::file_listing::FileListing;
@@ -18,9 +18,7 @@ async fn session_lists_nested_workspace_files_without_review() -> TestResult {
     view.core.take_effects();
     view.core.ensure_files();
     assert!(view.core.take_effects().is_empty());
-    while view.core.files() == FileListing::Pending {
-        view.core.on_input(view.session.next().await);
-    }
+    view.until(|core| core.files() != FileListing::Pending).await;
     assert!(view.core.take_effects().iter().any(|effect| matches!(effect, Effect::WorkspaceFilesChanged)));
     let files = view.core.files().into_result().map_err(io::Error::other)?;
     assert_eq!(files.root, view.core.session().working_dir());
@@ -103,6 +101,8 @@ async fn scoped_pages_are_ordered_and_cursors_are_bound_to_directory_and_refresh
         assert_eq!(entry.path.as_str(), format!("src/{n:03}"));
         assert_eq!(entry.kind, EntryKind::File);
     }
+    let files = list_files(&tree).await?;
+    assert!(files.iter().eq(entries[..260].iter().map(|entry| &entry.path)));
     tree.refresh().await?;
     assert!(matches!(tree.list(None, cursor).await, Err(CallError::Domain(TreeError::StaleCursor))));
     assert!(matches!(

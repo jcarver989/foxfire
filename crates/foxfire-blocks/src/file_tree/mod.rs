@@ -7,6 +7,11 @@ use thiserror::Error;
 
 use crate::files::{FileSelected, RepoPath};
 
+#[cfg(feature = "client")]
+mod client;
+#[cfg(feature = "client")]
+pub use client::list_files;
+
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod native;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
