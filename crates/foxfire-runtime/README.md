@@ -1,9 +1,9 @@
-Typed block contracts, clients and a native, in-process host.
+Typed block contracts, local and remote clients, and a native actor host.
 Defaults to `authoring` (the three macros) and `host` (native Tokio actors,
 including `client`). For browser contracts and typed calls, disable defaults
 and enable `authoring,client`. For handwritten contracts alone, use no features.
-`websocket` reserves the client feature for a future transport; calls here
-are in-process and never serialize their arguments.
+`websocket` adds the native WebSocket transport. In-process calls bypass
+JSON serialization and the transport entirely.
 
 Declare methods without receivers or scheduling details. Implement them on
 an actor, using the same argument names and an optional trailing context.
@@ -63,4 +63,43 @@ pub async fn run() -> Result<(), CallError<Overflow>> {
 ```
 
 Handles share their client's session. Runtime-owned instances survive that
-session; session-owned instances close when the last client or handle drops.
+session. For local clients, session-owned instances close when the last
+client or handle drops.
+
+## Remote sessions
+
+On native targets, `Remote::connect` takes a `FrameTransport` and an optional
+resume token. It completes the `runtime.info` handshake before returning.
+For one-shot automation, `Remote::connect_once(link)` requests `resumable: false`.
+It receives no resume secret and releases the session on disconnect.
+Use `remote.client()` for the same typed calls, watches and events as above,
+or `remote.request()` and `remote.subscribe()` for catalog-driven tools.
+
+```rust,no_run
+# #[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
+# async fn example() -> Result<(), foxfire_runtime::RpcError> {
+use foxfire_runtime::{Remote, RpcError, connect_websocket};
+let link = connect_websocket("ws://127.0.0.1:7777/blocks/v1")
+    .await.map_err(|_| RpcError::unavailable())?;
+let remote = Remote::connect(link, None).await?;
+let catalog = remote.client().describe().await?;
+# Ok(())
+# }
+```
+
+`connect_websocket` also accepts a prepared WebSocket handshake request for
+proxy-specific headers or subprotocols. Browser clients can offer protocols
+through the standard `WebSocket` constructor. The proxy handles negotiation.
+
+An embedding host creates one `RpcServer::new(&runtime, grace)` and shares it
+across connections. Authenticate **before** calling `serve`, supply a stable
+principal and explicit grants, and publish policy changes over the watch
+channel. The server does not authenticate arbitrary frames. Use an encrypted
+channel outside a trusted local boundary.
+
+Disconnect cancels pending calls and ends subscriptions. To reclaim private
+instances before `grace_ms`, connect to the same endpoint with the secret from
+`remote.info().resume_token`. Check the runtime ID, replace the secret with the
+rotated value and reattach and subscribe again. Never log tokens. An expired
+session needs an explicit fresh connection. Transport loss (`RuntimeError::TransportLost`, RPC client code
+`-1`) does not tell you whether a mutation committed; do not blindly retry it.
