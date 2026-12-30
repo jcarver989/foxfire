@@ -32,9 +32,9 @@ struct Request {
     reply: Reply,
 }
 
-struct Pending {
-    agent: AgentProfile,
-    replies: Vec<Reply>,
+enum Entry {
+    Cached(Box<Connection>),
+    InFlight(Vec<Reply>),
 }
 
 impl SessionKey {
@@ -73,49 +73,53 @@ impl SessionSource for AcpSessions {
 }
 
 async fn cache(connector: Arc<AgentConnector>, mut requests: mpsc::UnboundedReceiver<Request>) {
-    let mut connections = Vec::<(AgentProfile, Connection)>::new();
-    let mut pending = Vec::<Pending>::new();
+    let mut entries = Vec::<(AgentProfile, Entry)>::new();
     let mut listings = FuturesUnordered::new();
     loop {
         tokio::select! {
             request = requests.recv() => {
                 let Some(Request { agent, reply }) = request else { return };
-                if let Some(active) = pending.iter_mut().find(|active| active.agent == agent) {
-                    active.replies.push(reply);
-                    continue;
-                }
-                let connection = connections.iter().position(|(open, _)| *open == agent)
-                    .map(|index| connections.swap_remove(index).1);
-                pending.push(Pending { agent: agent.clone(), replies: vec![reply] });
+                let entry = entries.iter().position(|(profile, _)| *profile == agent)
+                    .map(|index| entries.swap_remove(index).1);
+                let connection = match entry {
+                    Some(Entry::InFlight(mut replies)) => {
+                        replies.push(reply);
+                        entries.push((agent, Entry::InFlight(replies)));
+                        continue;
+                    }
+                    Some(Entry::Cached(connection)) => Some(*connection),
+                    None => None,
+                };
+                entries.push((agent.clone(), Entry::InFlight(vec![reply])));
                 listings.push(list(connector.clone(), agent, connection));
             }
             Some((agent, result)) = listings.next() => {
-                let Some(index) = pending.iter().position(|active| active.agent == agent) else { continue };
-                let mut replies = pending.swap_remove(index).replies;
-                let Some(last) = replies.pop() else { continue };
-                match result {
-                    Ok((connection, sessions)) => {
-                        connections.retain(|(open, _)| open.name != agent.name || open.workspace != agent.workspace);
-                        connections.push((agent, connection));
-                        for reply in replies {
-                            let _ = reply.send(Ok(sessions.clone()));
-                        }
-                        let _ = last.send(Ok(sessions));
-                    }
-                    Err(error) if replies.is_empty() => {
-                        let _ = last.send(Err(error));
-                    }
-                    Err(error) => {
-                        let error = Arc::new(error);
-                        for reply in replies {
-                            let _ = reply.send(Err(ConnectError::Shared(error.clone())));
-                        }
-                        let _ = last.send(Err(ConnectError::Shared(error)));
-                    }
-                }
+                let Some(index) = entries.iter().position(|(profile, _)| *profile == agent) else { continue };
+                let Entry::InFlight(replies) = entries.swap_remove(index).1 else { unreachable!() };
+                let listing = result.map(|(connection, sessions)| {
+                    entries.retain(|(profile, entry)| {
+                        matches!(entry, Entry::InFlight(_)) || profile.name != agent.name || profile.workspace != agent.workspace
+                    });
+                    entries.push((agent, Entry::Cached(Box::new(connection))));
+                    sessions
+                });
+                fan_out(replies, listing);
             }
         }
     }
+}
+
+fn fan_out(mut replies: Vec<Reply>, listing: Listing) {
+    let Some(last) = replies.pop() else { return };
+    if replies.is_empty() {
+        let _ = last.send(listing);
+        return;
+    }
+    let shared = listing.map_err(Arc::new);
+    for reply in replies {
+        let _ = reply.send(shared.clone().map_err(ConnectError::Shared));
+    }
+    let _ = last.send(shared.map_err(ConnectError::Shared));
 }
 
 async fn list(
