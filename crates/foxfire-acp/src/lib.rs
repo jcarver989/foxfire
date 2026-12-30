@@ -8,7 +8,7 @@ pub mod artifact_review;
 pub mod config_option_id;
 #[cfg(feature = "protocol")]
 pub mod content;
-#[cfg(feature = "client")]
+#[cfg(feature = "protocol")]
 pub mod conversation;
 pub mod display_meta;
 pub mod elicitation;
@@ -26,7 +26,7 @@ pub use status::{Activity, ToolStatus};
 #[cfg(feature = "websocket")]
 pub mod websocket;
 
-#[cfg(feature = "client")]
+#[cfg(feature = "protocol")]
 pub mod client;
 
 #[cfg(feature = "client")]
