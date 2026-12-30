@@ -34,6 +34,7 @@ use foxfire_runtime::{BlockHandle, CallError, Client, RpcError, Runtime, Runtime
 use std::os::unix::fs::symlink;
 use std::{fs, io};
 use thiserror::Error;
+use tokio::sync::oneshot::error::RecvError;
 
 pub(crate) type TestResult<T = ()> = Result<T, TestError>;
 
@@ -70,7 +71,7 @@ pub(crate) enum TestError {
     #[error(transparent)]
     Upstream(#[from] agent_client_protocol::Error),
     #[error(transparent)]
-    Receiver(#[from] tokio::sync::oneshot::error::RecvError),
+    Receiver(#[from] RecvError),
     #[error("stream ended")]
     Ended,
 }

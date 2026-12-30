@@ -13,6 +13,7 @@ use crate::ui::{
 use chrono::{DateTime, Utc};
 use rouge::core::{AnyView, Ink, Styled, View, auto, div, dynamic, motion, pct, px, show, text, view};
 use rouge::reactive::{Signal, Stored, effect, memo, signal, stored, untrack};
+use std::slice::from_ref;
 use std::sync::Arc;
 
 /// Opens or closes the past sessions tray under a new thread's composer.
@@ -175,7 +176,7 @@ impl PastSessions {
             let shown = agent.clone();
             segment(label).test_id(id).selected(move || self.agent().as_ref() == Some(&shown)).on_click(move || {
                 self.chosen.set(Some(agent.clone()));
-                self.history.list(std::slice::from_ref(&agent));
+                self.history.list(from_ref(&agent));
             })
         });
         segmented_control().test_id("past-sessions-agents").children(segments).into_any()

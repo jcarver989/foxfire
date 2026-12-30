@@ -3,6 +3,7 @@ use crate::thread::Thread;
 use crate::ui::spawn_in;
 use crate::ui::tokens::Space;
 use crate::ui::{ControlSize, IconName, UiStyles, button, chip, icon_button, segment, segmented_control};
+use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::artifact::comment::{Anchor, ArtifactComment};
 use foxfire_acp::artifact::{Artifact, ArtifactId};
 use rouge::core::{Color, FocusHandle, Role, Styled, Theme, View, div, dynamic, focus_handle, show, text, view};
@@ -245,11 +246,7 @@ impl Annotations {
                 }
             }
             Heard::Resolve { number, resolved } => self.thread.update_core(|c| {
-                c.resolve_comment(foxfire_acp::artifact::comment::ResolveCommentParams {
-                    session_id: c.session_id().clone(),
-                    number,
-                    resolved,
-                });
+                c.resolve_comment(ResolveCommentParams { session_id: c.session_id().clone(), number, resolved });
             }),
             Heard::Hover { number } => {
                 self.drafts.hovered.set_if_changed(number);

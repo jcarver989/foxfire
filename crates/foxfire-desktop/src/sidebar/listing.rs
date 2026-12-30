@@ -7,6 +7,7 @@ use crate::remotes::{
 use crate::sessions::SessionKey;
 use crate::threads::{Thread, ThreadManager, ThreadStatus};
 use chrono::{DateTime, Utc};
+use std::iter::once;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -181,9 +182,7 @@ impl Listing<'_> {
             (None, _) => "Not launched".to_owned(),
             (Some(_), _) if remote.is_static() => remote.name.clone(),
             (Some(_), None) => state_label.unwrap_or_default(),
-            (Some(id), Some(_)) => {
-                std::iter::once(short_id(id).to_owned()).chain(state_label).collect::<Vec<_>>().join(" · ")
-            }
+            (Some(id), Some(_)) => once(short_id(id).to_owned()).chain(state_label).collect::<Vec<_>>().join(" · "),
         };
         let (unread, selected) = self.attention(thread);
         Row {

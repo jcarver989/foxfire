@@ -2,6 +2,8 @@ use crate::meta::{from_meta, to_meta};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::fmt;
+use std::iter;
 use std::path::PathBuf;
 
 pub const ARTIFACT_REVIEW_UI_KIND: &str = "artifactReview";
@@ -37,12 +39,12 @@ impl ArtifactReviewSubmission {
             Self::Approved => (ArtifactReviewDecision::Approved, None),
             Self::Feedback { feedback } => (ArtifactReviewDecision::Feedback, Some(feedback.as_str())),
         };
-        std::iter::once(("decision", decision.as_str())).chain(feedback.map(|feedback| ("feedback", feedback)))
+        iter::once(("decision", decision.as_str())).chain(feedback.map(|feedback| ("feedback", feedback)))
     }
 }
 
-impl std::fmt::Display for ArtifactReviewDecision {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ArtifactReviewDecision {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
 }

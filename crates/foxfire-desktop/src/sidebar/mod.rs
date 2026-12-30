@@ -516,7 +516,7 @@ impl Sidebar {
                 .id("menu-edit-remotes")
                 .icon(IconName::Pencil)
         });
-        std::iter::once(refresh).chain(edit).collect()
+        once(refresh).chain(edit).collect()
     }
 
     fn open_path(self, path: &Path) {

@@ -2,6 +2,7 @@ use crate::error::Error;
 use crate::process::{docker, docker_shown, git, validate_runtime};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::env::temp_dir;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -129,7 +130,7 @@ impl Project {
     /// `relay_source` is the project whose upstream supplies `foxfire-relay`,
     /// when that is not this project. `dockerfile` replaces the built-in one.
     pub fn warm(&self, relay_source: Option<&Self>, dockerfile: Option<&Path>) -> Result<String, Error> {
-        let scratch = TempDir::new().map_err(|source| Error::Io { path: std::env::temp_dir(), source })?;
+        let scratch = TempDir::new().map_err(|source| Error::Io { path: temp_dir(), source })?;
         let context = scratch.path().join("context");
         let project_src = scratch.path().join("project");
         let sha = self.bundle(&project_src)?;
@@ -242,7 +243,7 @@ impl Project {
         // Stopping the container is what quiesces the agent: no process
         // survives it, whatever the agent started.
         docker(&["container", "stop", id])?;
-        let marker = NamedTempFile::new().map_err(|source| Error::Io { path: std::env::temp_dir(), source })?;
+        let marker = NamedTempFile::new().map_err(|source| Error::Io { path: temp_dir(), source })?;
         docker(&["container", "cp", &text(marker.path()), &format!("{id}:{EXPORT_MARKER}")])?;
         docker(&["container", "start", id])?;
         if let Err(error) = self.export(id, &work_ref, &pending) {

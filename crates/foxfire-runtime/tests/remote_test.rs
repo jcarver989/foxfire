@@ -7,8 +7,10 @@ mod error;
 
 use contract::{Changed, Counter, CounterExt};
 use foxfire_runtime::{Block, Event, StreamError};
+use std::future::pending;
 use std::pin::Pin;
 use std::task::Poll;
+use tokio::sync::mpsc::unbounded_channel;
 
 use foxfire_runtime::{BlockId, FrameTransport, Remote, RpcError, RuntimeError, TransportError};
 use futures::{SinkExt, StreamExt, poll};
@@ -138,12 +140,12 @@ async fn callback_is_connection_owned_and_cancel_waits_for_unsubscribe() -> Resu
     let handler = |_: Event<Changed>| async { Ok::<_, RuntimeError>(()) };
     assert!(matches!(other.client().on(&source, handler).await, Err(RuntimeError::Forbidden)));
     for cancel in [true, false] {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = unbounded_channel();
         let (opening, request) = start(
             &mut peer,
             client.on(&source, move |event: Event<Changed>| {
                 let _ = tx.send(event.data.value);
-                std::future::pending::<Result<(), RuntimeError>>()
+                pending::<Result<(), RuntimeError>>()
             }),
         )
         .await?;

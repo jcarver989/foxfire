@@ -1,5 +1,6 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use tokio::task::yield_now;
 
 use foxfire_runtime::prelude::*;
 use futures::{SinkExt, StreamExt};
@@ -72,7 +73,7 @@ async fn resume_is_atomic_rotates_and_expires_only_private_blocks() -> TestResul
     advance(GRACE).await;
     assert!(matches!(connect(&server,"owner",Some(rotated)).await,Err(e) if e.runtime()==RuntimeError::SessionExpired));
     while fixture.client.list().await?.len() != 1 {
-        tokio::task::yield_now().await;
+        yield_now().await;
     }
     assert_eq!(fixture.client.list().await?[0].id, shared);
     fixture.shutdown().await
@@ -138,7 +139,7 @@ async fn disconnect_during_creation_releases_the_reservation_at_expiry() -> Test
     advance(GRACE).await;
     loop {
         match fixture.client.ensure::<Counter>(BlockKey::parse("pending")?, 2).await {
-            Err(RuntimeError::KeyConflict | RuntimeError::Closed) => tokio::task::yield_now().await,
+            Err(RuntimeError::KeyConflict | RuntimeError::Closed) => yield_now().await,
             result => {
                 assert_eq!(result?.state().await?.state, 2);
                 break;

@@ -1,6 +1,7 @@
 use clap::Parser;
 use foxfire_relay::{BlocksError, BlocksRelay, Cli, Command, EventOutput, Options, validate};
 use std::env::current_dir;
+use std::io::stderr;
 use std::io::stdout;
 use std::path::absolute;
 use std::process::ExitCode;
@@ -17,7 +18,7 @@ fn main() -> ExitCode {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info"))
         .add_directive("tungstenite=off".parse().expect("static filter"));
-    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt().with_env_filter(filter).with_writer(stderr).init();
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

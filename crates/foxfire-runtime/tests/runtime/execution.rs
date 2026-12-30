@@ -1,4 +1,5 @@
 use std::sync::atomic::Ordering;
+use tokio::task::yield_now;
 
 use foxfire_runtime::prelude::*;
 use futures::{StreamExt, poll};
@@ -47,7 +48,7 @@ async fn cancellation_bypasses_full_mailbox_and_skips_abandoned_writes() -> Test
     controls.read.release.notify_one();
     loop {
         match counter.call(Set::now(8)).await {
-            Err(CallError::Runtime(RuntimeError::Busy)) => tokio::task::yield_now().await,
+            Err(CallError::Runtime(RuntimeError::Busy)) => yield_now().await,
             result => break result?,
         }
     }

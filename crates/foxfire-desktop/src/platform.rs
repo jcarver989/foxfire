@@ -151,13 +151,12 @@ fn system_notification(notification: &Notification) -> PlatformFuture<bool> {
         .summary(&notification.title)
         .body(&notification.body)
         .action(DEFAULT_ACTION, DEFAULT_ACTION);
-    let spawned =
-        std::thread::Builder::new().name("system-notification".to_owned()).spawn(move || match built.show() {
-            Ok(handle) => handle.wait_for_action(|action| {
-                let _ = clicked.send(action == DEFAULT_ACTION);
-            }),
-            Err(error) => tracing::warn!(%error, "could not show a system notification"),
-        });
+    let spawned = thread::Builder::new().name("system-notification".to_owned()).spawn(move || match built.show() {
+        Ok(handle) => handle.wait_for_action(|action| {
+            let _ = clicked.send(action == DEFAULT_ACTION);
+        }),
+        Err(error) => tracing::warn!(%error, "could not show a system notification"),
+    });
     if let Err(error) = spawned {
         tracing::warn!(%error, "could not start the system notification thread");
     }
@@ -168,7 +167,7 @@ fn system_notification(notification: &Notification) -> PlatformFuture<bool> {
 fn system_notification(notification: &Notification) -> PlatformFuture<bool> {
     let (title, body) = (notification.title.clone(), notification.body.clone());
     // Delivery spins a run loop; on the UI thread that re-enters winit's event handler, which aborts the app.
-    let spawned = std::thread::Builder::new().name("system-notification".to_owned()).spawn(move || {
+    let spawned = thread::Builder::new().name("system-notification".to_owned()).spawn(move || {
         // An unbundled app has no identifier, and without one mac-notification-sys asks macOS to find an
         // application named "use_default", which shows a blocking "Where is use_default?" dialog. A bundled app
         // notifies under its own identifier.

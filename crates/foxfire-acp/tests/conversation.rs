@@ -10,6 +10,7 @@ use foxfire_acp::testing::{
     running_notification, running_state, session_reference, spawned, sub_agent_tool_update,
 };
 use serde_json::{Map, from_slice, json, to_vec};
+use std::borrow::Cow;
 
 #[test]
 fn a_streamed_patch_only_applies_to_its_exact_base() -> serde_json::Result<()> {
@@ -667,7 +668,7 @@ fn a_sub_agent_keeps_its_own_transcript() {
     conversation.apply_event(&sub_agent_tool_call("child", "grep"));
 
     let items = sub_agent(&conversation).items();
-    let transcript: Vec<_> = items.iter().map(|item| item.text().map(std::borrow::Cow::into_owned)).collect();
+    let transcript: Vec<_> = items.iter().map(|item| item.text().map(Cow::into_owned)).collect();
     assert_eq!(transcript, [Some("Find the bug".to_string()), Some("Found it".to_string()), None]);
     assert_eq!(conversation.items().len(), 1, "the sub-agent's transcript stays out of the parent's");
 }
@@ -940,7 +941,7 @@ fn notices_are_distinct_from_user_content() {
 }
 
 #[test]
-fn items_serialize_with_their_kind_and_protocol_content() {
+fn items_serialize_with_their_kind_and_protocol_content() -> serde_json::Result<()> {
     let mut conversation = conversation();
     conversation.apply_event(&running());
     conversation.apply_event(&agent_chunk("reply", "hello"));
@@ -948,7 +949,7 @@ fn items_serialize_with_their_kind_and_protocol_content() {
     conversation.apply_event(&idle(Some(acp::StopReason::Cancelled)));
     conversation.append_notice(NoticeLevel::Error, "note");
 
-    let items = serde_json::to_value(conversation.items()).unwrap();
+    let items = serde_json::to_value(conversation.items())?;
 
     assert_eq!(
         items,
@@ -969,8 +970,9 @@ fn items_serialize_with_their_kind_and_protocol_content() {
              "content": {"level": "error", "text": "note"}}
         ])
     );
-    assert_eq!(serde_json::to_value(conversation.activity()).unwrap(), json!("idle"));
-    assert_eq!(serde_json::to_value(conversation.turn()).unwrap(), json!("idle"));
+    assert_eq!(serde_json::to_value(conversation.activity())?, json!("idle"));
+    assert_eq!(serde_json::to_value(conversation.turn())?, json!("idle"));
+    Ok(())
 }
 
 #[test]

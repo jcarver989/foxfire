@@ -1,17 +1,14 @@
+use std::env;
 use std::path::{Path, PathBuf};
 
 /// Renders `path` relative to the user's home directory (`~/…`) when it lives
 /// inside it, mirroring the way shells display paths.
 pub fn home_relative_path(path: &Path) -> String {
-    home_dir().map_or_else(|| path.display().to_string(), |home| home_relative_path_with_home(path, &home))
+    env::home_dir().map_or_else(|| path.display().to_string(), |home| home_relative_path_with_home(path, &home))
 }
 
 pub fn app_home(env_var: &str, dot_dir: &str) -> Option<PathBuf> {
-    resolve_home(std::env::var(env_var).ok().as_deref(), home_dir().as_deref(), dot_dir)
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+    resolve_home(env::var(env_var).ok().as_deref(), env::home_dir().as_deref(), dot_dir)
 }
 
 fn resolve_home(env_override: Option<&str>, home: Option<&Path>, dot_dir: &str) -> Option<PathBuf> {

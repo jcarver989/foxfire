@@ -4,6 +4,7 @@ use foxfire_desktop::cli::Cli;
 use foxfire_desktop::platform::{in_app_bundle, login_shell_environment};
 #[cfg(target_os = "macos")]
 use std::env;
+use std::io::stderr;
 #[cfg(target_os = "macos")]
 use std::os::unix::process::CommandExt;
 #[cfg(target_os = "macos")]
@@ -28,14 +29,14 @@ fn main() -> ExitCode {
     if let Some(code) = clankerdiff_lspd::run_if_requested() {
         return code;
     }
-    if std::env::var_os(ROUGE_PROFILE).is_none() {
+    if env::var_os(ROUGE_PROFILE).is_none() {
         tracing_subscriber::fmt()
             .with_env_filter(
                 EnvFilter::try_from_default_env()
                     .unwrap_or_else(|_| DEFAULT_LOG_FILTER.into())
                     .add_directive("tungstenite=off".parse().expect("static filter")),
             )
-            .with_writer(std::io::stderr)
+            .with_writer(stderr)
             .init();
     }
     #[cfg(target_os = "macos")]

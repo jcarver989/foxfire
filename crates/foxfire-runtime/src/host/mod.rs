@@ -7,6 +7,7 @@ pub(crate) use wire::{Adapters, Resolved};
 
 use std::any::TypeId;
 use std::collections::HashMap;
+use std::future::{pending, ready};
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
@@ -46,12 +47,12 @@ pub trait Instance: Sized + Send + 'static {
     /// be cancellation safe: a mailbox turn or task completion can win the race.
     /// Return `None` when the resource ends to retire this instance.
     fn next_turn(&mut self) -> impl Future<Output = Option<Completion<Self>>> + Send {
-        std::future::pending()
+        pending()
     }
 
     /// Release owned resources after admission stops and child tasks have joined.
     fn shutdown(self) -> impl Future<Output = ()> + Send {
-        std::future::ready(())
+        ready(())
     }
 }
 

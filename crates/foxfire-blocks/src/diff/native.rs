@@ -14,6 +14,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::fs::canonicalize;
 use tokio::sync::oneshot;
 
 static NEXT_DOCUMENT: AtomicU64 = AtomicU64::new(1);
@@ -27,7 +28,7 @@ pub struct Repository {
 impl Repository {
     /// Discover a repository for a standalone diff host.
     pub async fn open(workspace: &Path) -> Option<Arc<Self>> {
-        Self::discover(&tokio::fs::canonicalize(workspace).await.ok()?).await
+        Self::discover(&canonicalize(workspace).await.ok()?).await
     }
 
     pub(crate) async fn discover(workspace: &Path) -> Option<Arc<Self>> {

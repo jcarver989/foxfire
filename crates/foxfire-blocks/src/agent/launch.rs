@@ -4,12 +4,12 @@ use foxfire_artifacts::ArtifactHost;
 use foxfire_core::connection::{Connection, Session};
 use foxfire_runtime::RuntimeError;
 use std::path::PathBuf;
+use tokio::fs::canonicalize;
 use tokio::process::Command;
 
 pub(super) async fn launch(root: PathBuf, command: Vec<String>) -> Result<Session, RuntimeError> {
     let (program, args) = command.split_first().ok_or_else(|| RuntimeError::Factory("empty agent command".into()))?;
-    let root =
-        tokio::fs::canonicalize(root).await.map_err(|_| RuntimeError::Factory("invalid workspace root".into()))?;
+    let root = canonicalize(root).await.map_err(|_| RuntimeError::Factory("invalid workspace root".into()))?;
     let agent = AgentProcess::spawn(Command::new(program).args(args).current_dir(&root))
         .map_err(|error| RuntimeError::Factory(format!("failed to start `{program}`: {error}")))?;
 

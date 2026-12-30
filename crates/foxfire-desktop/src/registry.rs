@@ -1,4 +1,5 @@
 use crate::sessions::SessionKey;
+use foxfire_core::path::app_home;
 use rouge::persist::Storage;
 use rouge::reactive::{Signal, effect, signal, spawn};
 use serde::{Deserialize, Serialize};
@@ -47,7 +48,7 @@ pub enum Collapsed {
 }
 
 pub fn default_state_dir() -> Option<PathBuf> {
-    foxfire_core::path::app_home("FOXFIRE_HOME", ".foxfire").map(|home| home.join("desktop"))
+    app_home("FOXFIRE_HOME", ".foxfire").map(|home| home.join("desktop"))
 }
 
 /// The state saved as `json`. Unreadable state is forgotten.

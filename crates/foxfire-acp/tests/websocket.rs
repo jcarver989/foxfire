@@ -8,6 +8,7 @@ use agent_client_protocol::v2::schema::{
     UpdateSessionNotification,
 };
 use agent_client_protocol::{self as acp, Agent, Client, HandleDispatchFrom, NullRun, v2};
+use foxfire_acp::client::{AcpClient, AcpClientError};
 use foxfire_acp::client::{AcpEvent, connect_acp_client};
 use foxfire_acp::testing::{
     idle_notification, initialize_request, initialize_response, run_local, running_notification,
@@ -15,10 +16,15 @@ use foxfire_acp::testing::{
 use foxfire_acp::websocket::{ConnectError, Endpoint, WebSocketTransport, connect};
 use futures::{FutureExt, SinkExt, StreamExt};
 use serde_json::json;
+use std::future::ready;
+use std::io;
+use std::mem;
 use std::time::Duration;
 use tokio::io::{DuplexStream, duplex};
 use tokio::net::TcpListener;
+use tokio::task::{JoinError, JoinHandle, yield_now};
 use tokio::task::{LocalSet, spawn_local};
+use tokio::time::advance;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::server::Request;
@@ -291,15 +297,15 @@ async fn idle_connection_sends_periodic_keepalive_pings() -> Result<(), TestErro
         .run_until(async {
             let (server, mut client) = SocketPairBuilder::default().build().await;
             let task = spawn_local(Agent.v2().connect_to(WebSocketTransport::new(server)));
-            tokio::task::yield_now().await;
+            yield_now().await;
 
             for _ in 0..4 {
                 assert!(client.next().now_or_never().is_none());
-                tokio::time::advance(Duration::from_secs(20)).await;
-                tokio::task::yield_now().await;
+                advance(Duration::from_secs(20)).await;
+                yield_now().await;
                 assert!(matches!(client.next().now_or_never(), Some(Some(Ok(Message::Ping(_))))));
                 client.flush().await?;
-                tokio::task::yield_now().await;
+                yield_now().await;
             }
 
             task.abort();
@@ -334,7 +340,7 @@ struct ImmediatePeer;
 
 impl acp::ConnectTo<Agent> for ImmediatePeer {
     fn connect_to(self, _client: impl acp::ConnectTo<Client>) -> impl Future<Output = Result<(), acp::Error>> {
-        std::future::ready(Ok(()))
+        ready(Ok(()))
     }
 }
 
@@ -363,13 +369,11 @@ impl SocketPairBuilder {
         self
     }
 
-    async fn build_closing_agent(
-        mut self,
-    ) -> Result<(foxfire_acp::client::AcpClient, tokio::task::JoinHandle<Result<(), TestError>>), TestError> {
+    async fn build_closing_agent(mut self) -> Result<(AcpClient, JoinHandle<Result<(), TestError>>), TestError> {
         use serde_json::json;
 
-        let before = std::mem::take(&mut self.before_response);
-        let after = std::mem::take(&mut self.after_response);
+        let before = mem::take(&mut self.before_response);
+        let after = mem::take(&mut self.after_response);
         let (mut server, client_socket) = self.build().await;
         let peer = spawn_local(async move {
             let init = receive_json(&mut server).await?;
@@ -408,15 +412,15 @@ impl SocketPairBuilder {
 #[derive(Debug, thiserror::Error)]
 enum TestError {
     #[error(transparent)]
-    Client(#[from] foxfire_acp::client::AcpClientError),
+    Client(#[from] AcpClientError),
     #[error(transparent)]
     Acp(#[from] acp::Error),
     #[error(transparent)]
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
     #[error(transparent)]
-    Join(#[from] tokio::task::JoinError),
+    Join(#[from] JoinError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]

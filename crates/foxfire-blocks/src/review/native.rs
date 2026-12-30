@@ -1,4 +1,5 @@
 use foxfire_runtime::{Context, Definition, Factory, Instance, block_impl};
+use std::mem;
 use uuid::Uuid;
 
 use super::{Anchor, Comment, Review, ReviewConfig, ReviewError, ReviewState, ReviewSubmitted};
@@ -50,8 +51,7 @@ impl ReviewActor {
         }
         let id = self.next;
         self.next += 1;
-        let event =
-            ReviewSubmitted { id, target: self.target.clone(), comments: std::mem::take(&mut cx.state_mut().draft) };
+        let event = ReviewSubmitted { id, target: self.target.clone(), comments: mem::take(&mut cx.state_mut().draft) };
         cx.state_mut().pending = Some(event.clone());
         cx.emit(event);
         Ok(id)

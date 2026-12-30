@@ -1,5 +1,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
+use tokio::fs::canonicalize;
 
 use foxfire_core::native::local_status;
 use foxfire_core::session_model::{WorkspaceStatus, initial_workspace_status};
@@ -12,7 +13,7 @@ use crate::{diff, file_tree, review};
 
 /// Build the workspace catalog for one granted directory. Git is optional.
 pub async fn builder(root: &Path) -> io::Result<RuntimeBuilder> {
-    let root = tokio::fs::canonicalize(root).await?;
+    let root = canonicalize(root).await?;
     let path = root.clone();
     let fs = spawn_blocking(move || file_tree::WorkspaceFs::open(&path)).await.map_err(io::Error::other)??;
     let repository = diff::Repository::discover(&root).await;

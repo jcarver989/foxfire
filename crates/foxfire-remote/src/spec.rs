@@ -2,6 +2,7 @@ use crate::RemoteError;
 use crate::vars::expand;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::env;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -175,7 +176,7 @@ impl RemoteSpec {
             .iter()
             .map(|(name, value)| Ok((name.clone(), self.expand(value, instance)?)))
             .collect::<Result<_, RemoteError>>()?;
-        let dir = self.dir.as_deref().map(expand_home).or_else(std::env::home_dir).unwrap_or_else(|| "/".into());
+        let dir = self.dir.as_deref().map(expand_home).or_else(env::home_dir).unwrap_or_else(|| "/".into());
         Ok(Invocation { program, args, dir, env })
     }
 
@@ -183,7 +184,7 @@ impl RemoteSpec {
         expand(template, |name| match name {
             "ID" => instance.map(str::to_owned),
             "NAME" => Some(self.name.clone()),
-            _ => self.vars.get(name).cloned().or_else(|| std::env::var(name).ok()),
+            _ => self.vars.get(name).cloned().or_else(|| env::var(name).ok()),
         })
     }
 }
@@ -251,7 +252,7 @@ impl fmt::Display for Action {
 }
 
 fn expand_home(path: &Path) -> PathBuf {
-    match (path.strip_prefix("~"), std::env::home_dir()) {
+    match (path.strip_prefix("~"), env::home_dir()) {
         (Ok(rest), Some(home)) => home.join(rest),
         _ => path.to_owned(),
     }

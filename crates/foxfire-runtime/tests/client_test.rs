@@ -95,9 +95,10 @@ fn keys_and_identifiers_are_validated_on_decode() -> TestResult {
 #[cfg(target_arch = "wasm32")]
 #[test]
 fn wasm_callbacks_can_own_local_state() {
+    use std::cell::Cell;
     use std::rc::Rc;
     async fn subscribe(client: &Client, source: &BlockHandle<Counter>) -> Result<Subscription, RuntimeError> {
-        let state = Rc::new(std::cell::Cell::new(0));
+        let state = Rc::new(Cell::new(0));
         client
             .on(source, move |event: Event<Changed>| {
                 let state = state.clone();

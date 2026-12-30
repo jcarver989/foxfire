@@ -12,6 +12,7 @@ use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::aether::WorkspaceEntry;
 use foxfire_acp::conversation::Conversation;
 use serde::{Deserialize, Serialize};
+use std::mem;
 use std::path::PathBuf;
 
 /// What the agent's owner and every view of it know about a session.
@@ -180,7 +181,7 @@ impl ForegroundOperation {
     }
 
     fn take_prepared_prompt(&mut self) -> Option<(Option<RequestId>, Submission)> {
-        match std::mem::take(self) {
+        match mem::take(self) {
             Self::PreparingPrompt(origin, submission) => Some((origin, submission)),
             other => {
                 *self = other;

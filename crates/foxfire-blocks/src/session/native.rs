@@ -9,6 +9,7 @@ use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_runtime::{Runtime, RuntimeError};
 use std::{io, mem};
 use thiserror::Error;
+use tokio::fs::try_exists;
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Debug, Error)]
@@ -104,7 +105,7 @@ impl BlockSession {
     /// Adopt an authenticated agent and its queued resume history without a loopback connection.
     pub async fn embed(session: Session) -> Result<(SessionViewConfig, Self), EmbeddedError> {
         let cwd = session.working_dir().to_owned();
-        let mounted = session.workspace_access() == WorkspaceAccess::Local && tokio::fs::try_exists(&cwd).await?;
+        let mounted = session.workspace_access() == WorkspaceAccess::Local && try_exists(&cwd).await?;
         let builder = if mounted { workspace::builder(&cwd).await? } else { workspace::catalog(cwd, None) };
         let (send, updates) = mpsc::channel(1);
         let (replies_tx, replies) = mpsc::unbounded_channel();

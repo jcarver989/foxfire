@@ -1,5 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// Human-readable display metadata for a tool operation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema)]
@@ -121,7 +122,7 @@ pub fn truncate(s: &str, max_length: usize) -> String {
 }
 
 pub fn basename(path: &str) -> String {
-    let platform_basename = std::path::Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
+    let platform_basename = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
 
     if platform_basename.contains('\\') {
         path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()

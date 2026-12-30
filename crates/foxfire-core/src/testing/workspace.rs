@@ -25,7 +25,7 @@ impl TestWorkspace {
         self
     }
 
-    pub fn files<P: AsRef<Path>, C: AsRef<[u8]>>(self, files: impl IntoIterator<Item = (P, C)>) -> Self {
+    pub fn files<T: AsRef<Path>, U: AsRef<[u8]>>(self, files: impl IntoIterator<Item = (T, U)>) -> Self {
         files.into_iter().fold(self, |workspace, (path, contents)| workspace.file(path, contents))
     }
 
