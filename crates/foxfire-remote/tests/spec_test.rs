@@ -15,7 +15,7 @@ fn a_remotes_file_names_each_remote_with_one_command_per_action() -> TestResult 
             "vars": { "CFG": "clankervm.toml" },
             "list": ["clankervm", "--config", "${CFG}", "remote", "list"],
             "stop": ["clankervm", "--config", "${CFG}", "stop", "${ID}"],
-            "acp": { "websocket": ["clankervm", "connect", "${ID}", "aether", "--print-endpoint"] },
+            "runtime": ["clankervm", "connect", "${ID}", "--print-endpoint"],
         },
         { "name": "devbox", "shell": ["ssh", "-t", "devbox"], "acp": { "stdio": ["ssh", "-T", "devbox", "aether", "acp"], "cwd": "/home/me/code" } },
     ]}))?;
@@ -25,12 +25,16 @@ fn a_remotes_file_names_each_remote_with_one_command_per_action() -> TestResult 
     assert!(!patchwave.is_static());
     assert!(patchwave.can(Action::List) && patchwave.can_change(Lifecycle::Stop));
     assert!(!patchwave.can(Action::Launch) && !patchwave.can_change(Lifecycle::Suspend));
-    assert!(matches!(patchwave.acp, Some(Acp { transport: Channel::Websocket(_), cwd: None })));
+    let endpoint = patchwave.runtime(Some("vm-1"))?.ok_or("runtime endpoint")?;
+    assert_eq!(endpoint.program, "clankervm");
+    assert_eq!(endpoint.args, ["connect", "vm-1", "--print-endpoint"]);
+    assert_eq!(endpoint.dir, PathBuf::from("/work/patchwave/clankers"));
+    assert_eq!(patchwave.acp(None)?, None);
     assert!(devbox.is_static(), "a remote without `list` is static");
     assert!(devbox.can(Action::Shell));
     assert!(matches!(
         &devbox.acp,
-        Some(Acp { transport: Channel::Stdio(_), cwd: Some(cwd) }) if cwd == "/home/me/code"
+        Some(Acp { transport: Channel::Stdio(_), cwd }) if cwd == "/home/me/code"
     ));
     Ok(())
 }
@@ -112,11 +116,13 @@ fn an_empty_command_is_reported() {
 fn an_agent_is_reached_over_stdio_or_where_a_command_says_in_its_cwd() -> TestResult {
     let stdio = RemoteSpec {
         vars: [("SRC".to_owned(), "/home/me/code".to_owned())].into(),
-        acp: Some(Acp { cwd: Some("${SRC}/$ID".to_owned()), ..Acp::stdio(argv(&["ssh", "devbox", "aether acp"])) }),
+        acp: Some(Acp::stdio(argv(&["ssh", "devbox", "aether acp"]), "${SRC}/$ID")),
         ..RemoteSpec::named("devbox")
     };
-    let websocket =
-        RemoteSpec { acp: Some(Acp::websocket(argv(&["endpoint", "${ID}"]))), ..RemoteSpec::named("patchwave") };
+    let websocket = RemoteSpec {
+        acp: Some(Acp::websocket(argv(&["endpoint", "${ID}"]), "/vm/code")),
+        ..RemoteSpec::named("patchwave")
+    };
 
     let Some(AcpTarget { transport: Channel::Stdio(stdio_command), cwd: stdio_cwd }) = stdio.acp(Some("devbox"))?
     else {
@@ -129,15 +135,26 @@ fn an_agent_is_reached_over_stdio_or_where_a_command_says_in_its_cwd() -> TestRe
     };
 
     assert_eq!(stdio_command.args, ["devbox", "aether acp"]);
-    assert_eq!(stdio_cwd.as_deref(), Some("/home/me/code/devbox"));
+    assert_eq!(stdio_cwd, "/home/me/code/devbox");
     assert_eq!(endpoint.args, ["mvm-1"]);
-    assert_eq!(websocket_cwd, None);
+    assert_eq!(websocket_cwd, "/vm/code");
     Ok(())
 }
 
 #[test]
+fn external_agents_require_an_explicit_cwd() {
+    for acp in [json!({"websocket": ["endpoint"]}), json!({"stdio": ["agent"]})] {
+        let error = parse(&json!({"remotes": [{"name": "box", "acp": acp}]})).expect_err("missing cwd");
+        assert!(error.to_string().contains("cwd"), "{error}");
+    }
+}
+
+#[test]
 fn an_agent_needs_exactly_one_transport() {
-    for acp in [json!({ "cwd": "/home/me/code" }), json!({ "stdio": ["aether", "acp"], "websocket": ["endpoint"] })] {
+    for acp in [
+        json!({ "cwd": "/home/me/code" }),
+        json!({ "cwd": "/work", "stdio": ["aether", "acp"], "websocket": ["endpoint"] }),
+    ] {
         let error =
             parse(&json!({ "remotes": [{ "name": "devbox", "acp": acp }] })).expect_err("an agent is reached one way");
 

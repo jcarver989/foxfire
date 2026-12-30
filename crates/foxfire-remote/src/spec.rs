@@ -39,6 +39,8 @@ pub struct RemoteSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logs: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub acp: Option<Acp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diff: Option<Channel>,
@@ -48,7 +50,7 @@ pub struct RemoteSpec {
 #[serde(try_from = "AcpFields", into = "AcpFields")]
 pub struct Acp {
     pub transport: Channel,
-    pub cwd: Option<String>,
+    pub cwd: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +89,7 @@ pub struct Invocation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpTarget {
     pub transport: Channel<Invocation>,
-    pub cwd: Option<String>,
+    pub cwd: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -97,8 +99,7 @@ struct AcpFields {
     stdio: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     websocket: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    cwd: Option<String>,
+    cwd: String,
 }
 
 pub const REMOTES_FILE: &str = "remotes.json";
@@ -144,12 +145,17 @@ impl RemoteSpec {
         self.command(action).map(|argv| self.expand_command(argv, action, instance)).transpose()
     }
 
+    /// Expand the command that prints the runtime WebSocket endpoint.
+    pub fn runtime(&self, instance: Option<&str>) -> Result<Option<Invocation>, RemoteError> {
+        self.runtime.as_ref().map(|argv| self.expand_command(argv, "runtime", instance)).transpose()
+    }
+
     pub fn acp(&self, instance: Option<&str>) -> Result<Option<AcpTarget>, RemoteError> {
         let Some(acp) = &self.acp else {
             return Ok(None);
         };
         let transport = self.expand_channel(&acp.transport, "acp", instance)?;
-        let cwd = acp.cwd.as_deref().map(|cwd| self.expand(cwd, instance)).transpose()?;
+        let cwd = self.expand(&acp.cwd, instance)?;
         Ok(Some(AcpTarget { transport, cwd }))
     }
 
@@ -212,13 +218,13 @@ impl RemoteSpec {
 
 impl Acp {
     #[must_use]
-    pub fn stdio(argv: Vec<String>) -> Self {
-        Self { transport: Channel::Stdio(argv), cwd: None }
+    pub fn stdio(argv: Vec<String>, cwd: impl Into<String>) -> Self {
+        Self { transport: Channel::Stdio(argv), cwd: cwd.into() }
     }
 
     #[must_use]
-    pub fn websocket(argv: Vec<String>) -> Self {
-        Self { transport: Channel::Websocket(argv), cwd: None }
+    pub fn websocket(argv: Vec<String>, cwd: impl Into<String>) -> Self {
+        Self { transport: Channel::Websocket(argv), cwd: cwd.into() }
     }
 }
 
@@ -231,6 +237,9 @@ impl TryFrom<AcpFields> for Acp {
             (None, Some(argv)) => Channel::Websocket(argv),
             _ => return Err("`acp` needs exactly one of `stdio` and `websocket`"),
         };
+        if fields.cwd.trim().is_empty() {
+            return Err("`acp.cwd` must not be empty");
+        }
         Ok(Self { transport, cwd: fields.cwd })
     }
 }
