@@ -84,7 +84,7 @@ This is also an internal preview. On a real device, verify keyboard composition,
 ## Crates
 
 - `foxfire-acp`: ACP transport, client utilities, conversation reduction, and optional Aether protocol extensions.
-- `foxfire-runtime`: portable block contracts and typed clients, with an embedded Tokio host. See the [authoring example](crates/foxfire-runtime/src/lib.rs).
+- `foxfire-runtime`: portable block contracts and typed clients, with an embedded Tokio host and JSON-RPC transport. See the [authoring and remote client examples](crates/foxfire-runtime/README.md).
 - `foxfire-runtime-macros`: `#[block]`, `#[block_impl]`, and `BlockEvent`, re-exported by `foxfire_runtime::prelude`.
 - `foxfire-core`: UI-independent session and runtime logic.
 - `foxfire`: the terminal client binary (`cargo install foxfire`).
@@ -94,7 +94,7 @@ This is also an internal preview. On a real device, verify keyboard composition,
 - `foxfire-shell`: Foxfire's shell, workspace, and relay connection shared by its apps.
 - `foxfire-web`: browser host for a relay's live session with `?relay=ws://…`.
 - `foxfire-mobile`: iOS and Android hosts for a live relay session.
-- `foxfire-relay`: serves a stdio ACP agent, and review of its workspace, to several Foxfire clients over one WebSocket each.
+- `foxfire-relay`: serves a stdio ACP agent, or a [workspace without an agent](crates/foxfire-relay/README.md#workspace-blocks-without-an-agent) for the [`foxfire api` and `foxfire block` commands](crates/foxfire/README.md#remote-blocks).
 - `foxfire-docker`: runs desktop Cloud threads in isolated, warm-built containers on a local Docker engine. See [its setup guide](crates/foxfire-docker/README.md).
 
 ## Configuration

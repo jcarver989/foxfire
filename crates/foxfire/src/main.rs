@@ -1,19 +1,37 @@
+mod commands;
+
 use clap::Parser;
+use commands::Command;
 use foxfire_tui::cli::Cli;
 use foxfire_tui::run_tui;
 use foxfire_tui::settings::load_or_create_settings;
 use std::process::ExitCode;
 use tokio::runtime::Runtime;
 
+#[derive(Parser)]
+#[command(about = "Launch the Foxfire TUI or interact with a running block runtime")]
+struct App {
+    #[command(flatten)]
+    tui: Cli,
+    #[arg(long, global = true, env = "FOXFIRE_RUNTIME", value_name = "URL")]
+    runtime: Option<String>,
+    /// Print compact JSON instead of indented JSON.
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
 fn main() -> ExitCode {
     if let Some(code) = clankerdiff_lspd::run_if_requested() {
         return code;
     }
-    let cli = Cli::parse();
-    let result = Runtime::new().map_err(|e| e.to_string()).and_then(|runtime| {
-        runtime
-            .block_on(run_tui(&cli.agent, load_or_create_settings(), cli.log_dir.as_deref()))
-            .map_err(|e| e.to_string())
+    let app = App::parse();
+    let result = Runtime::new().map_err(|e| e.to_string()).and_then(|runtime| match app.command {
+        Some(command) => runtime.block_on(command.run(app.runtime.as_deref(), app.json)).map_err(|e| e.to_string()),
+        None => runtime
+            .block_on(run_tui(&app.tui.agent, load_or_create_settings(), app.tui.log_dir.as_deref()))
+            .map_err(|e| e.to_string()),
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
