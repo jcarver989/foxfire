@@ -21,7 +21,7 @@ impl SessionCore {
             self.reply(origin, Reply::SubmissionRestored(submission));
             return;
         }
-        if self.projected {
+        if self.view.is_some() {
             return self.intent(ViewAction::Submit(origin, submission));
         }
         let attachments = submission.attachments();
@@ -36,7 +36,7 @@ impl SessionCore {
 
     /// Queue content the host has already read under its workspace grant. Never reopen its paths.
     pub fn submit_prepared(&mut self, submission: Submission, blocks: Vec<acp::ContentBlock>) -> bool {
-        if self.projected || !self.foreground.is_idle() || self.session.media_support_error(&blocks).is_some() {
+        if self.view.is_some() || !self.foreground.is_idle() || self.session.media_support_error(&blocks).is_some() {
             return false;
         }
         self.start_prompt(None, submission, blocks);
@@ -44,7 +44,7 @@ impl SessionCore {
     }
 
     pub fn send_suggestion(&mut self, origin: Option<RequestId>, index: usize) {
-        if self.projected {
+        if self.view.is_some() {
             return self.intent(ViewAction::Suggestion(origin, index));
         }
         let Some(suggestion) = self.prompt_suggestions.get(index).filter(|_| self.foreground.is_idle()) else {
@@ -60,7 +60,7 @@ impl SessionCore {
             self.notify("Cannot submit review while a prompt or session transition is in progress");
             return;
         }
-        if self.projected {
+        if self.view.is_some() {
             return self.intent(ViewAction::Review(origin, submission));
         }
         let prompt = submission.formatted.as_str();

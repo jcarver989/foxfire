@@ -12,7 +12,7 @@ impl SessionCore {
             self.notify("Cannot clear while a prompt or session transition is in progress");
             return;
         }
-        if self.projected {
+        if self.view.is_some() {
             return self.dispatch(AgentCommand::NewSession {
                 cwd: self.session.working_dir().into(),
                 config_options: Vec::new(),
@@ -50,7 +50,7 @@ impl SessionCore {
             self.notify("Cannot resume while a prompt or session transition is in progress");
             return;
         }
-        if self.projected {
+        if self.view.is_some() {
             return self.dispatch(AgentCommand::ResumeSession { session_id: session_id.clone(), cwd: cwd.into() });
         }
         self.reset_conversation(session_id.clone());
@@ -80,7 +80,7 @@ impl SessionCore {
 
     pub fn cancel_workspace_pick(&mut self) {
         if matches!(self.foreground, ForegroundOperation::PickingWorkspace) {
-            if self.projected {
+            if self.view.is_some() {
                 self.intent(ViewAction::CancelWorkspacePick);
             }
             self.foreground = ForegroundOperation::Idle;

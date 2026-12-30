@@ -7,7 +7,7 @@ use agent_client_protocol::v2::schema::{
 use clankerdiff_core::RepoPath;
 use foxfire_acp::aether::{WorkspaceEntry, WorkspaceListResponse, WorkspaceMoveResponse, WorkspaceMoveTarget};
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::{ConversationItem, NoticeLevel};
+use foxfire_acp::conversation::{Conversation, ConversationItem, NoticeLevel};
 use foxfire_acp::testing::{
     FakeAgent, Question, idle_notification, message_chunk, mode_select, model_select, on_session, pricing_content,
     running_notification, test_connection, texts, user_message,
@@ -21,12 +21,39 @@ use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{Elicitation, ElicitationAnswer};
 use foxfire_core::session_config_view::LocalConfigOption;
-use foxfire_core::session_core::{Effect, ForegroundOperation, QueuedPrompt, SessionCore, prompt_suggestion_text};
+use foxfire_core::session_core::{
+    Effect, ForegroundOperation, Input, Projection, QueuedPrompt, SessionCore, ViewAction, prompt_suggestion_text,
+};
 use foxfire_core::session_model::{SessionSetting, WorkspaceAccess};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 use std::path::{Path, PathBuf};
 use tokio::sync::oneshot;
+
+#[test]
+fn a_view_recovers_missing_edits_without_replaying_local_notices() {
+    let mut view = core();
+    let mut host = Conversation::new("shared");
+    let snapshot = |host: &Conversation| {
+        Input::Projection(Box::new(Projection { snapshot: Some(host.clone()), ..Projection::default() }))
+    };
+    view.on_input(snapshot(&host));
+    view.notify("local");
+    assert!(view.take_effects().is_empty());
+    host.apply_event(&on_session("shared", message_chunk("reply", "one")));
+    let base = (host.id(), host.revision());
+    host.apply_event(&on_session("shared", message_chunk("reply", " two")));
+    view.on_input(Input::Projection(Box::new(Projection {
+        edits: vec![host.patch_since(Some(base))],
+        ..Projection::default()
+    })));
+    assert!(matches!(view.take_effects().as_slice(), [Effect::Dispatch(Command::View(ViewAction::Resync))]));
+    assert_eq!(texts(view.conversation()), ["local"]);
+    view.on_input(snapshot(&host));
+    view.on_input(snapshot(&host));
+    assert_eq!(texts(view.conversation()), ["local", "one two"]);
+    assert!(view.take_effects().is_empty());
+}
 
 #[test]
 fn media_the_agent_cannot_take_gives_the_submission_back() {

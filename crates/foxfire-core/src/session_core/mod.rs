@@ -19,7 +19,7 @@ use foxfire_acp::aether::WorkspaceEntry;
 use foxfire_acp::artifact::ArtifactId;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::{Conversation, NoticeLevel};
+use foxfire_acp::conversation::{Conversation, NoticeLevel, ViewCursor};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,7 +34,7 @@ pub enum Input {
 }
 
 pub struct SessionCore {
-    projected: bool,
+    view: Option<ViewCursor>,
     session: SessionModel,
     conversation: Conversation,
     available_commands: Vec<CommandEntry>,
@@ -121,7 +121,7 @@ impl SessionCore {
         let config = config.into();
         let conversation = Conversation::new(config.session_id);
         Self {
-            projected: false,
+            view: None,
             session: config.model,
             conversation,
             available_commands: Vec::new(),
@@ -237,7 +237,7 @@ impl SessionCore {
     pub fn answer_elicitation(&mut self, id: ElicitationId, answer: ElicitationAnswer) {
         if let Some(index) = self.questions.iter().position(|p| p.id == id) {
             let question = self.questions.remove(index);
-            if self.projected {
+            if self.view.is_some() {
                 self.intent(ViewAction::Answer(id, answer));
                 if !self.questions.is_empty() {
                     self.effects.push(Effect::ElicitationRequested);
@@ -323,18 +323,18 @@ impl SessionCore {
     }
 
     pub fn notify(&mut self, message: &str) {
-        if self.projected {
-            self.intent(ViewAction::Notice(NoticeLevel::Info, message.into()));
-        } else {
-            self.conversation.append_notice(NoticeLevel::Info, message);
-        }
+        self.notice(NoticeLevel::Info, message);
     }
 
     pub fn report_error(&mut self, message: &str) {
-        if self.projected {
-            self.intent(ViewAction::Notice(NoticeLevel::Error, message.into()));
+        self.notice(NoticeLevel::Error, message);
+    }
+
+    fn notice(&mut self, level: NoticeLevel, text: &str) {
+        if let Some(view) = &mut self.view {
+            view.notice(&mut self.conversation, level, text);
         } else {
-            self.conversation.append_notice(NoticeLevel::Error, message);
+            self.conversation.append_notice(level, text);
         }
     }
 
@@ -344,7 +344,7 @@ impl SessionCore {
                 self.finish_prompt(request_id, result);
             }
             CommandResult::Notified(Err(error)) => self.report_error(&error.to_string()),
-            CommandResult::BackgroundFailed(error) if self.projected => self.report_error(&error),
+            CommandResult::BackgroundFailed(error) if self.view.is_some() => self.report_error(&error),
             CommandResult::BackgroundFailed(error) => {
                 if let Some((origin, submission)) = self.foreground.take_prepared_prompt() {
                     self.reply(origin, Reply::SubmissionRestored(submission));

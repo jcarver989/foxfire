@@ -18,7 +18,6 @@ use items::MessageRole;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap};
-use std::mem;
 use std::ops::Bound::{Excluded, Unbounded};
 use thiserror::Error;
 use turn::WorkState;
@@ -108,49 +107,62 @@ impl ConversationPatch {
         }
         self
     }
+}
 
-    /// Insert a notice in a single view without advancing the upstream cursor.
-    pub fn notice(&mut self, level: NoticeLevel, text: String) -> ConversationItemId {
-        let id = ConversationItemId(self.next_item_id);
-        self.next_item_id += 1;
-        let content = ConversationContent::Notice(Notice { level, text });
-        self.items.push(ConversationItem::new(id, self.revision.advance(), ItemState::Sealed, content));
-        id
+/// Tracks upstream positions separately from a view's notices and activity changes.
+#[derive(Default)]
+pub struct ViewCursor {
+    upstream: Option<Revision>,
+    notices: Vec<ConversationItemId>,
+}
+
+impl ViewCursor {
+    /// Insert a notice without consuming an upstream item or revision.
+    pub fn notice(&mut self, view: &mut Conversation, level: NoticeLevel, text: &str) {
+        self.notices.push(view.append_notice(level, text));
     }
 
-    /// Keep view-only notices in place while installing the next upstream edit.
-    pub fn present(&mut self, mut patch: Self, notices: &[ConversationItemId], activity: Activity) {
-        if let Some(from) = patch.from {
-            // A local notice takes a slot and a revision; activity-only updates take just a revision.
-            let offset = self.revision.0 - from.0;
-            patch.from = Some(self.revision);
-            patch.revision.0 += offset;
-            for item in &mut patch.items {
-                for notice in notices {
-                    if *notice > item.id {
-                        break;
-                    }
-                    item.id.0 += 1;
-                }
-                item.touch(Revision(item.revision().0 + offset), false);
-            }
-            patch.next_item_id += notices.len() as u64;
-            if patch.revision == self.revision && self.activity != activity {
-                patch.revision.advance();
-            }
+    /// A recovered snapshot of the same generation must not displace local notices.
+    pub fn install(&mut self, view: &mut Conversation, snapshot: Conversation) -> bool {
+        if let Some(upstream) = self.upstream
+            && view.id == snapshot.id
+        {
+            return self.apply(view, snapshot.patch_since(Some((view.id, upstream))));
         }
-        patch.activity = activity;
-
-        *self = patch;
+        self.notices.clear();
+        self.upstream = Some(snapshot.revision);
+        *view = snapshot;
+        true
     }
 
-    /// Drain the edits but retain the view's metadata for client-local notices.
-    pub fn take_changes(&mut self) -> Self {
-        let items = mem::take(&mut self.items);
-        let append = self.append.take();
-        let changes = Self { items, append, ..self.clone() };
-        self.from = Some(self.revision);
-        changes
+    /// Apply one contiguous edit, translating only the display positions it touches.
+    pub fn apply(&mut self, view: &mut Conversation, mut patch: ConversationPatch) -> bool {
+        let Some(base) = self.upstream else { return false };
+        if patch.from != Some(base) || patch.revision < base || patch.id != view.id {
+            return false;
+        }
+        let revision = patch.revision;
+        let Some(offset) = view.revision.0.checked_sub(base.0) else { return false };
+        patch.from = Some(view.revision);
+        patch.revision.0 = revision.0.saturating_add(offset);
+        patch.next_item_id = patch.next_item_id.saturating_add(self.notices.len() as u64);
+        for item in &mut patch.items {
+            if item.revision() > revision || item.id.0 >= patch.next_item_id {
+                return false;
+            }
+            for notice in &self.notices {
+                if *notice > item.id {
+                    break;
+                }
+                item.id.0 = item.id.0.saturating_add(1);
+            }
+            item.touch(Revision(item.revision().0.saturating_add(offset)), false);
+        }
+        if !view.apply_patch(patch) {
+            return false;
+        }
+        self.upstream = Some(revision);
+        true
     }
 }
 
@@ -633,7 +645,8 @@ impl Conversation {
         self.advance();
     }
 
-    fn set_activity(&mut self, activity: Activity) {
+    /// Update the displayed activity without changing any transcript item.
+    pub fn set_activity(&mut self, activity: Activity) {
         if self.activity != activity {
             self.activity = activity;
             self.advance();
