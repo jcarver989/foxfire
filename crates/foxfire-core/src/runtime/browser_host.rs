@@ -1,9 +1,7 @@
 use super::Task;
-use super::git_review::Opening;
 use crate::command::CommandResult;
 use crate::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use crate::session_model::{WorkspaceAccess, initial_workspace_status};
-use clankerdiff_client::ClientError;
 use std::future::ready;
 use std::path::PathBuf;
 
@@ -21,8 +19,4 @@ pub(super) fn prepare_submission(attachments: Vec<PromptAttachment>, access: Wor
 
 pub(super) fn resolve_workspace(cwd: PathBuf) -> Task {
     Box::pin(ready(CommandResult::WorkspaceResolved { status: initial_workspace_status(&cwd), cwd }))
-}
-
-pub(super) fn open_local_review(_: PathBuf) -> Opening {
-    Box::pin(ready(Err(ClientError::Transport("a browser cannot read a local workspace".to_owned()))))
 }

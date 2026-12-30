@@ -1,12 +1,9 @@
 use super::Task;
 use crate::command::{AgentCommand, CommandResult, PromptRejection, Reply};
 use crate::connection::{list_sessions, resume_request};
-use crate::session_model::initial_workspace_status;
 use agent_client_protocol::v2::schema::{AuthStatusRequest, LoginAuthRequest, NewSessionRequest};
 use agent_client_protocol::{ErrorCode, JsonRpcRequest, is_connection_terminated, is_incoming_transport_closed};
-use foxfire_acp::aether::{
-    McpRequest, SessionPreviewParams, WorkspaceListParams, WorkspaceMoveParams, WorkspaceStatusPayload,
-};
+use foxfire_acp::aether::{McpRequest, SessionPreviewParams, WorkspaceListParams, WorkspaceMoveParams};
 use foxfire_acp::client::{AcpClientError, AcpClientHandle};
 use futures::FutureExt;
 use futures::stream::FuturesUnordered;
@@ -79,13 +76,6 @@ pub(super) fn execute(
         AgentCommand::MoveWorkspace { session_id, target } => {
             let request = WorkspaceMoveParams { session_id: session_id.to_string(), target };
             submit_request(handle, requests, request, CommandResult::WorkspaceMoved);
-        }
-        AgentCommand::FetchWorkspaceStatus { session_id, cwd } => {
-            let request = WorkspaceStatusPayload { session_id: session_id.to_string() };
-            submit_request(handle, requests, request, move |result| {
-                let status = result.unwrap_or_else(|_| initial_workspace_status(&cwd));
-                CommandResult::WorkspaceResolved { cwd, status }
-            });
         }
         AgentCommand::ResolveComment(params) => {
             submit_request(handle, requests, params, |result| CommandResult::Notified(result.map(|_| ())));

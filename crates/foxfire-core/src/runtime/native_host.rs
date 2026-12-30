@@ -1,12 +1,13 @@
 use super::Task;
-use super::git_review::{Opening, ReviewConnection, ReviewOverride, ReviewServer};
+use super::git_review::{Opening, ReviewConnection, ReviewOverride};
 use crate::command::CommandResult;
 use crate::composer::attachment::PromptAttachment;
 use crate::native::{build_attachments, local_status};
 use crate::session_model::WorkspaceAccess;
+#[cfg(feature = "testing")]
+use crate::testing::ReviewTransport;
 use clankerdiff_client::transport::StreamTransport;
-use clankerdiff_client::{ClientError, ClientOptions, ConnectionHeader, DiffClient, RemoteError, RemoteErrorCode};
-use clankerdiff_server::{DiffServer, ServerError, ServerOptions};
+use clankerdiff_client::{ClientError, ClientOptions, ConnectionHeader, DiffClient};
 use foxfire_remote::Invocation;
 use std::future::ready;
 use std::path::PathBuf;
@@ -24,27 +25,20 @@ pub(super) fn resolve_workspace(cwd: PathBuf) -> Task {
 
 pub(super) fn open_review(source: ReviewOverride) -> Opening {
     match source {
+        #[cfg(feature = "testing")]
+        ReviewOverride::InMemory(git) => Box::pin(async move {
+            let client = DiffClient::from_messages(ReviewTransport::new(git), ClientOptions::default()).await?;
+            Ok(ReviewConnection::new(client, None))
+        }),
         ReviewOverride::Stdio(invocation) => Box::pin(open_process(invocation)),
         ReviewOverride::WebSocket { url, headers } => Box::pin(connect(url, headers)),
         ReviewOverride::Unavailable(reason) => Box::pin(ready(Err(ClientError::Transport(reason)))),
     }
 }
 
-pub(super) fn open_local_review(path: PathBuf) -> Opening {
-    Box::pin(open_local(path))
-}
-
 fn blocking(work: impl FnOnce() -> CommandResult + Send + 'static) -> Task {
     let working = spawn_blocking(work);
     Box::pin(async move { working.await.unwrap_or_else(|error| CommandResult::BackgroundFailed(error.to_string())) })
-}
-
-async fn open_local(path: PathBuf) -> Result<ReviewConnection, ClientError> {
-    let unreadable =
-        |error: ServerError| ClientError::Remote(RemoteError::new(RemoteErrorCode::Git, error.to_string()));
-    let server = DiffServer::open(path, ServerOptions::default()).await.map_err(unreadable)?;
-    let client = DiffClient::from_transport(server.connect().map_err(unreadable)?, ClientOptions::default()).await?;
-    Ok(ReviewConnection::new(client, ReviewServer::Host { _opened: Box::new(server) }))
 }
 
 async fn open_process(Invocation { program, args, dir, env }: Invocation) -> Result<ReviewConnection, ClientError> {
@@ -67,10 +61,10 @@ async fn open_process(Invocation { program, args, dir, env }: Invocation) -> Res
             ClientError::Disconnected => ClientError::Transport(format!("`{program}` exited before serving a diff")),
             error => error,
         })?;
-    Ok(ReviewConnection::new(client, ReviewServer::Host { _opened: Box::new(child) }))
+    Ok(ReviewConnection::new(client, Some(child)))
 }
 
 async fn connect(url: String, headers: Vec<ConnectionHeader>) -> Result<ReviewConnection, ClientError> {
     let client = DiffClient::connect_with_headers(&url, ClientOptions::default(), headers).await?;
-    Ok(ReviewConnection::new(client, ReviewServer::Host { _opened: Box::new(()) }))
+    Ok(ReviewConnection::new(client, None))
 }

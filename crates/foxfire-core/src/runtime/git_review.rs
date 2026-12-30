@@ -1,29 +1,27 @@
 use super::agent::Requests;
+#[cfg(not(target_arch = "wasm32"))]
 use super::host;
 use crate::command::{CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource};
-use agent_client_protocol::v2::schema::SessionId;
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+use crate::testing::FakeGit;
+use clankerdiff_client::{ClientError, ClientState, ConnectionState, DiffReviewEvent, LookupReply};
 #[cfg(not(target_arch = "wasm32"))]
-use clankerdiff_client::ConnectionHeader;
-use clankerdiff_client::protocol::client::ClientCommand;
-use clankerdiff_client::protocol::server::ServerMessage;
-use clankerdiff_client::{
-    ClientError, ClientMessageTransport, ClientOptions, ClientState, ClientSubscription, ConnectionState, DiffClient,
-    DiffReviewEvent, LookupReply, MaybeSend,
-};
-use foxfire_acp::aether::{GitDiffClosePayload, GitDiffCommandPayload};
-use foxfire_acp::client::AcpClientHandle;
+use clankerdiff_client::{ClientSubscription, ConnectionHeader, DiffClient};
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_remote::Invocation;
 #[cfg(not(target_arch = "wasm32"))]
-use std::any::Any;
 use std::future::Future;
+#[cfg(not(target_arch = "wasm32"))]
 use std::pin::Pin;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+#[cfg(not(target_arch = "wasm32"))]
+use tokio::process::Child;
 
 /// A host-configured review source that takes precedence over the session's default.
 #[derive(Debug, Clone)]
 pub enum ReviewOverride {
+    #[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+    InMemory(FakeGit),
     #[cfg(not(target_arch = "wasm32"))]
     Stdio(Invocation),
     #[cfg(not(target_arch = "wasm32"))]
@@ -35,43 +33,31 @@ pub enum ReviewOverride {
 }
 
 pub(super) struct GitReviewRuntime {
-    handle: AcpClientHandle,
     review: Review,
     source_override: Option<ReviewOverride>,
 }
 
 enum Review {
     Closed,
+    #[cfg(not(target_arch = "wasm32"))]
     Opening(Opening),
+    #[cfg(not(target_arch = "wasm32"))]
     Open(Box<ReviewConnection>),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) type Opening = Pin<Box<dyn Future<Output = Result<ReviewConnection, ClientError>> + Send>>;
-#[cfg(target_arch = "wasm32")]
-pub(super) type Opening = Pin<Box<dyn Future<Output = Result<ReviewConnection, ClientError>>>>;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct ReviewConnection {
     client: DiffClient,
     subscription: ClientSubscription,
-    server: ReviewServer,
-}
-
-pub(super) enum ReviewServer {
-    Agent {
-        session_id: SessionId,
-        messages: mpsc::UnboundedSender<ServerMessage>,
-    },
-    /// Something the host opened, which lasts as long as the review does.
-    #[cfg(not(target_arch = "wasm32"))]
-    Host {
-        _opened: Box<dyn Any + Send>,
-    },
+    _child: Option<Child>,
 }
 
 impl GitReviewRuntime {
-    pub(super) fn new(handle: AcpClientHandle) -> Self {
-        Self { handle, review: Review::Closed, source_override: None }
+    pub(super) fn new() -> Self {
+        Self { review: Review::Closed, source_override: None }
     }
 
     pub(super) fn set_review_override(&mut self, source: Option<ReviewOverride>) {
@@ -90,6 +76,10 @@ impl GitReviewRuntime {
     }
 
     pub(super) async fn changed(&mut self) -> Option<Arc<ClientState>> {
+        #[cfg(target_arch = "wasm32")]
+        return std::future::pending().await;
+
+        #[cfg(not(target_arch = "wasm32"))]
         loop {
             match &mut self.review {
                 Review::Closed => return std::future::pending().await,
@@ -106,52 +96,31 @@ impl GitReviewRuntime {
     }
 
     pub(super) fn close(&mut self) {
-        if let Review::Open(connection) = std::mem::replace(&mut self.review, Review::Closed)
-            && let ReviewServer::Agent { session_id, .. } = connection.server
-        {
-            let _ = self.handle.notify(GitDiffClosePayload { session_id: session_id.to_string() });
-        }
-    }
-
-    pub(super) fn forward(&mut self, session_id: &SessionId, message: ServerMessage) {
-        if let Review::Open(connection) = &self.review
-            && let ReviewServer::Agent { session_id: reviewed, messages } = &connection.server
-            && reviewed == session_id
-        {
-            let _ = messages.send(message);
-        }
+        self.review = Review::Closed;
     }
 
     fn open(&mut self, source: ReviewSource) -> Option<CommandResult> {
         self.close();
-        self.review = match (self.source_override.clone(), source) {
-            (Some(ReviewOverride::Unavailable(reason)), _) | (None, ReviewSource::Unavailable(reason)) => {
-                return Some(CommandResult::GitReview(failed(ClientError::Transport(reason))));
-            }
-            (None, ReviewSource::Agent { session_id }) => {
-                let (messages, receiver) = mpsc::unbounded_channel();
-                let transport = AcpClientTransport {
-                    handle: self.handle.clone(),
-                    session_id: session_id.clone(),
-                    messages: receiver,
-                };
-                let client = DiffClient::spawn(transport, ClientOptions::default());
-                Review::Open(Box::new(ReviewConnection::new(client, ReviewServer::Agent { session_id, messages })))
-            }
-            (None, ReviewSource::Local(path)) => Review::Opening(host::open_local_review(path)),
+        let reason = match (self.source_override.clone(), source) {
+            (Some(ReviewOverride::Unavailable(reason)), _) | (None, ReviewSource::Unavailable(reason)) => reason,
+            (None, ReviewSource::Local(_)) => "local reviews require a workspace".into(),
             #[cfg(not(target_arch = "wasm32"))]
-            (Some(source), _) => Review::Opening(host::open_review(source)),
+            (Some(source), _) => {
+                self.review = Review::Opening(host::open_review(source));
+                return None;
+            }
         };
-        None
+        Some(CommandResult::GitReview(failed(ClientError::Transport(reason))))
     }
 
     fn on_event(
         &mut self,
         origin: Option<RequestId>,
         event: DiffReviewEvent,
-        requests: &mut Requests,
+        #[cfg_attr(target_arch = "wasm32", expect(unused_variables))] requests: &mut Requests,
     ) -> Option<CommandResult> {
         match (&self.review, event) {
+            #[cfg(not(target_arch = "wasm32"))]
             (Review::Open(connection), DiffReviewEvent::Lookup(lookup)) => {
                 let client = connection.client.clone();
                 requests.push(Box::pin(async move {
@@ -159,6 +128,7 @@ impl GitReviewRuntime {
                 }));
                 None
             }
+            #[cfg(not(target_arch = "wasm32"))]
             (Review::Open(connection), event) => match connection.client.dispatch(event) {
                 Ok(Some(reply)) => {
                     requests.push(Box::pin(async move {
@@ -179,32 +149,11 @@ impl GitReviewRuntime {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl ReviewConnection {
-    pub(super) fn new(client: DiffClient, server: ReviewServer) -> Self {
-        Self { subscription: client.subscribe(), client, server }
+    pub(super) fn new(client: DiffClient, child: Option<Child>) -> Self {
+        Self { subscription: client.subscribe(), client, _child: child }
     }
-}
-
-struct AcpClientTransport {
-    handle: AcpClientHandle,
-    session_id: SessionId,
-    messages: mpsc::UnboundedReceiver<ServerMessage>,
-}
-
-impl ClientMessageTransport for AcpClientTransport {
-    fn send(&mut self, command: ClientCommand) -> impl Future<Output = Result<(), ClientError>> + MaybeSend {
-        let result = self
-            .handle
-            .notify(GitDiffCommandPayload { session_id: self.session_id.to_string(), command })
-            .map_err(|_| ClientError::Disconnected);
-        std::future::ready(result)
-    }
-
-    async fn recv(&mut self) -> Result<ServerMessage, ClientError> {
-        self.messages.recv().await.ok_or(ClientError::Disconnected)
-    }
-
-    async fn close(&mut self) {}
 }
 
 fn failed(error: ClientError) -> Arc<ClientState> {

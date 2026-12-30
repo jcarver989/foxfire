@@ -1,22 +1,17 @@
 use super::FakeGit;
-use agent_client_protocol::util::MatchDispatchFrom;
-use agent_client_protocol::v2::schema::SessionId;
-use agent_client_protocol::{self as acp, Client, ConnectionTo, Dispatch, HandleDispatchFrom, Handled};
 use clankerdiff_client::protocol::client::ClientCommand;
-use clankerdiff_client::protocol::server::{SentDocument, ServerEvent};
+use clankerdiff_client::protocol::server::{SentDocument, ServerEvent, ServerMessage};
 use clankerdiff_client::protocol::shared::{Event, LIVE_PROTOCOL_VERSION};
-use clankerdiff_client::{RemoteError, RemoteErrorCode};
+use clankerdiff_client::{ClientError, ClientMessageTransport, RemoteError, RemoteErrorCode};
 use clankerdiff_core::{DiffDocument, RepoPath, ReviewTarget};
-use foxfire_acp::aether::{GitDiffClosePayload, GitDiffCommandPayload, GitDiffEventPayload};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tokio::task::AbortHandle;
+use std::collections::VecDeque;
+use std::future::ready;
+use std::sync::Arc;
+use tokio::sync::watch;
 
-pub(super) struct FakeGitDiffServer {
-    served: Arc<Mutex<Served>>,
-    watcher: Option<AbortHandle>,
-}
-
-struct Served {
+pub(crate) struct ReviewTransport {
+    changes: watch::Receiver<()>,
+    pending: VecDeque<ServerEvent>,
     git: FakeGit,
     session: Option<ServedSession>,
     sent: SentDocument,
@@ -29,39 +24,32 @@ struct ServedSession {
     health: Option<RemoteError>,
 }
 
-impl FakeGitDiffServer {
-    pub(super) fn new(git: FakeGit) -> Self {
-        let served = Served { git, session: None, sent: SentDocument::default() };
-        Self { served: Arc::new(Mutex::new(served)), watcher: None }
+impl ClientMessageTransport for ReviewTransport {
+    fn send(&mut self, command: ClientCommand) -> impl Future<Output = Result<(), ClientError>> + Send {
+        let events = self.on_command(command);
+        self.pending.extend(events);
+        ready(Ok(()))
     }
 
-    fn served(&self) -> MutexGuard<'_, Served> {
-        lock(&self.served)
-    }
-
-    fn watch(&mut self, session_id: String, cx: ConnectionTo<Client>) {
-        let served = self.served.clone();
-        let mut changes = self.served().git.subscribe();
-        let task = tokio::spawn(async move {
-            while changes.changed().await.is_ok() {
-                let mut served = lock(&served);
-                let events = served.poll();
-                if served.send(&session_id, events, &cx).is_err() {
-                    return;
-                }
+    async fn recv(&mut self) -> Result<ServerMessage, ClientError> {
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Ok(self.sent.encode_event(event));
             }
-        });
-        self.watcher = Some(task.abort_handle());
-    }
-
-    fn stop_watching(&mut self) {
-        if let Some(watcher) = self.watcher.take() {
-            watcher.abort();
+            self.changes.changed().await.map_err(|_| ClientError::Disconnected)?;
+            let events = self.poll();
+            self.pending.extend(events);
         }
     }
+
+    async fn close(&mut self) {}
 }
 
-impl Served {
+impl ReviewTransport {
+    pub(crate) fn new(git: FakeGit) -> Self {
+        Self { changes: git.subscribe(), pending: VecDeque::new(), git, session: None, sent: SentDocument::default() }
+    }
+
     fn on_command(&mut self, command: ClientCommand) -> Vec<ServerEvent> {
         let Some(session) = self.session.as_mut() else {
             return self.initialize(command);
@@ -146,65 +134,6 @@ impl Served {
             Err(error) => vec![initialize, Event::Error(error)],
         }
     }
-
-    fn send(
-        &mut self,
-        session_id: &str,
-        events: Vec<ServerEvent>,
-        cx: &ConnectionTo<Client>,
-    ) -> Result<(), acp::Error> {
-        for event in events {
-            let event = self.sent.encode_event(event);
-            cx.send_notification(GitDiffEventPayload { session_id: SessionId::new(session_id), event })?;
-        }
-        Ok(())
-    }
-}
-
-impl HandleDispatchFrom<Client> for FakeGitDiffServer {
-    async fn handle_dispatch_from(
-        &mut self,
-        message: Dispatch,
-        cx: ConnectionTo<Client>,
-    ) -> Result<Handled<Dispatch>, acp::Error> {
-        MatchDispatchFrom::new(message, &cx)
-            .if_notification(async |payload: GitDiffCommandPayload| {
-                let serving = {
-                    let mut served = self.served();
-                    let events = served.on_command(payload.command);
-                    served.send(&payload.session_id, events, &cx)?;
-                    served.session.is_some()
-                };
-                if serving && self.watcher.is_none() {
-                    self.watch(payload.session_id, cx.clone());
-                }
-                Ok(())
-            })
-            .await
-            .if_notification(async |_: GitDiffClosePayload| {
-                self.stop_watching();
-                let mut served = self.served();
-                served.session = None;
-                served.sent = SentDocument::default();
-                Ok(())
-            })
-            .await
-            .done()
-    }
-
-    fn describe_chain(&self) -> impl std::fmt::Debug {
-        "FakeGitDiffServer"
-    }
-}
-
-impl Drop for FakeGitDiffServer {
-    fn drop(&mut self) {
-        self.stop_watching();
-    }
-}
-
-fn lock(served: &Mutex<Served>) -> MutexGuard<'_, Served> {
-    served.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn protocol_error(message: &str) -> RemoteError {

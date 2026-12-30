@@ -1,19 +1,17 @@
-mod git_diff_server;
 mod live_session;
+mod review;
 mod session_config;
 mod workspace;
-use git_diff_server::FakeGitDiffServer;
 pub use live_session::LiveSession;
+pub(crate) use review::ReviewTransport;
 pub use session_config::SessionCoreConfigBuilder;
 pub use workspace::TestWorkspace;
 
-use agent_client_protocol::{Agent, Client, HandleDispatchFrom, NullRun, v2};
 use clankerdiff_client::{RemoteError, RemoteErrorCode};
 use clankerdiff_core::{
     DiffDocument, DiffScope, FileDiff, FileStatus, LookupAnswer, LookupRequest, RepoPath, RepositoryAction, Resolution,
     ReviewTarget, SourceDocument, SourcePath, SourceResult, SourceUnavailable, StageState,
 };
-use foxfire_acp::testing::FakeAgent;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -31,10 +29,6 @@ pub struct FakeGitFile {
     pub contents: Option<Vec<u8>>,
     pub staged_contents: Option<Vec<u8>>,
     pub committed_contents: Option<Vec<u8>>,
-}
-
-pub fn git_diff_agent(agent: FakeAgent, git: FakeGit) -> v2::Builder<Agent, impl HandleDispatchFrom<Client>, NullRun> {
-    agent.git_diff().agent().with_handler(FakeGitDiffServer::new(git))
 }
 
 impl FakeGit {
@@ -222,6 +216,7 @@ impl FakeGit {
         })
     }
 
+    /// Subscribes to repository changes.
     pub(crate) fn subscribe(&self) -> watch::Receiver<()> {
         self.changes.subscribe()
     }
@@ -236,6 +231,7 @@ impl FakeGit {
         value
     }
 
+    /// Answers a source or definition lookup against the fake repository.
     pub(crate) fn lookup(&self, request: LookupRequest) -> Result<LookupAnswer, RemoteError> {
         let state = self.state.lock().unwrap();
         if !state.is_repo {
@@ -255,6 +251,7 @@ impl FakeGit {
         }
     }
 
+    /// Lists the files present in the working tree.
     pub(crate) fn worktree_files(&self) -> Arc<[RepoPath]> {
         let state = self.state.lock().unwrap();
         state
@@ -265,6 +262,7 @@ impl FakeGit {
             .collect()
     }
 
+    /// Builds a diff for the requested review target.
     pub(crate) fn load_diff(&self, target: &ReviewTarget) -> Result<DiffDocument, RemoteError> {
         let state = self.state.lock().unwrap();
         if !state.is_repo {
@@ -379,4 +377,10 @@ fn fake_source(bytes: Option<&[u8]>) -> SourceResult {
 
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|byte| *byte == 0) || std::str::from_utf8(bytes).is_err()
+}
+
+impl std::fmt::Debug for FakeGit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FakeGit").field("root", &self.root()).finish_non_exhaustive()
+    }
 }
