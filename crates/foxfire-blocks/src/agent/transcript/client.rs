@@ -1,5 +1,6 @@
 use foxfire_runtime::{BlockHandle, CallError, Events, RuntimeError};
 use futures::{FutureExt, StreamExt};
+use std::collections::BTreeSet;
 use thiserror::Error;
 
 use super::super::{Agent, AgentError, AgentExt};
@@ -22,6 +23,7 @@ pub struct TranscriptSync {
     view: HistoryPage,
     events: Option<Events<TranscriptDelta>>,
     reads: usize,
+    dirty: Option<BTreeSet<usize>>,
 }
 
 impl TranscriptSync {
@@ -58,9 +60,9 @@ impl TranscriptSync {
             };
             for _ in 0..=256 {
                 match events.next().now_or_never() {
-                    None => return Ok(Self { agent: agent.clone(), view, events: Some(events), reads }),
+                    None => return Ok(Self { agent: agent.clone(), view, events: Some(events), reads, dirty: None }),
                     Some(Some(Ok(event))) => {
-                        if view.apply(event.data).is_none() {
+                        if view.apply(event.data, None).is_none() {
                             continue 'retry;
                         }
                     }
@@ -86,11 +88,19 @@ impl TranscriptSync {
         &self.view.messages
     }
 
+    // A fresh snapshot invalidates every slot. Coalesce repeated edits until state catches up.
+    pub(crate) fn take_changes(&mut self) -> impl Iterator<Item = (usize, &Message)> {
+        let messages = &self.view.messages;
+        let changes = self.dirty.replace(BTreeSet::new());
+        let initial = if changes.is_none() { messages.len() } else { 0 };
+        (0..initial).chain(changes.into_iter().flatten()).map(|i| (i, &messages[i]))
+    }
+
     /// Wait for an edit or replace the projection after loss or a session switch.
     pub async fn changed(&mut self) -> Result<(), TranscriptSyncError> {
         if let Some(events) = &mut self.events {
             while let Some(Ok(event)) = events.next().await {
-                match self.view.apply(event.data) {
+                match self.view.apply(event.data, self.dirty.as_mut()) {
                     Some(true) => return Ok(()),
                     Some(false) => {}
                     None => break,
@@ -108,7 +118,7 @@ impl TranscriptSync {
 
 impl HistoryPage {
     // None requires a fresh snapshot; duplicates don't wake the consumer.
-    fn apply(&mut self, delta: TranscriptDelta) -> Option<bool> {
+    fn apply(&mut self, delta: TranscriptDelta, mut dirty: Option<&mut BTreeSet<usize>>) -> Option<bool> {
         if delta.transcript != self.transcript {
             return None;
         }
@@ -136,6 +146,9 @@ impl HistoryPage {
                 return None;
             }
             minimum = index + 1;
+            if let Some(changed) = &mut dirty {
+                changed.insert(index);
+            }
         }
         for change in delta.changes {
             match change {

@@ -3,24 +3,26 @@ use super::{
     SavedSession, Setting, SettingValue, launch::launch, transcript::History,
 };
 use crate::artifact::{Publication, Sources};
+use crate::session::{Extension, Publisher};
 use agent_client_protocol::v2::schema::{
     CancelSessionNotification, SessionConfigOptionValue, SetSessionConfigOptionRequest,
 };
+use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
-
-use foxfire_core::command::{CommandResult, Reply};
+use foxfire_acp::conversation::NoticeLevel;
+use foxfire_core::command::{AgentCommand, Command, CommandResult, Reply};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::connection::Session;
-use foxfire_core::elicitation::{Elicitation, ElicitationAnswer, ElicitationId, accept_content};
+use foxfire_core::elicitation::{Elicitation, ElicitationId, form_content};
 use foxfire_core::runtime::LiveSession;
 use foxfire_core::session_config_view::LocalConfigKind;
-use foxfire_core::session_core::{Effect, Input};
+use foxfire_core::session_core::{Effect, Input, SessionCore, SessionCoreConfig, ViewAction};
 use foxfire_core::session_model::SessionSetting;
 use foxfire_runtime::{
     BlockHandle, BlockKey, Completion, Context, Factory, Instance, Runtime, RuntimeBuilder, RuntimeError, block_impl,
 };
-
 use std::path::PathBuf;
+use tokio::sync::{mpsc, oneshot};
 
 /// Host-only launch settings, kept out of the catalog and instance config.
 pub struct AgentHost {
@@ -52,6 +54,42 @@ impl AgentHost {
         })))
     }
 
+    pub(crate) async fn embed(
+        builder: RuntimeBuilder,
+        session: Session,
+        view: Publisher,
+    ) -> Result<(Runtime, BlockHandle<Agent>, SessionCoreConfig), RuntimeError> {
+        let sources = Sources::default();
+        let (offer, mut requests) = mpsc::unbounded_channel();
+        let runtime = sources
+            .register(builder)
+            .register(Agent::bind(Factory::new(move |_: AgentConfig| {
+                let (send, receive) = oneshot::channel::<AgentActor>();
+                let _ = offer.send(send);
+                async move { receive.await.map_err(|_| RuntimeError::Closed) }
+            })))
+            .build()?;
+        let open = Self::ensure(&runtime);
+        let supply = async {
+            let request = requests.recv().await.ok_or(RuntimeError::Closed)?;
+            let (mut actor, config) = AgentActor::from_session(session, sources);
+            let mut view = view;
+            while let Some(event) = actor.session.runtime.try_next_event() {
+                actor.session.receive(Input::Event(event));
+            }
+            view.effects = actor.session.dispatch();
+            if let Some(delta) = actor.history.update(actor.session.core.conversation()) {
+                actor.publication.update(&delta, &actor.session.core);
+            }
+            actor.view = Some(view);
+            actor.publish_view();
+            request.send(actor).map_err(|_| RuntimeError::Closed)?;
+            Ok(config)
+        };
+        let (agent, config) = tokio::try_join!(open, supply)?;
+        Ok((runtime, agent, config))
+    }
+
     /// Start the shared runtime-owned instance, or attach to the existing one.
     pub async fn ensure(runtime: &Runtime) -> Result<BlockHandle<Agent>, RuntimeError> {
         runtime.client().ensure::<Agent>(BlockKey::parse("agent/default")?, AgentConfig::default()).await
@@ -62,6 +100,7 @@ struct AgentActor {
     session: LiveSession,
     history: History,
     publication: Publication,
+    view: Option<Publisher>,
 }
 
 impl Instance for AgentActor {
@@ -72,11 +111,13 @@ impl Instance for AgentActor {
             session_id: self.session.core.session_id().to_string(),
             activity: self.activity(),
             queued: self.session.core.queued_prompts().len(),
+            completed_turns: 0,
             transcript: self.history.transcript(),
             revision: self.history.revision(),
-            pending: Vec::new(),
+            pending: self.pending(),
             settings: self.settings(),
             listing_sessions: false,
+            list_revision: 0,
             sessions: Vec::new(),
         }
     }
@@ -87,7 +128,21 @@ impl Instance for AgentActor {
     }
 
     async fn next_turn(&mut self) -> Option<Completion<Self>> {
-        let input = self.session.runtime.next().await;
+        let input = if let Some(view) = &mut self.view {
+            tokio::select! {
+                input = self.session.runtime.next() => input,
+                request = view.commands.recv() => {
+                    let request = request?;
+                    return Some(Box::new(move |actor,cx| actor.native(request,cx)));
+                }
+                permit = view.updates.reserve(), if view.dirty => {
+                    drop(permit.ok()?);
+                    return Some(Box::new(|actor,_| actor.publish_view()));
+                }
+            }
+        } else {
+            self.session.runtime.next().await
+        };
         if matches!(input, Input::Event(AcpEvent::ConnectionClosed)) {
             return None;
         }
@@ -97,11 +152,57 @@ impl Instance for AgentActor {
 
 impl AgentActor {
     fn new(session: Session, sources: Sources) -> Self {
+        Self::from_session(session, sources).0
+    }
+
+    fn from_session(session: Session, sources: Sources) -> (Self, SessionCoreConfig) {
         let mut history = History::new();
         let publication = sources.publish(history.transcript(), &session);
-        let session = LiveSession::start(session).concurrent_questions();
+        let (config, runtime) = session.into_core();
+        let session = LiveSession { core: SessionCore::new(config.clone()), runtime }.concurrent_questions();
         history.update(session.core.conversation());
-        Self { session, history, publication }
+        (Self { session, history, publication, view: None }, config)
+    }
+
+    fn publish_view(&mut self) {
+        if let Some(view) = &mut self.view {
+            view.publish(&self.session.core);
+        }
+    }
+
+    fn native(&mut self, (command, source, done): Extension, cx: &mut Context<Self>) {
+        if let Some(source) = source {
+            self.session.runtime.set_review_override(Some(source));
+        }
+        let core = &mut self.session.core;
+        match command {
+            Command::View(action) => match action {
+                ViewAction::Submit(origin, draft) => core.submit(origin, draft),
+                ViewAction::Suggestion(origin, index) => core.send_suggestion(origin, index),
+                ViewAction::Answer(id, answer) => core.answer_elicitation(id, answer),
+                ViewAction::Notice(NoticeLevel::Info, text) => core.notify(&text),
+                ViewAction::Notice(NoticeLevel::Error, text) => core.report_error(&text),
+                ViewAction::CancelWorkspacePick => core.cancel_workspace_pick(),
+                ViewAction::Review(..) => unreachable!("the view owns the review outbox"),
+            },
+            Command::Agent(AgentCommand::ListWorkspaces { .. }) => core.begin_workspace_move(),
+            Command::Agent(AgentCommand::MoveWorkspace { target, .. }) => core.move_workspace(target),
+            command => self.session.runtime.dispatch(command),
+        }
+        self.commit(cx);
+        let _ = done.send(());
+    }
+
+    fn pending(&self) -> Vec<PendingRequest> {
+        self.session
+            .core
+            .questions()
+            .map(|(id, session, question)| PendingRequest {
+                id: id.0,
+                session_id: session.map(str::to_owned),
+                question: question.clone(),
+            })
+            .collect()
     }
 
     fn activity(&self) -> Activity {
@@ -147,29 +248,41 @@ impl AgentActor {
     }
 
     fn receive(&mut self, input: Input, cx: &mut Context<Self>) {
+        if matches!(input, Input::Result(CommandResult::PromptSearchResults { .. } | CommandResult::GitReview(_)))
+            && let Some(view) = &self.view
+        {
+            let _ = view.replies.send(input);
+            return;
+        }
         if matches!(input, Input::Result(CommandResult::SessionsListed(_))) {
             cx.state_mut().listing_sessions = false;
+            cx.state_mut().list_revision += 1;
         }
         self.session.receive(input);
         self.commit(cx);
     }
 
     fn commit(&mut self, cx: &mut Context<Self>) {
-        for effect in self.session.dispatch() {
-            match effect {
+        for mut effect in self.session.dispatch() {
+            match &mut effect {
+                Effect::TurnFinished => cx.state_mut().completed_turns += 1,
                 Effect::SessionSettingsChanged(SessionSetting::ConfigOptions) => {
                     cx.state_mut().settings = self.settings();
                 }
                 Effect::Reply(_, Reply::SessionsListed(sessions)) => {
+                    sessions.retain(|s| s.cwd.0 == self.session.core.session().working_dir());
                     cx.state_mut().sessions = sessions
-                        .into_iter()
-                        .filter(|s| s.cwd.0 == self.session.core.session().working_dir())
-                        .map(|s| SavedSession { id: s.session_id.to_string(), title: s.title })
+                        .iter()
+                        .map(|s| SavedSession { id: s.session_id.to_string(), title: s.title.clone() })
                         .collect();
                 }
                 _ => {}
             }
+            if let Some(view) = &mut self.view {
+                view.effects.push(effect);
+            }
         }
+        self.publish_view();
         if let Some(delta) = self.history.update(self.session.core.conversation()) {
             self.publication.update(&delta, &self.session.core);
             if delta.transcript != cx.state().transcript {
@@ -181,16 +294,7 @@ impl AgentActor {
         }
         let state = cx.state_mut();
         if !self.session.core.questions().map(|(id, _, _)| id.0).eq(state.pending.iter().map(|q| q.id)) {
-            state.pending = self
-                .session
-                .core
-                .questions()
-                .map(|(id, session, question)| PendingRequest {
-                    id: id.0,
-                    session_id: session.map(str::to_owned),
-                    question: question.clone(),
-                })
-                .collect();
+            state.pending = self.pending();
         }
         state.session_id = self.session.core.session_id().to_string();
         state.queued = self.session.core.queued_prompts().len();
@@ -228,6 +332,24 @@ impl AgentActor {
         Ok(())
     }
 
+    async fn submit(
+        &mut self,
+        text: String,
+        attachments: Vec<super::Attachment>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), AgentError> {
+        if attachments.is_empty() {
+            return self.enqueue(text, cx);
+        }
+        if !self.session.core.foreground().is_idle() || self.session.core.queued_prompts().len() >= 64 {
+            return Err(AgentError::Busy);
+        }
+        let prepared = super::attachment::prepare(self.session.core.session(), text, attachments).await?;
+        let result = prepared.submit(&mut self.session.core);
+        self.commit(cx);
+        result
+    }
+
     fn cancel(&mut self, cx: &mut Context<Self>) -> Result<(), AgentError> {
         if !self.session.core.foreground().is_idle() && self.session.core.elicitation().is_none() {
             return Err(AgentError::Busy);
@@ -239,20 +361,33 @@ impl AgentActor {
 
     fn answer(&mut self, request_id: u64, answer: Answer, cx: &mut Context<Self>) -> Result<(), AgentError> {
         let question = cx.state().pending.iter().find(|q| q.id == request_id).ok_or(AgentError::UnknownRequest)?;
-        let result = match (&question.question, answer) {
-            (Elicitation::Permission { options, .. }, Answer::Choose(id)) if options.iter().any(|o| o.id == id) => {
-                ElicitationAnswer::Choose(id)
-            }
-            (Elicitation::Form { fields, .. }, Answer::Form(inputs)) if fields.len() == inputs.len() => {
-                accept_content(fields.iter().zip(inputs)).map_err(|_| AgentError::InvalidInput)?
-            }
-            (Elicitation::Url { .. }, Answer::Accept) => ElicitationAnswer::Accept(None),
-            (Elicitation::ArtifactReview(_), Answer::Review(review)) => ElicitationAnswer::review(&review),
-            (_, Answer::Decline) => ElicitationAnswer::Decline,
-            (_, Answer::Cancel) => ElicitationAnswer::Cancel,
-            _ => return Err(AgentError::InvalidInput),
+        let valid = match (&question.question, &answer) {
+            (Elicitation::Permission { options, .. }, Answer::Choose(id)) => options.iter().any(|o| &o.id == id),
+            (Elicitation::Form { fields, .. }, Answer::Form(inputs)) => form_content(fields, inputs).is_some(),
+            (Elicitation::Url { .. }, Answer::Accept)
+            | (Elicitation::ArtifactReview(_), Answer::Review(_))
+            | (_, Answer::Decline | Answer::Cancel) => true,
+            _ => false,
         };
-        self.session.core.answer_elicitation(ElicitationId(request_id), result);
+        if !valid {
+            return Err(AgentError::InvalidInput);
+        }
+        self.session.core.answer_elicitation(ElicitationId(request_id), answer);
+        self.commit(cx);
+        Ok(())
+    }
+
+    fn resolve_comment(
+        &mut self,
+        session_id: String,
+        number: u32,
+        resolved: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), AgentError> {
+        if session_id != cx.state().session_id {
+            return Err(AgentError::InvalidInput);
+        }
+        self.session.core.resolve_comment(ResolveCommentParams { session_id: session_id.into(), number, resolved });
         self.commit(cx);
         Ok(())
     }
@@ -285,14 +420,14 @@ impl AgentActor {
         Ok(())
     }
 
-    fn list_sessions(&mut self, cx: &mut Context<Self>) -> Result<(), AgentError> {
+    fn list_sessions(&mut self, cx: &mut Context<Self>) -> Result<u64, AgentError> {
         if cx.state().listing_sessions {
             return Err(AgentError::Busy);
         }
         cx.state_mut().listing_sessions = true;
         self.session.core.list_sessions();
         self.commit(cx);
-        Ok(())
+        Ok(cx.state().list_revision + 1)
     }
 
     fn resume_session(&mut self, session_id: String, cx: &mut Context<Self>) -> Result<(), AgentError> {

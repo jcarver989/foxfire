@@ -22,6 +22,15 @@ pub enum DeliveryError {
 
 /// Forward one observed submission. Never automatically replay an ambiguous write.
 pub async fn deliver(review: &BlockHandle<Review>, id: u64, agent: &BlockHandle<Agent>) -> Result<(), DeliveryError> {
+    forward(review, id, agent, None).await
+}
+
+pub(crate) async fn forward(
+    review: &BlockHandle<Review>,
+    id: u64,
+    agent: &BlockHandle<Agent>,
+    formatted: Option<String>,
+) -> Result<(), DeliveryError> {
     let state = review.state().await.map_err(CallError::Runtime)?.state;
     let pending = state.pending.filter(|p| p.id == id).ok_or(CallError::Domain(ReviewError::Stale))?;
     if matches!(&pending.target, ReviewConfig::Request { source, .. } if source != agent.id()) {
@@ -32,7 +41,7 @@ pub async fn deliver(review: &BlockHandle<Review>, id: u64, agent: &BlockHandle<
     let result = match pending.target {
         ReviewConfig::Resource { name, revision } => {
             let body = if feedback.is_empty() { "Approved" } else { &feedback };
-            agent.enqueue(format!("Review of {name} at {revision}:\n{body}")).await
+            agent.enqueue(formatted.unwrap_or_else(|| format!("Review of {name} at {revision}:\n{body}"))).await
         }
         ReviewConfig::Request { request_id, .. } => {
             let verdict = if feedback.is_empty() {

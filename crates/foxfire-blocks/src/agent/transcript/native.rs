@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use super::super::AgentError;
 use super::{
-    ArtifactReference, ChildTranscript, HistoryPage, Message, MessageContent, PageCursor, TranscriptChange,
-    TranscriptDelta, TranscriptId, TranscriptRevision,
+    ChildTranscript, HistoryPage, Message, MessageContent, PageCursor, TranscriptChange, TranscriptDelta, TranscriptId,
+    TranscriptRevision,
 };
 
 #[derive(Default)]
@@ -149,18 +149,7 @@ fn project(item: &ConversationItem) -> Message {
                 })
                 .collect(),
         },
-        ConversationContent::Artifact(set) => MessageContent::Artifacts {
-            items: set
-                .members()
-                .map(|artifact| ArtifactReference {
-                    slot: artifact.slot.as_str().into(),
-                    version: artifact.version,
-                    versions: artifact.versions.iter().map(ToString::to_string).collect(),
-                    id: artifact.id.to_string(),
-                    title: artifact.title.clone(),
-                })
-                .collect(),
-        },
+        ConversationContent::Artifact(set) => MessageContent::Artifacts { items: Box::new(set.clone()) },
     };
     Message { protocol_id: item.protocol_id().map(String::from), open: item.is_open(), content }
 }

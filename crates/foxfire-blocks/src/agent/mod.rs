@@ -3,13 +3,15 @@
 pub use foxfire_acp::{
     Activity,
     artifact_review::ArtifactReviewSubmission,
-    elicitation::{Elicitation, FieldInput},
+    elicitation::{Answer, Elicitation, FieldInput},
 };
 use foxfire_runtime::block;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod attachment;
+pub use attachment::Attachment;
 mod transcript;
 pub use transcript::*;
 
@@ -21,22 +23,26 @@ mod native;
 pub use native::AgentHost;
 
 /// Control a live agent. Watch state for progress and subscribe to transcript deltas for output.
-#[block(name = "foxfire.agent", version = 1, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
+#[block(name = "foxfire.agent", version = 3, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
 pub trait Agent {
     /// Accept a text prompt if the session is idle. Does not wait for the response.
     fn prompt(text: String) -> Result<(), AgentError>;
     /// Submit a follow-up, including while the agent is already responding.
     fn enqueue(text: String) -> Result<(), AgentError>;
+    /// Queue a prompt with ordered attachments. Text may be empty when attachments are present.
+    fn submit(text: String, attachments: Vec<Attachment>) -> Result<(), AgentError>;
     /// Cancel the current turn and dismiss outstanding questions.
     fn cancel() -> Result<(), AgentError>;
     /// Answer one outstanding request by its block-local ID, exactly once.
     fn answer(request_id: u64, answer: Answer) -> Result<(), AgentError>;
+    /// Mark a comment on the current conversation's artifacts resolved or reopen it.
+    fn resolve_comment(session_id: String, number: u32, resolved: bool) -> Result<(), AgentError>;
     /// Change a session option by ID.
     fn configure(id: String, value: SettingValue) -> Result<(), AgentError>;
     /// Start a new conversation in this workspace.
     fn new_session() -> Result<(), AgentError>;
-    /// Refresh the list of other sessions in this workspace. Watch state for completion.
-    fn list_sessions() -> Result<(), AgentError>;
+    /// Refresh the session list. Watch until `list_revision` reaches the returned revision.
+    fn list_sessions() -> Result<u64, AgentError>;
     /// Resume a session from the workspace session list, replaying its history.
     fn resume_session(session_id: String) -> Result<(), AgentError>;
     /// Read one revision-pinned page. Omit both arguments for the first page.
@@ -56,11 +62,14 @@ pub struct AgentState {
     pub session_id: String,
     pub activity: Activity,
     pub queued: usize,
+    /// Completed turns over the lifetime of this instance, even across coalesced state updates.
+    pub completed_turns: u64,
     pub transcript: TranscriptId,
     pub revision: TranscriptRevision,
     pub pending: Vec<PendingRequest>,
     pub settings: Vec<Setting>,
     pub listing_sessions: bool,
+    pub list_revision: u64,
     pub sessions: Vec<SavedSession>,
 }
 
@@ -79,18 +88,6 @@ pub struct Choice {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
-}
-
-/// Choose a permission option or answer an elicitation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Answer {
-    Choose(String),
-    Accept,
-    Form(Vec<FieldInput>),
-    Review(ArtifactReviewSubmission),
-    Decline,
-    Cancel,
 }
 
 /// One configurable option and its permitted selections.

@@ -1,5 +1,6 @@
 //! Revision-pinned transcript reads and ordered, transcript-local edits.
 
+use foxfire_acp::artifact::ArtifactSet;
 use foxfire_runtime::BlockEvent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -58,7 +59,7 @@ pub enum MessageContent {
     Thought { text: String },
     Notice { text: String, error: bool },
     Tool { title: String, status: ToolState, agents: Vec<ChildTranscript> },
-    Artifacts { items: Vec<ArtifactReference> },
+    Artifacts { items: Box<ArtifactSet> },
 }
 
 pub use foxfire_acp::ToolStatus as ToolState;
@@ -80,17 +81,6 @@ pub struct ChildTranscript {
     pub title: Option<String>,
     pub status: Option<ToolState>,
     pub messages: Vec<Message>,
-}
-
-/// Metadata only; fetch artifact bytes separately.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct ArtifactReference {
-    pub slot: String,
-    pub version: u32,
-    /// Digests in publication order, including previous versions.
-    pub versions: Vec<String>,
-    pub id: String,
-    pub title: String,
 }
 
 /// Edits are strictly increasing by index. Apply only at the indicated base revision.
