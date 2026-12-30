@@ -39,14 +39,13 @@ pub(super) async fn artifact(client: Client, transcript: Option<ConversationId>,
 
 pub(super) async fn execute(agent: Option<BlockHandle<Agent>>, command: Command) -> Outcome {
     match command {
-        Command::View(ViewAction::Submit(origin, draft)) => {
-            Outcome::Inputs(match submit(agent.as_ref(), &draft).await {
-                Ok(()) => Vec::new(),
-                Err(error) => {
-                    vec![Input::Result(CommandResult::Reply(origin, Reply::SubmissionRestored(draft))), failed(&error)]
-                }
-            })
-        }
+        Command::View(ViewAction::Submit(origin, draft)) => match submit(agent.as_ref(), &draft).await {
+            Ok(()) => Outcome::Done,
+            Err(error) => Outcome::Inputs(vec![
+                Input::Result(CommandResult::Reply(origin, Reply::SubmissionRestored(draft))),
+                failed(&error),
+            ]),
+        },
         command => run(agent.as_ref(), command).await.unwrap_or_else(|error| Outcome::Inputs(vec![failed(&error)])),
     }
 }
@@ -107,5 +106,5 @@ async fn run(agent: Option<&BlockHandle<Agent>>, command: Command) -> Result<Out
         }
         _ => return Err(CommandError::Unsupported("Command unavailable on this remote agent")),
     }?;
-    Ok(Outcome::Inputs(Vec::new()))
+    Ok(Outcome::Done)
 }

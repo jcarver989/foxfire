@@ -10,14 +10,14 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::{ConversationContent, NoticeLevel};
-use foxfire_core::command::{AgentCommand, Command, CommandResult, Reply};
+use foxfire_acp::conversation::ConversationContent;
+use foxfire_core::command::{CommandResult, Reply};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::connection::Session;
 use foxfire_core::elicitation::{Elicitation, ElicitationId, form_content};
 use foxfire_core::runtime::LiveSession;
 use foxfire_core::session_config_view::LocalConfigKind;
-use foxfire_core::session_core::{Effect, Input, SessionCore, SessionCoreConfig, ViewAction};
+use foxfire_core::session_core::{Effect, Input, SessionCore, SessionCoreConfig};
 use foxfire_core::session_model::SessionSetting;
 use foxfire_runtime::{
     BlockHandle, BlockKey, Completion, Context, Factory, Instance, Runtime, RuntimeBuilder, RuntimeError, block_impl,
@@ -169,26 +169,8 @@ impl AgentActor {
         }
     }
 
-    fn native(&mut self, (command, source, done): Extension, cx: &mut Context<Self>) {
-        if let Some(source) = source {
-            self.session.runtime.set_review_override(Some(source));
-        }
-        let core = &mut self.session.core;
-        match command {
-            Command::View(action) => match action {
-                ViewAction::Submit(origin, draft) => core.submit(origin, draft),
-                ViewAction::Suggestion(origin, index) => core.send_suggestion(origin, index),
-                ViewAction::Answer(id, answer) => core.answer_elicitation(id, answer),
-                ViewAction::Notice(NoticeLevel::Info, text) => core.notify(&text),
-                ViewAction::Notice(NoticeLevel::Error, text) => core.report_error(&text),
-                ViewAction::CancelWorkspacePick => core.cancel_workspace_pick(),
-                ViewAction::Review(..) => unreachable!("the view owns the review outbox"),
-            },
-            Command::Agent(AgentCommand::ResumeSession { session_id, cwd }) => core.resume_session(&session_id, &cwd),
-            Command::Agent(AgentCommand::ListWorkspaces { .. }) => core.begin_workspace_move(),
-            Command::Agent(AgentCommand::MoveWorkspace { target, .. }) => core.move_workspace(target),
-            command => self.session.runtime.dispatch(command),
-        }
+    fn native(&mut self, (action, done): Extension, cx: &mut Context<Self>) {
+        action(&mut self.session);
         self.commit(cx);
         let _ = done.send(());
     }
@@ -220,7 +202,7 @@ impl AgentActor {
     }
 
     fn receive(&mut self, input: Input, cx: &mut Context<Self>) {
-        if matches!(input, Input::Result(CommandResult::PromptSearchResults { .. } | CommandResult::GitReview(_)))
+        if matches!(input, Input::Result(CommandResult::PromptSearchResults { .. }))
             && let Some(view) = &self.view
         {
             let _ = view.replies.send(input);

@@ -1,13 +1,12 @@
-use super::{AgentUpdates, BlockSession, Outcome, ReviewDriver, Updates};
+use super::{AgentUpdates, BlockSession, Outcome, ReviewDriver};
 use crate::agent::{AgentHost, TranscriptSyncError};
 use crate::workspace;
 use foxfire_core::command::{AgentCommand, Command, RequestId};
 use foxfire_core::connection::Session;
-use foxfire_core::runtime::ReviewOverride;
+use foxfire_core::runtime::LiveSession;
 use foxfire_core::session_core::{Effect, Input, SessionCore, SessionViewConfig, ViewAction};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_runtime::{Runtime, RuntimeError};
-use futures::future::BoxFuture;
 use std::{io, mem};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot};
@@ -43,14 +42,14 @@ impl Publisher {
     }
 }
 
-pub(crate) type Extension = (Command, Option<ReviewOverride>, oneshot::Sender<()>);
+type NativeAction = Box<dyn FnOnce(&mut LiveSession) + Send>;
+pub(crate) type Extension = (NativeAction, oneshot::Sender<()>);
 
 pub(super) struct Embedded {
     pub runtime: Runtime,
     updates: mpsc::Receiver<Input>,
     replies: mpsc::UnboundedReceiver<Input>,
     extensions: mpsc::Sender<Extension>,
-    pub source: Option<ReviewOverride>,
 }
 
 impl Embedded {
@@ -60,48 +59,54 @@ impl Embedded {
             Some(reply) = self.replies.recv() => Some(reply),
         }
     }
+}
 
+impl BlockSession {
     // Credentials, external endpoints and local file capabilities must never be wire methods.
-    pub(super) fn extension(&self, command: &Command) -> bool {
-        match command {
-            Command::View(ViewAction::Submit(origin, draft)) => {
-                origin.is_some()
+    pub(super) fn route(&mut self, command: Command) -> Option<Command> {
+        let Some(local) = &self.local else { return Some(command) };
+        let action: NativeAction = match command {
+            Command::View(ViewAction::Submit(origin, draft))
+                if origin.is_some()
                     || !draft.links.is_empty()
                     || !draft.media.is_empty()
                     || !draft.mentions.is_empty()
                     || !draft.comments.is_empty()
-                    || draft.text.trim().is_empty()
+                    || draft.text.trim().is_empty() =>
+            {
+                Box::new(move |session| session.core.submit(origin, draft))
             }
-            Command::GitReview(_) => self.source.is_some(),
-            Command::View(ViewAction::Suggestion(..) | ViewAction::Notice(..) | ViewAction::CancelWorkspacePick)
-            | Command::Agent(
+            Command::View(ViewAction::Suggestion(origin, index)) => {
+                Box::new(move |s| s.core.send_suggestion(origin, index))
+            }
+            Command::View(ViewAction::CancelWorkspacePick) => Box::new(|s| s.core.cancel_workspace_pick()),
+            Command::Agent(AgentCommand::ResumeSession { session_id, cwd }) => {
+                Box::new(move |s| s.core.resume_session(&session_id, &cwd))
+            }
+            Command::Agent(AgentCommand::ListWorkspaces { .. }) => Box::new(|s| s.core.begin_workspace_move()),
+            Command::Agent(AgentCommand::MoveWorkspace { target, .. }) => {
+                Box::new(move |s| s.core.move_workspace(target))
+            }
+            Command::Agent(
                 AgentCommand::AuthenticateMcpServer { .. }
                 | AgentCommand::Authenticate { .. }
                 | AgentCommand::FetchAuthStatus
                 | AgentCommand::SearchPrompts(_)
-                | AgentCommand::SessionPreview { .. }
-                | AgentCommand::ResumeSession { .. }
-                | AgentCommand::ListWorkspaces { .. }
-                | AgentCommand::MoveWorkspace { .. },
-            ) => true,
-            _ => false,
-        }
-    }
-
-    pub(super) fn execute(&self, command: Command) -> BoxFuture<'static, Outcome> {
-        let extensions = self.extensions.clone();
-        let source = if matches!(command, Command::GitReview(_)) { self.source.clone() } else { None };
-        Box::pin(async move {
+                | AgentCommand::SessionPreview { .. },
+            ) => Box::new(move |s| s.runtime.dispatch(command)),
+            _ => return Some(command),
+        };
+        let extensions = local.extensions.clone();
+        self.queue.push_back(Box::pin(async move {
             let (done, ack) = oneshot::channel();
-            if extensions.send((command, source, done)).await.is_ok() {
+            if extensions.send((action, done)).await.is_ok() {
                 let _ = ack.await;
             }
-            Outcome::Inputs(Vec::new())
-        })
+            Outcome::Done
+        }));
+        None
     }
-}
 
-impl BlockSession {
     /// Adopt an authenticated agent and its queued resume history without a loopback connection.
     pub async fn embed(session: Session) -> Result<(SessionViewConfig, Self), EmbeddedError> {
         let cwd = session.working_dir().to_owned();
@@ -125,11 +130,10 @@ impl BlockSession {
         config.workspace_status = super::summary(&status.current().state);
         let config = SessionViewConfig::from(config);
         let review = ReviewDriver::new(client.clone());
-        let local = Embedded { runtime, updates, replies, extensions, source: None };
-        let conversation = AgentUpdates::subscribe(&agent).await?;
-        let mut updates = Updates::new(Some(conversation), &config);
-        updates.local = Some(local);
-        let mut driver = Self::new(client, workspace, status, &config, Some(agent), updates, review);
+        let local = Embedded { runtime, updates, replies, extensions };
+        let updates = AgentUpdates::subscribe(&agent).await?;
+        let mut driver = Self::new(client, workspace, status, &config, Ok(updates), review);
+        driver.local = Some(local);
         if mounted {
             driver.start_file_listing();
         }
