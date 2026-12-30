@@ -1,6 +1,5 @@
-use regex::{Captures, Regex};
+use foxfire_remote::expand_variables;
 use std::env;
-use std::sync::LazyLock;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -21,17 +20,7 @@ impl Vars {
 
     /// Expands every reference in `template`; `$$` escapes to a literal `$`.
     pub(crate) fn expand(&self, template: &str) -> Result<String, VarError> {
-        let mut missing = None;
-        let expanded = REFERENCE.replace_all(template, |caps: &Captures| {
-            let Some(name) = caps.get(1).or_else(|| caps.get(2)).map(|name| name.as_str()) else {
-                return "$".to_owned();
-            };
-            self.get(name).unwrap_or_else(|| {
-                missing.get_or_insert_with(|| name.to_owned());
-                caps[0].to_owned()
-            })
-        });
-        missing.map_or_else(|| Ok(expanded.into_owned()), |name| Err(VarError::NotFound(name)))
+        expand_variables(template, |name| self.get(name)).map_err(VarError::NotFound)
     }
 
     fn get(&self, name: &str) -> Option<String> {
@@ -39,5 +28,17 @@ impl Vars {
     }
 }
 
-static REFERENCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$(?:\$|\{([^}]+)\}|([A-Za-z_][A-Za-z0-9_]*))").expect("valid regex"));
+#[cfg(test)]
+mod tests {
+    use super::{VarError, Vars};
+
+    #[test]
+    fn expands_workspace_once_and_reports_the_first_missing_name() -> Result<(), VarError> {
+        let vars = Vars::new("$HOME");
+        assert_eq!(vars.expand("$WORKSPACE/${WORKSPACE}/$$WORKSPACE/$1/$")?, "$HOME/$HOME/$WORKSPACE/$1/$");
+        assert!(
+            matches!(vars.expand("${missing-name} $OTHER"), Err(VarError::NotFound(name)) if name == "missing-name")
+        );
+        Ok(())
+    }
+}

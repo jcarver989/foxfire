@@ -3059,7 +3059,6 @@ dependencies = [
  "log",
  "mimalloc",
  "notify-rust",
- "regex",
  "rfd",
  "rouge",
  "rouge-widgets",
@@ -3073,7 +3072,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
- "uuid",
 ]
 
 [[package]]

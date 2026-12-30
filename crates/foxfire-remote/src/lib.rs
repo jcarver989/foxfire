@@ -11,6 +11,8 @@ pub use spec::{
     Acp, AcpTarget, Action, Channel, Invocation, Lifecycle, REMOTES_FILE, RemoteSpec, RemotesFile, default_file,
 };
 
+pub use vars::expand_variables;
+
 use std::io;
 use std::path::PathBuf;
 use thiserror::Error;

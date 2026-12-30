@@ -1,6 +1,12 @@
 use crate::RemoteError;
 
 pub(crate) fn expand(template: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<String, RemoteError> {
+    expand_variables(template, lookup).map_err(RemoteError::Variable)
+}
+
+/// Expands `$NAME` and `${name}` once, treating `$$` as a literal dollar.
+/// Returns the first missing variable's name.
+pub fn expand_variables(template: &str, lookup: impl Fn(&str) -> Option<String>) -> Result<String, String> {
     let mut expanded = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(start) = rest.find('$') {
@@ -23,7 +29,7 @@ pub(crate) fn expand(template: &str, lookup: impl Fn(&str) -> Option<String>) ->
             }
             (&after[..end], end)
         };
-        expanded.push_str(&lookup(name).ok_or_else(|| RemoteError::Variable(name.to_owned()))?);
+        expanded.push_str(&lookup(name).ok_or_else(|| name.to_owned())?);
         rest = &after[consumed..];
     }
     expanded.push_str(rest);
