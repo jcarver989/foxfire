@@ -4,11 +4,12 @@ use agent_client_protocol::v2::schema::{
     PermissionOptionKind, PromptCapabilities, PromptImageCapabilities, ReplayFrom, RequestPermissionOutcome,
     RequestPermissionRequest, SessionCapabilities, SessionInfo, StopReason,
 };
+use foxfire_acp::conversation::ConversationContent;
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, model_select};
 use foxfire_artifacts::{ArtifactHost, store::InMemory};
 use foxfire_blocks::agent::Attachment;
 use foxfire_blocks::agent::{
-    Activity, Agent, AgentError, AgentExt, AgentHost, AgentState, Answer, MessageContent, SettingValue, TranscriptSync,
+    Activity, Agent, AgentError, AgentExt, AgentHost, AgentState, Answer, SettingValue, TranscriptSync,
 };
 use foxfire_blocks::artifact::{Artifact, ArtifactConfig, ArtifactError, ArtifactExt};
 use foxfire_blocks::files::RepoPath;
@@ -78,7 +79,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     agent.prompt("first".into()).await?;
     view.changed().await?;
     fixture.requests.turns.reply("answer");
-    while view.messages().len() < 2 {
+    while view.conversation().items().len() < 2 {
         view.changed().await?;
     }
     let page = agent.history(None, Some(1)).await?;
@@ -89,12 +90,12 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
         fixture.requests.prompt.recv().await.ok_or(TestError::Ended)?;
     }
     fixture.requests.turns.end(StopReason::EndTurn);
-    while view.messages().len() < 3 {
+    while view.conversation().items().len() < 3 {
         view.changed().await?;
     }
     let rest = agent.history(page.next.clone(), None).await?;
-    assert_eq!(rest.revision, page.revision);
-    assert_eq!(rest.messages.len(), 1);
+    assert_eq!(rest.patch.revision(), page.patch.revision());
+    assert_eq!(rest.patch.items.len(), 1);
     fixture.requests.turns.end(StopReason::EndTurn);
     agent.list_sessions().await?;
     wait(&mut state, |s| s.activity == Activity::Idle && s.queued == 0 && !s.sessions.is_empty()).await?;
@@ -107,10 +108,10 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     assert_eq!(resume.cwd.0, fixture.repo.root());
     assert!(matches!(resume.replay_from, Some(ReplayFrom::Start(_))));
     wait(&mut state, |s| s.session_id == "saved" && s.activity == Activity::Idle).await?;
-    while view.transcript() == &page.transcript || view.messages().is_empty() {
+    while view.conversation().id() == page.patch.id() || view.conversation().items().is_empty() {
         view.changed().await?;
     }
-    assert_eq!(view.messages()[0].content, MessageContent::Assistant { text: "restored".into() });
+    assert_eq!(view.conversation().items()[0].text().as_deref(), Some("restored"));
     assert!(matches!(agent.history(page.next, None).await, Err(CallError::Domain(AgentError::StaleCursor))));
     assert_eq!(state.current().state.sessions, []);
     assert_eq!(state.current().state.settings, []);
@@ -126,7 +127,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     wait(&mut state, |s| s.activity == Activity::Idle && s.queued == 0).await?;
     agent.new_session().await?;
     wait(&mut state, |s| s.session_id == "root" && s.activity == Activity::Idle).await?;
-    assert_eq!(agent.history(None, None).await?.messages, []);
+    assert_eq!(agent.history(None, None).await?.patch.items, []);
     Ok(fixture.host.shutdown().await?)
 }
 
@@ -230,8 +231,10 @@ async fn artifact_bytes_are_loaded_separately_and_paged_by_digest() -> TestResul
     let mut view = TranscriptSync::attach(&agent).await?;
     let client = &fixture.client;
     let config = |view: &TranscriptSync| {
-        let MessageContent::Artifacts { items } = &view.messages()[0].content else { panic!("missing artifact") };
-        ArtifactConfig { transcript: view.transcript().clone(), id: items.first.id.to_string() }
+        let ConversationContent::Artifact(items) = view.conversation().items()[0].content() else {
+            panic!("missing artifact")
+        };
+        ArtifactConfig { transcript: view.conversation().id(), id: items.first.id.to_string() }
     };
     tools.call("submit_artifact", json!({"artifacts":[{"url":path}]})).await?;
     view.changed().await?;
@@ -242,7 +245,9 @@ async fn artifact_bytes_are_loaded_separately_and_paged_by_digest() -> TestResul
     view.changed().await?;
     let revised = config(&view);
     assert_ne!(original.id, revised.id);
-    let MessageContent::Artifacts { items } = &view.messages()[0].content else { panic!("missing revision") };
+    let ConversationContent::Artifact(items) = view.conversation().items()[0].content() else {
+        panic!("missing revision")
+    };
     assert_eq!(
         items.first.versions.iter().map(ToString::to_string).collect::<Vec<_>>(),
         [original.id.clone(), revised.id.clone()]
@@ -266,14 +271,14 @@ async fn artifact_bytes_are_loaded_separately_and_paged_by_digest() -> TestResul
     assert!(matches!(old.read(u64::MAX).await, Err(CallError::Domain(ArtifactError::InvalidOffset))));
 
     agent.new_session().await?;
-    while view.transcript() == &original.transcript {
+    while view.conversation().id() == original.transcript {
         view.changed().await?;
     }
     assert!(old.read(0).await.is_err());
     assert!(new.read(0).await.is_err());
     assert!(client.create::<Artifact>(original.clone()).await.is_err());
     assert!(
-        client.create::<Artifact>(ArtifactConfig { transcript: view.transcript().clone(), ..original }).await.is_err()
+        client.create::<Artifact>(ArtifactConfig { transcript: view.conversation().id(), ..original }).await.is_err()
     );
     Ok(fixture.host.shutdown().await?)
 }
