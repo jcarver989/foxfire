@@ -16,11 +16,14 @@ workspace = true
 [features]
 default = ["host"]
 client = [
-    "foxfire-runtime/client", "dep:futures", "dep:clankerdiff-core", "dep:agent-client-protocol",
-    "foxfire-acp/client", "foxfire-artifacts/client", "dep:foxfire-core", "dep:tokio",
+    "foxfire-runtime/client", "dep:futures", "dep:tokio",
+]
+session = [
+    "client", "dep:clankerdiff-core", "dep:agent-client-protocol",
+    "foxfire-acp/client", "foxfire-artifacts/client", "dep:foxfire-core",
 ]
 host = [
-    "client", "foxfire-runtime/host", "dep:cap-std", "dep:base64", "foxfire-artifacts/host",
+    "session", "foxfire-runtime/host", "dep:cap-std", "dep:base64", "foxfire-artifacts/host",
     "dep:clankerdiff-git", "dep:clankerdiff-server", "dep:uuid",
 ]
 

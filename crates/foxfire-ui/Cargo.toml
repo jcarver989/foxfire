@@ -52,7 +52,7 @@ foxfire-acp = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-foxfire-blocks = { workspace = true, features = ["client"] }
+foxfire-blocks = { workspace = true, features = ["session"] }
 foxfire-runtime = { workspace = true, features = ["client"] }
 futures.workspace = true
 gloo-net = { version = "0.8", default-features = false, features = ["websocket"] }
