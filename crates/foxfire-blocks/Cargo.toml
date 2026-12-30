@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Portable workspace, file tree and diff blocks for Foxfire"
+description = "Portable agent, workspace, file tree and diff blocks for Foxfire"
 
 [package.metadata.dist]
 dist = false
@@ -15,31 +15,35 @@ workspace = true
 
 [features]
 default = ["host"]
-client = ["foxfire-runtime/client"]
+client = ["foxfire-runtime/client", "dep:futures"]
 host = [
     "client", "foxfire-runtime/host", "dep:cap-std", "dep:clankerdiff-core",
+    "dep:agent-client-protocol", "foxfire-acp/client", "dep:foxfire-artifacts",
     "dep:clankerdiff-git", "dep:foxfire-core", "dep:tokio", "dep:uuid",
 ]
 
 [dependencies]
+foxfire-acp.workspace = true
 foxfire-runtime = { workspace = true, features = ["authoring"] }
 schemars.workspace = true
 serde.workspace = true
+futures = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+agent-client-protocol = { workspace = true, optional = true }
+foxfire-artifacts = { workspace = true, optional = true, features = ["host"] }
 cap-std = { version = "4.0.3", optional = true }
 clankerdiff-core = { workspace = true, optional = true }
 clankerdiff-git = { workspace = true, optional = true }
 foxfire-core = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["rt", "macros", "fs", "sync"] }
+tokio = { workspace = true, optional = true, features = ["rt", "macros", "fs", "sync", "process"] }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-futures.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 foxfire-core = { workspace = true, features = ["testing"] }
 
