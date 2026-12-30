@@ -92,6 +92,25 @@ fn keys_and_identifiers_are_validated_on_decode() -> TestResult {
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
+#[test]
+fn wasm_callbacks_can_own_local_state() {
+    use std::rc::Rc;
+    async fn subscribe(client: &Client, source: &BlockHandle<Counter>) -> Result<Subscription, RuntimeError> {
+        let state = Rc::new(std::cell::Cell::new(0));
+        client
+            .on(source, move |event: Event<Changed>| {
+                let state = state.clone();
+                async move {
+                    state.set(event.data.value);
+                    Ok::<_, Rejection>(())
+                }
+            })
+            .await
+    }
+    let _ = subscribe;
+}
+
 fn check_request<T: Serialize + DeserializeOwned>(request: T, expected: &Value) -> TestResult<T> {
     assert_eq!(serde_json::to_value(request)?, *expected);
     let decoded = serde_json::from_value(expected.clone())?;

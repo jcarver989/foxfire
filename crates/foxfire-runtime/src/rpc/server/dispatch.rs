@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::client::Request;
-use crate::{BlockInfo, BlockKey, Client, Lifetime, RpcError, RpcRequest, RuntimeError, SubscriptionKind};
+use crate::{BlockInfo, BlockKey, Client, EndReason, Lifetime, RpcError, RpcRequest, RuntimeError, SubscriptionKind};
 
 /// Operations checked against the current connection policy, not the creator's rights.
 #[derive(Clone, Copy)]
@@ -52,7 +52,7 @@ impl Grants {
 
 pub(crate) struct WireSubscription {
     pub(crate) initial: Value,
-    pub(crate) stream: BoxStream<'static, Result<Value, String>>,
+    pub(crate) stream: BoxStream<'static, Result<Value, EndReason>>,
 }
 
 pub(super) enum Response {
@@ -173,8 +173,8 @@ impl WireSubscription {
                     json!({"snapshot":item})
                 }),
                 Ok(Some(Err(reason))) => Err(reason),
-                Ok(None) => Err("closed".into()),
-                Err(_) => Err("access_revoked".into()),
+                Ok(None) => Err(EndReason::Closed),
+                Err(_) => Err(EndReason::AccessRevoked),
             };
             Some((item, (stream, policy, info, event)))
         })

@@ -10,8 +10,8 @@ use tokio::sync::watch;
 use super::Registration;
 use crate::client::{Operation, Ready, Request};
 use crate::{
-    Block, BlockId, BlockInfo, BlockKey, CallError, Client, Emits, EventType, Events, Grants, Lifetime, Method,
-    RpcError, RuntimeError, StreamError, WireSubscription,
+    Block, BlockId, BlockInfo, BlockKey, CallError, Client, Emits, EndReason, EventType, Events, Grants, Lifetime,
+    Method, RpcError, RuntimeError, StreamError, WireSubscription,
 };
 
 type Response<T> = BoxFuture<'static, Result<T, RpcError>>;
@@ -38,8 +38,8 @@ impl Adapters {
                     let watch = client.handle::<T>(ready)?.watch().await?;
                     let initial = encode(watch.current())?;
                     let stream = try_unfold(watch, |mut watch| async move {
-                        let snapshot = watch.changed().await.map_err(|_| "closed".to_owned())?;
-                        let value = serde_json::to_value(snapshot).map_err(|_| "failed".to_owned())?;
+                        let snapshot = watch.changed().await.map_err(|_| EndReason::Closed)?;
+                        let value = serde_json::to_value(snapshot).map_err(|_| EndReason::Failed)?;
                         Ok(Some((value, watch)))
                     })
                     .boxed();
@@ -72,9 +72,9 @@ impl Adapters {
                 let initial = Value::from(source.sequence);
                 let stream = Events::<U>::new(source)
                     .map(|item| match item {
-                        Ok(event) => serde_json::to_value(event).map_err(|_| "failed".into()),
-                        Err(StreamError::Lagged) => Err("lagged".into()),
-                        Err(_) => Err("failed".into()),
+                        Ok(event) => serde_json::to_value(event).map_err(|_| EndReason::Failed),
+                        Err(StreamError::Lagged) => Err(EndReason::Lagged),
+                        Err(_) => Err(EndReason::Failed),
                     })
                     .boxed();
                 Ok(WireSubscription { initial, stream })

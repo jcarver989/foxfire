@@ -10,11 +10,12 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::{Write, Writer};
+use super::{EndReason, Write, Writer};
 use crate::{
     BlockId, FrameTransport, MAX_FRAME_BYTES, PROTOCOL_VERSION, RpcError, RpcRequest, RuntimeError, RuntimeInfo,
     SubscriptionKind,
 };
+use serde::Deserialize;
 
 const CAPACITY: usize = 256;
 
@@ -316,7 +317,7 @@ impl Driver {
         let Some(route) = self.routes.get(id) else {
             return Some(());
         };
-        let reason = match (method, &route.delivery) {
+        let result = match (method, &route.delivery) {
             ("block.changed", Delivery::State(tx)) => {
                 tx.send_replace(params.get("snapshot")?.clone());
                 return Some(());
@@ -326,19 +327,35 @@ impl Driver {
                     return Some(());
                 }
                 self.remove(id.to_owned())?;
-                "lagged"
+                EndReason::Lagged.result()
             }
-            ("block.ended", _) => params.get("reason")?.as_str()?,
+            ("block.ended", _) => {
+                let reason = params.get("reason")?;
+                let raw = reason.as_str()?;
+                match EndReason::deserialize(reason) {
+                    Ok(reason) => reason.result(),
+                    Err(_) => Err(terminal_error(raw)),
+                }
+            }
             _ => return None,
-        };
-        let result = match reason {
-            "closed" => Ok(()),
-            "access_revoked" => Err(RuntimeError::Forbidden.into()),
-            _ => Err(RpcError { code: -32000, message: reason.into(), data: json!({"kind":reason}) }),
         };
         // Publish the reason before closing the feed, even when its buffer is full.
         let route = self.routes.remove(id)?;
         let _ = route.end.send(result);
         Some(())
     }
+}
+
+impl EndReason {
+    fn result(self) -> Result<(), RpcError> {
+        match self {
+            Self::Closed => Ok(()),
+            Self::AccessRevoked => Err(RuntimeError::Forbidden.into()),
+            Self::Lagged | Self::Failed => Err(terminal_error(self.as_str())),
+        }
+    }
+}
+
+fn terminal_error(reason: &str) -> RpcError {
+    RpcError { code: -32000, message: reason.into(), data: json!({"kind":reason}) }
 }

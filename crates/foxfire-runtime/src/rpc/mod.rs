@@ -86,6 +86,27 @@ pub struct RuntimeInfo {
     pub limits: Value,
 }
 
+/// Terminal reason carried by a `block.ended` notification.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EndReason {
+    Closed,
+    Lagged,
+    AccessRevoked,
+    Failed,
+}
+
+impl EndReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Lagged => "lagged",
+            Self::AccessRevoked => "access_revoked",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// A structured protocol rejection. Code -32001 carries a declared domain error;
 /// the client-only code -1 indicates transport loss with an unknown outcome.
 #[derive(Debug, Clone, Error, Serialize, Deserialize)]

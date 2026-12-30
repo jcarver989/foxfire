@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 
-use crate::{Remote, RemoteSubscription, RpcError, RpcRequest};
+use crate::{EndReason, Remote, RemoteSubscription, RpcError, RpcRequest};
 use futures::{Stream, StreamExt, TryStreamExt, future::BoxFuture, stream};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
@@ -316,7 +316,7 @@ impl From<RpcError> for StreamError {
         match error.runtime() {
             RuntimeError::Forbidden => Self::Revoked,
             RuntimeError::TransportLost => Self::TransportLost,
-            _ if error.data["kind"] == "lagged" => Self::Lagged,
+            _ if error.data["kind"] == EndReason::Lagged.as_str() => Self::Lagged,
             _ => Self::Failed,
         }
     }
@@ -381,7 +381,5 @@ impl<T: EventType> Stream for Events<T> {
         self.feed.poll_next_unpin(cx)
     }
 }
-#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod subscription;
-#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use subscription::Subscription;

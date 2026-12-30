@@ -5,9 +5,15 @@ use futures::{
 };
 use std::error::Error;
 use std::sync::Arc;
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::AbortOnDropHandle;
-use uuid::Uuid;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::marker::Send as CallbackSend;
+#[cfg(target_arch = "wasm32")]
+pub trait CallbackSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T> CallbackSend for T {}
 
 /// Owns a sequential callback consumer. Dropping the guard stops delivery.
 #[must_use = "dropping the subscription cancels delivery"]
@@ -16,10 +22,12 @@ pub struct Subscription {
     task: Shared<BoxFuture<'static, Result<(), StreamError>>>,
 }
 impl Subscription {
+    /// Interrupt any running callback and wait for unsubscribe to complete.
     pub async fn cancel(self) {
         self.cancel.cancel();
         let _ = self.task.await;
     }
+    /// Wait for the terminal result without cancelling delivery.
     pub async fn finished(&mut self) -> Result<(), StreamError> {
         self.task.clone().await
     }
@@ -30,33 +38,46 @@ impl Client {
     where
         T: Block + Emits<U>,
         U: EventType,
-        V: FnMut(Event<U>) -> W + Send + 'static,
-        W: Future<Output = Result<(), X>> + Send + 'static,
+        V: FnMut(Event<U>) -> W + CallbackSend + 'static,
+        W: Future<Output = Result<(), X>> + CallbackSend + 'static,
         X: Error + 'static,
     {
         if !self.session.same(&source.session) {
             return Err(RuntimeError::Forbidden);
         }
         let mut events = source.events::<U>().await?;
-        let subscription = Uuid::new_v4();
         let id = *source.id();
         let cancel = CancellationToken::new();
         let stop = cancel.clone();
-        let task = tokio::spawn(async move {
+        let run = async move {
             let consume = async {
                 while let Some(event) = events.try_next().await? {
                     if let Err(error) = handler(event).await {
-                        tracing::warn!(source=?id,event=U::NAME,%subscription,%error,"block callback failed");
+                        tracing::warn!(source=?id,event=U::NAME,%error,"block callback failed");
                     }
                 }
                 Ok(())
             };
-            if let Some(result) = stop.run_until_cancelled(consume).await {
-                return result;
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => events.unsubscribe().await,
+                result = consume => result,
             }
-            events.unsubscribe().await
-        });
-        let task = AbortOnDropHandle::new(task).map(|r| r.unwrap_or(Err(StreamError::Failed))).boxed().shared();
+        };
+        // The receiver owns delivery even on wasm, where spawn_local has no join handle.
+        let (mut done, result) = oneshot::channel();
+        let worker = async move {
+            tokio::select! {
+                biased;
+                () = done.closed() => (),
+                result = run => { let _ = done.send(result); }
+            }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        tokio::spawn(worker);
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(worker);
+        let task = result.map(|r| r.unwrap_or(Err(StreamError::Failed))).boxed().shared();
         Ok(Subscription { cancel, task })
     }
 }

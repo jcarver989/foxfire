@@ -13,8 +13,8 @@ use super::{MAX_OUTBOUND, Writer};
 use crate::client::{Host, Request};
 use crate::host::Lease;
 use crate::{
-    FrameTransport, MAX_FRAME_BYTES, PROTOCOL_VERSION, RpcError, RpcRequest, Runtime, RuntimeError, RuntimeInfo,
-    TransportError,
+    EndReason, FrameTransport, MAX_FRAME_BYTES, PROTOCOL_VERSION, RpcError, RpcRequest, Runtime, RuntimeError,
+    RuntimeInfo, TransportError,
 };
 pub(crate) use dispatch::WireSubscription;
 pub use dispatch::{Access, Grants};
@@ -71,7 +71,7 @@ impl RpcServer {
 }
 
 type Pending = BoxStream<'static, Result<Response, RpcError>>;
-type Updates = BoxStream<'static, Result<Value, String>>;
+type Updates = BoxStream<'static, Result<Value, EndReason>>;
 struct Peer {
     writer: Writer,
     lease: Option<Lease>,
@@ -214,13 +214,13 @@ impl Peer {
         }
     }
 
-    fn notify(&mut self, id: String, item: Result<Value, String>) -> Result<(), TransportError> {
+    fn notify(&mut self, id: String, item: Result<Value, EndReason>) -> Result<(), TransportError> {
         let (method, mut params) = match item {
             Ok(value) if value.get("event").is_some() => ("block.event", value),
             Ok(value) => ("block.changed", value),
             Err(reason) => {
                 self.subscriptions.remove(&id);
-                ("block.ended", json!({"reason":reason}))
+                ("block.ended", json!({"reason":reason.as_str()}))
             }
         };
         params["subscriptionId"] = id.into();

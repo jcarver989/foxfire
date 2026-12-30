@@ -1,5 +1,12 @@
 #![cfg(all(feature = "client", not(target_arch = "wasm32")))]
 
+#[path = "reference/contract.rs"]
+mod contract;
+#[path = "reference/error.rs"]
+mod error;
+
+use contract::{Changed, Counter, CounterExt};
+use foxfire_runtime::{Block, Event, StreamError};
 use std::pin::Pin;
 use std::task::Poll;
 
@@ -109,6 +116,81 @@ async fn watch_coalesces_and_unsubscribe_waits_for_acknowledgement() -> Result<(
     removal.await?;
     remote.flush().await?;
     assert!(poll!(peer.incoming.next()).is_pending());
+    Ok(())
+}
+
+#[tokio::test]
+async fn callback_is_connection_owned_and_cancel_waits_for_unsubscribe() -> Result<(), TestError> {
+    let (remote, mut peer) = connect().await?;
+    let client = remote.client();
+    let (opening, request) = start(&mut peer, client.attach::<Counter>(BLOCK.parse()?)).await?;
+    reply(
+        &mut peer,
+        &request,
+        json!({"id":BLOCK,"kind":Counter::NAME,"version":Counter::VERSION,"lifetime":"runtime"}),
+    )
+    .await?;
+    let source = opening.await?;
+    let (read, request) = start(&mut peer, source.read(false)).await?;
+    reply(&mut peer, &request, json!(0)).await?;
+    assert_eq!(read.await.ok(), Some(0));
+    let (other, _peer) = connect().await?;
+    let handler = |_: Event<Changed>| async { Ok::<_, RuntimeError>(()) };
+    assert!(matches!(other.client().on(&source, handler).await, Err(RuntimeError::Forbidden)));
+    for cancel in [true, false] {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (opening, request) = start(
+            &mut peer,
+            client.on(&source, move |event: Event<Changed>| {
+                let _ = tx.send(event.data.value);
+                std::future::pending::<Result<(), RuntimeError>>()
+            }),
+        )
+        .await?;
+        reply(&mut peer, &request, json!({"subscriptionId":"s","sequence":0})).await?;
+        let guard = opening.await?;
+        let params =
+            json!({"subscriptionId":"s","source":BLOCK,"sequence":1,"revision":1,"origin":null,"data":{"value":42}});
+        peer.outgoing.send(json!({"jsonrpc":"2.0","method":"block.event","params":params}).to_string()).await?;
+        assert_eq!(rx.recv().await, Some(42));
+        if cancel {
+            let (mut stopping, request) = start(&mut peer, guard.cancel()).await?;
+            assert_eq!(request["method"], "block.unsubscribe");
+            assert!(poll!(&mut stopping).is_pending());
+            reply(&mut peer, &request, Value::Null).await?;
+            stopping.await;
+        } else {
+            drop(guard);
+            assert_eq!(receive(&mut peer).await?["method"], "block.unsubscribe");
+        }
+        assert_eq!(rx.recv().await, None);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminal_reasons_preserve_protocol_and_stream_semantics() -> Result<(), TestError> {
+    let (remote, mut peer) = connect().await?;
+    for (reason, kind, expected) in [
+        ("closed", "", None),
+        ("access_revoked", "forbidden", Some(StreamError::Revoked)),
+        ("lagged", "lagged", Some(StreamError::Lagged)),
+        ("failed", "failed", Some(StreamError::Failed)),
+        ("future_reason", "future_reason", Some(StreamError::Failed)),
+    ] {
+        let (opening, request) = start(&mut peer, remote.subscribe(BLOCK.parse()?, None)).await?;
+        reply(&mut peer, &request, json!({"subscriptionId":"s","snapshot":{}})).await?;
+        let mut sub = opening.await?;
+        let params = json!({"subscriptionId":"s","reason":reason});
+        peer.outgoing.send(json!({"jsonrpc":"2.0","method":"block.ended","params":params}).to_string()).await?;
+        let result = sub.next().await;
+        if let Err(error) = &result {
+            assert_eq!(error.data, json!({"kind":kind}));
+            assert_eq!(error.message, kind);
+        }
+        assert_eq!(result.map_err(StreamError::from), expected.map_or(Ok(None), Err));
+        assert_eq!(sub.next().await?, None);
+    }
     Ok(())
 }
 
