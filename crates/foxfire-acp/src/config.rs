@@ -45,27 +45,19 @@ impl LocalConfigOption {
                 current_value: select.current_value.0.to_string(),
                 values: match select.options {
                     acp::SessionConfigSelectOptions::Ungrouped(options) => {
-                        options.into_iter().map(|option| (None, option)).collect()
+                        options.into_iter().map(|value| LocalConfigValue::from_acp(value, None)).collect()
                     }
                     acp::SessionConfigSelectOptions::Grouped(groups) => groups
                         .into_iter()
                         .flat_map(|group| {
-                            let name = group.name;
-                            group.options.into_iter().map(move |option| (Some(name.clone()), option))
+                            group
+                                .options
+                                .into_iter()
+                                .map(move |value| LocalConfigValue::from_acp(value, Some(group.name.clone())))
                         })
                         .collect(),
                     _ => Vec::new(),
-                }
-                .into_iter()
-                .map(|(group, value)| LocalConfigValue {
-                    value: value.value.0.to_string(),
-                    name: value.name,
-                    group,
-                    is_disabled: value.description.as_deref().is_some_and(|text| text.starts_with("Unavailable:")),
-                    description: value.description,
-                    meta: SelectOptionMeta::from_meta(value.meta.as_ref()),
-                })
-                .collect(),
+                },
                 multi_select: ConfigOptionMeta::from_meta(option.meta.as_ref()).multi_select,
             }),
             acp::SessionConfigKind::Boolean(boolean) => {
@@ -85,8 +77,7 @@ impl LocalConfigOption {
 
     pub fn display_value(&self) -> Option<&str> {
         let select = self.select()?;
-        let current = select.values.iter().find(|value| value.value == select.current_value);
-        Some(current.map_or(select.current_value.as_str(), |value| value.name.as_str()))
+        Some(select.choice(&select.current_value).map_or(&select.current_value, |value| &value.name))
     }
 
     /// The selected value of a select option, `None` for other kinds.
@@ -95,7 +86,24 @@ impl LocalConfigOption {
     }
 }
 
+impl LocalConfigValue {
+    fn from_acp(value: acp::SessionConfigSelectOption, group: Option<String>) -> Self {
+        Self {
+            value: value.value.0.to_string(),
+            name: value.name,
+            group,
+            is_disabled: value.description.as_deref().is_some_and(|text| text.starts_with("Unavailable:")),
+            description: value.description,
+            meta: SelectOptionMeta::from_meta(value.meta.as_ref()),
+        }
+    }
+}
+
 impl LocalConfigSelect {
+    fn choice(&self, id: &str) -> Option<&LocalConfigValue> {
+        self.values.iter().find(|value| value.value == id)
+    }
+
     /// Accept only the agent's advertised, enabled choices, including comma-separated multi-selects.
     pub fn accepts(&self, value: &str) -> bool {
         let allowed = |id: &str| self.values.iter().any(|choice| !choice.is_disabled && choice.value == id);
@@ -107,7 +115,7 @@ impl LocalConfigSelect {
     }
 
     pub fn selected(&self) -> impl Iterator<Item = &LocalConfigValue> {
-        self.current_values().filter_map(|current| self.values.iter().find(|value| value.value == current))
+        self.current_values().filter_map(|id| self.choice(id))
     }
 
     pub fn selected_names(&self) -> Option<String> {
