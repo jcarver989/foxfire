@@ -91,7 +91,7 @@ impl ThreadView {
     }
 
     fn body(self) -> impl View {
-        let (workspace, dropping, composer) = (self.workspace, self.dropping, self.workspace.chat().composer());
+        let (workspace, dropping, composer) = (self.workspace, self.dropping, self.workspace.chat().composer);
         let theme = Theme::current();
         let chat = memo(move || workspace.tab() == ThreadTab::Chat);
         let drop = move |event: &FileDropEvent| {
@@ -127,7 +127,7 @@ impl ThreadView {
 
     fn dock(self, reveal: Motion) -> impl View {
         let (past, chat) = (self.past, self.workspace.chat());
-        let composer = chat.composer();
+        let composer = chat.composer;
         let offered = memo(move || past.offered());
         let open = memo(move || past.is_open());
         let actions = show(move || offered.get(), move || past.toggle_view());

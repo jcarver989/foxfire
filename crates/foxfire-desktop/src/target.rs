@@ -15,7 +15,7 @@ use foxfire_ui::backend::{ConnectFailure, Opening};
 use serde::de::DeserializeOwned;
 use std::future::Future;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
@@ -27,7 +27,7 @@ use tokio_tungstenite::tungstenite;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionTarget {
-    Agent { agent: AgentProfile, cwd: PathBuf },
+    Agent(AgentProfile),
     Remote { remote: RemoteSpec, instance: Option<String> },
 }
 
@@ -60,8 +60,6 @@ pub enum ConnectError {
     #[error("the session cache stopped")]
     CacheStopped,
     #[error(transparent)]
-    Shared(Arc<ConnectError>),
-    #[error(transparent)]
     Variable(#[from] VarError),
     #[error("failed to start `{program}`: {source}")]
     Spawn {
@@ -83,8 +81,6 @@ pub enum ConnectError {
     WebSocket(#[from] websocket::ConnectError),
     #[error("failed to make a place for artifacts: {0}")]
     Artifacts(#[from] StoreError),
-    #[error("the agent did not complete the WebSocket handshake in time")]
-    WebSocketHandshakeTimeout,
     #[error(transparent)]
     Client(#[from] ConnectionError),
     #[error(transparent)]
@@ -98,10 +94,6 @@ pub enum ConnectError {
 }
 
 impl SessionTarget {
-    pub fn agent(cwd: PathBuf, agent: AgentProfile) -> Self {
-        Self::Agent { agent, cwd }
-    }
-
     pub fn remote(remote: &RemoteSpec, instance: Option<String>) -> Self {
         let instance = instance.or_else(|| remote.is_static().then(|| remote.name.clone()));
         Self::Remote { remote: remote.clone(), instance }
@@ -115,21 +107,21 @@ impl SessionTarget {
 
     pub fn cwd(&self) -> Option<&Path> {
         match self {
-            Self::Agent { cwd, .. } => Some(cwd),
+            Self::Agent(agent) => Some(&agent.workspace),
             Self::Remote { .. } => None,
         }
     }
 
     pub fn label(&self) -> &str {
         match self {
-            Self::Agent { agent, .. } => &agent.name,
+            Self::Agent(agent) => &agent.name,
             Self::Remote { remote, .. } => &remote.name,
         }
     }
 
     pub fn remote_name(&self) -> Option<&str> {
         match self {
-            Self::Agent { .. } => None,
+            Self::Agent(_) => None,
             Self::Remote { remote, .. } => Some(&remote.name),
         }
     }
@@ -137,14 +129,14 @@ impl SessionTarget {
     /// Whether the agent runs elsewhere, and so can outlive a connection to it.
     pub fn outlives_connections(&self) -> bool {
         match self {
-            Self::Agent { agent, .. } => matches!(agent.config.transport, AgentTransport::WebSocket(_)),
+            Self::Agent(agent) => matches!(agent.config.transport, AgentTransport::WebSocket(_)),
             Self::Remote { .. } => true,
         }
     }
 
     pub fn instance(&self) -> Option<&str> {
         match self {
-            Self::Agent { .. } => None,
+            Self::Agent(_) => None,
             Self::Remote { instance, .. } => instance.as_deref(),
         }
     }
@@ -161,7 +153,7 @@ impl AgentConnector {
                 let (remotes, remote) = (self.remotes.clone(), remote.clone());
                 Ok(Some(spawn_blocking(move || remotes.launch(&remote)).await??))
             }
-            SessionTarget::Remote { instance: Some(_), .. } | SessionTarget::Agent { .. } => Ok(None),
+            SessionTarget::Remote { instance: Some(_), .. } | SessionTarget::Agent(_) => Ok(None),
         }
     }
 
@@ -180,9 +172,9 @@ impl AgentConnector {
     pub async fn connect(&self, target: &SessionTarget, opening: Opening) -> Result<Session, ConnectError> {
         let Opening { resume: session_id, sign_in } = opening;
         match target {
-            SessionTarget::Agent { agent, cwd } => {
-                let connection = signed_in(self.connect_agent(agent, cwd).await?, sign_in).await?;
-                Ok(connection.open(session_id, cwd.clone()).await?)
+            SessionTarget::Agent(agent) => {
+                let connection = signed_in(self.connect_agent(agent).await?, sign_in).await?;
+                Ok(connection.open(session_id, agent.workspace.clone()).await?)
             }
             SessionTarget::Remote { remote, instance } => {
                 let instance = instance.as_deref().ok_or(ConnectError::NotLaunched)?;
@@ -212,10 +204,11 @@ impl AgentConnector {
         }
     }
 
-    pub async fn connect_agent(&self, agent: &AgentProfile, dir: &Path) -> Result<Connection, ConnectError> {
+    pub async fn connect_agent(&self, agent: &AgentProfile) -> Result<Connection, ConnectError> {
         let transport = match &agent.config.transport {
             AgentTransport::Stdio(command) => {
-                let local = self.transport.stdio(&expand_command_line(command, &agent.vars())?, dir).await?;
+                let local =
+                    self.transport.stdio(&expand_command_line(command, &agent.vars())?, &agent.workspace).await?;
                 DynConnectTo::new(ArtifactHost::temporary(local)?)
             }
             AgentTransport::WebSocket(source) => {
@@ -231,7 +224,7 @@ impl AgentConnector {
             return Ok(Some(source));
         }
         match target {
-            SessionTarget::Agent { agent, .. } => match &agent.config.diff {
+            SessionTarget::Agent(agent) => match &agent.config.diff {
                 Some(source) => Ok(Some(review_at(self.resolve(source, agent).await?)?)),
                 None => Ok(None),
             },
@@ -282,11 +275,10 @@ impl Transport for ProcessTransport {
                 let attempt = websocket::connect(endpoint);
                 attempts += 1;
                 let result = match deadline {
-                    Some(deadline) => timeout_at(deadline.min(Instant::now() + HANDSHAKE_TIMEOUT), attempt)
-                        .await
-                        .map_err(|_| ConnectError::WebSocketHandshakeTimeout)
-                        .and_then(|result| result.map_err(ConnectError::from)),
-                    None => attempt.await.map_err(ConnectError::from),
+                    Some(deadline) => {
+                        timeout_at(deadline, attempt).await.unwrap_or(Err(websocket::ConnectError::Timeout))
+                    }
+                    None => attempt.await,
                 };
                 let error = match result {
                     Ok(transport) => break Ok(transport),
@@ -296,7 +288,7 @@ impl Transport for ProcessTransport {
                 if deadline.is_none_or(|deadline| retry_at >= deadline) || !is_starting(&error) {
                     break Err(error);
                 }
-                tracing::debug!(target: "foxfire_startup", attempts, timed_out = matches!(error, ConnectError::WebSocketHandshakeTimeout), delay_ms = delay.as_millis(), "Retrying WebSocket upgrade");
+                tracing::debug!(target: "foxfire_startup", attempts, timed_out = matches!(error, websocket::ConnectError::Timeout), delay_ms = delay.as_millis(), "Retrying WebSocket upgrade");
                 sleep_until(retry_at).await;
                 delay = (delay * 2).min(MAX_RETRY_DELAY);
             };
@@ -330,7 +322,6 @@ pub(crate) fn client_info() -> Implementation {
     Implementation::new(crate::branding::CLIENT_NAME, env!("CARGO_PKG_VERSION"))
 }
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 const FIRST_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
 
@@ -339,7 +330,6 @@ impl From<ConnectError> for ConnectFailure {
         match error {
             ConnectError::WebSocket(error) => error.into(),
             ConnectError::Client(error) => error.into(),
-            ConnectError::WebSocketHandshakeTimeout => Self::Retryable(error.to_string()),
             error => Self::Other(error.to_string()),
         }
     }
@@ -377,10 +367,10 @@ fn review_at(endpoint: Endpoint) -> Result<ReviewOverride, ConnectError> {
     Ok(ReviewOverride::WebSocket { url: endpoint.url, headers })
 }
 
-fn is_starting(error: &ConnectError) -> bool {
+fn is_starting(error: &websocket::ConnectError) -> bool {
     match error {
-        ConnectError::WebSocketHandshakeTimeout => true,
-        ConnectError::WebSocket(websocket::ConnectError::Handshake(error)) => match error.as_ref() {
+        websocket::ConnectError::Timeout => true,
+        websocket::ConnectError::Handshake(error) => match error.as_ref() {
             tungstenite::Error::Io(_) => true,
             tungstenite::Error::Http(response) => response.status().is_server_error(),
             _ => false,

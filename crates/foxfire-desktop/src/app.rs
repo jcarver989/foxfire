@@ -12,13 +12,13 @@ use crate::settings::settings;
 use crate::settings_editor::{EditorActions, settings_editor};
 use crate::sidebar::{Sidebar, SwitcherEntry};
 use crate::target::AgentConnector;
-use crate::tasks::spawn_in;
 use crate::thread_view::ThreadView;
 use crate::threads::{Attention, Thread, ThreadEvent, ThreadManager};
-use crate::ui::tokens::{MODAL_WIDTH, MotionScale, PICKER_LIST_HEIGHT};
+use crate::ui::spawn_in;
+use crate::ui::tokens::MotionScale;
 use crate::ui::{
-    ActiveReviewTheme, ActivityMotion, InterfaceSize, Material, PanelWidth, PickerItem, SearchPickerHandle, ThemeSet,
-    ThreadShell, Toasts, appearance, backdrop, key_hints, picker_closed, search_picker,
+    ActiveReviewTheme, ActivityMotion, InterfaceSize, PanelWidth, PickerItem, SearchPickerHandle, ThreadShell, Toasts,
+    appearance, picker_closed, search_modal, themes,
 };
 use clankerdiff_core::RepoPath;
 use clankerdiff_rouge::ReviewHandle;
@@ -26,9 +26,7 @@ use foxfire_core::settings::SettingsFile;
 use foxfire_remote::Remotes;
 use foxfire_shell::install;
 use foxfire_shell::workspace::ThreadTab;
-use rouge::core::{
-    AnyView, Div, Styled, View, WindowHandle, dynamic, px, view, window_focused, window_handle, window_size, zoom,
-};
+use rouge::core::{AnyView, Div, View, WindowHandle, dynamic, window_focused, window_handle, window_size, zoom};
 use rouge::persist::Storage;
 use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
 use std::cell::Cell;
@@ -77,13 +75,13 @@ pub struct DesktopConfig {
 
 #[derive(Clone, Copy)]
 pub struct DesktopApp {
-    threads: ThreadManager,
-    history: History,
-    registry: Registry,
-    preferences: Preferences,
+    pub(crate) threads: ThreadManager,
+    pub(crate) history: History,
+    pub(crate) registry: Registry,
+    pub(crate) preferences: Preferences,
     settings: Stored<Option<SettingsFile>>,
     agents: Catalogs,
-    fleet: Fleet,
+    pub(crate) fleet: Fleet,
     sidebar: Sidebar,
     shell: ThreadShell,
     views: Stored<HashMap<usize, (Scope, ThreadView)>>,
@@ -134,7 +132,7 @@ impl DesktopApp {
         let preferences = Preferences::load(settings.clone());
         let preference = memo(move || preferences.with(|settings| settings.theme.clone()));
         let active = ActiveReviewTheme::install(preference.get_untracked().theme(appearance().get_untracked()));
-        effect(move || ThemeSet::default().apply(&preference.get(), active));
+        effect(move || themes::apply(&preference.get(), active));
         let activity = ActivityMotion::install(preferences.with_untracked(|settings| settings.reduced_motion));
         effect(move || activity.set_reduced(preferences.with(|settings| settings.reduced_motion)));
         // The setting only ever takes motion away, so a window built without it stays still.
@@ -194,26 +192,6 @@ impl DesktopApp {
         };
         app.observe();
         app
-    }
-
-    pub fn threads(&self) -> ThreadManager {
-        self.threads
-    }
-
-    pub fn history(&self) -> History {
-        self.history
-    }
-
-    pub fn registry(&self) -> Registry {
-        self.registry
-    }
-
-    pub fn fleet(&self) -> Fleet {
-        self.fleet
-    }
-
-    pub fn preferences(&self) -> Preferences {
-        self.preferences
     }
 
     pub fn diff_review(&self, thread: Thread) -> Option<ReviewHandle> {
@@ -506,17 +484,8 @@ impl DesktopApp {
                         self.close_modal();
                     }
                 });
-                let picker = move || {
-                    view! {
-                        <search_picker test_id="switcher" handle material={Material::SeaGlass} searchable="Search threads…"
-                                       empty="No matching threads" footer={key_hints([("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close")])} w={px(MODAL_WIDTH)}
-                                       h={px(PICKER_LIST_HEIGHT)}/>
-                    }
-                };
-                backdrop(|| true, picker)
-                    .test_id("switcher-backdrop")
-                    .align_top()
-                    .on_dismiss(move || self.close_modal())
+                let close = move || self.close_modal();
+                search_modal("switcher", handle, "Search threads…", "No matching threads", signal(None), close)
                     .into_any()
             }
             Modal::Files(thread) => file_picker(thread, move |picked: Option<RepoPath>| {

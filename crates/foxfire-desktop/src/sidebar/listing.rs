@@ -1,4 +1,5 @@
 use super::row::{RowAction, RowIcon};
+use crate::clock::age;
 use crate::registry::{Collapsed, State};
 use crate::remotes::{
     EXPIRY_WARNING, Fleet, Instance, InstanceState, Lifecycle, RemoteSpec, short_id, time_left, time_left_label,
@@ -6,7 +7,6 @@ use crate::remotes::{
 use crate::sessions::SessionKey;
 use crate::threads::{Thread, ThreadManager, ThreadStatus};
 use chrono::{DateTime, Utc};
-use clankerdiff_core::format_age;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -219,7 +219,7 @@ impl Listing<'_> {
             unread,
             selected,
             actions,
-            kind: RowKind::Local { session_id, age: Some(relative_time(thread.opened_at(), self.now)), editing },
+            kind: RowKind::Local { session_id, age: Some(age(thread.opened_at(), self.now)), editing },
             thread: Some(thread),
         }
     }
@@ -245,8 +245,4 @@ impl RowKey {
 
 pub(crate) fn project_name(root: &Path) -> String {
     root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())
-}
-
-fn relative_time(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    format_age(u64::try_from(now.signed_duration_since(then).num_seconds()).unwrap_or(0))
 }

@@ -1,5 +1,5 @@
 use crate::preferences::Preferences;
-use crate::ui::{AppearanceField, InterfaceSize, SettingsField, SettingsModel, ThemeSet};
+use crate::ui::{InterfaceSize, SettingsField, SettingsModel};
 use foxfire_shell::ui::settings as settings_view;
 use rouge::core::View;
 use rouge::reactive::{Callback, memo};
@@ -13,7 +13,7 @@ pub(crate) fn settings(
         preferences.update(|settings| settings.theme = theme);
     });
     let model = SettingsModel {
-        appearance: AppearanceField::new(ThemeSet::default(), theme),
+        appearance: theme,
         reduced_motion: Some(SettingsField::new(
             memo(move || preferences.with(|settings| settings.reduced_motion)),
             move |reduced| preferences.update(|settings| settings.reduced_motion = reduced),

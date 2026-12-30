@@ -29,7 +29,6 @@ testing = [
     "foxfire-core/testing",
     "foxfire-remote/test-support",
     "foxfire-shell/testing",
-    "foxfire-ui/testing",
     "tokio/io-std",
 ]
 

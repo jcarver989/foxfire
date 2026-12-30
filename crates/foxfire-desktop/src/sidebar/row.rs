@@ -5,7 +5,7 @@ use crate::threads::ThreadStatus;
 use crate::ui::tokens::{ICON_SIZE, Radius, UNREAD_DOT_SIZE};
 use crate::ui::{
     ActivityState, Icon, IconName, Slotted, UiStyles, activity, hint, icon_button, inline_edit, row_action,
-    sidebar_thread_row, thread_status_icon,
+    sidebar_thread_row, tagged, thread_status_icon,
 };
 use rouge::core::{AnyView, Ground, Ink, MenuItem as WindowMenuItem, Styled, View, div, text, view};
 use rouge::widgets::context_menu;
@@ -186,8 +186,4 @@ fn instance_icon(row: &str, state: Option<InstanceState>) -> AnyView {
         None => activity(ICON_SIZE, muted, || ActivityState::Connecting).into_any(),
     };
     hint(id.clone(), label, tagged(format!("{id}-icon"), mark))
-}
-
-fn tagged(id: String, child: impl View) -> AnyView {
-    div().test_id(id).flex().child(child).into_any()
 }

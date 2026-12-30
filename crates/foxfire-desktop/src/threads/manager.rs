@@ -101,16 +101,12 @@ impl ThreadManager {
         });
     }
 
-    pub fn is_watched(&self, thread: Thread) -> bool {
-        self.state.with(|manager| manager.window_active && manager.selected == Some(thread))
-    }
-
     pub fn is_unread(&self, thread: Thread) -> bool {
         self.state.with(|manager| manager.unread.contains(&thread.number()))
     }
 
-    pub fn new_thread(&self, cwd: PathBuf, agent: AgentProfile) -> Thread {
-        self.spawn_thread(SessionTarget::agent(cwd, agent), None)
+    pub fn new_thread(&self, agent: AgentProfile) -> Thread {
+        self.spawn_thread(SessionTarget::Agent(agent), None)
     }
 
     pub fn new_cloud_thread(&self, remote: &RemoteSpec) -> Thread {
@@ -132,7 +128,7 @@ impl ThreadManager {
         if let Some(thread) = self.thread_with_session(&SessionKey::new(&agent.name, &session_id)) {
             return self.reconnect_and_select(thread);
         }
-        self.spawn_thread(SessionTarget::agent(agent.workspace.clone(), agent), Some(session_id))
+        self.spawn_thread(SessionTarget::Agent(agent), Some(session_id))
     }
 
     pub fn default_agent(&self, cwd: &Path) -> Option<AgentProfile> {

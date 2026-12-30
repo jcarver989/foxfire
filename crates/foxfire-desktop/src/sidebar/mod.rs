@@ -11,8 +11,8 @@ use crate::platform::{PathPrompt, Platform};
 use crate::registry::{Collapsed, Registry};
 use crate::remotes::{Action, Fleet, RemoteSpec};
 use crate::sessions::SessionKey;
-use crate::tasks::spawn_in;
 use crate::threads::{Thread, ThreadManager};
+use crate::ui::spawn_in;
 use crate::ui::tokens::{HAIRLINE, ICON_SIZE_SMALL, Radius, Space};
 use crate::ui::{
     IconName, ListRow, MenuItem, NoticeTone, Slotted, Toasts, UiStyles, cloud_section, context_menu, dispatch,
@@ -80,7 +80,7 @@ impl Sidebar {
 
     pub(crate) fn new_thread(self) {
         if let Some(root) = self.default_project() {
-            self.new_thread_in(root);
+            self.new_thread_in(&root);
         }
     }
 
@@ -138,16 +138,16 @@ impl Sidebar {
         self.registry.update(|state| state.toggle_collapsed(group));
     }
 
-    fn new_thread_in(self, root: PathBuf) {
-        let catalog = self.agents.catalog(&root);
-        let last = self.registry.with(|state| state.last_agents.get(&root).cloned());
+    fn new_thread_in(self, root: &Path) {
+        let catalog = self.agents.catalog(root);
+        let last = self.registry.with(|state| state.last_agents.get(root).cloned());
         let agent = last.and_then(|name| catalog.get(&name)).or_else(|| catalog.default_agent()).cloned();
         if let Some(agent) = agent {
-            self.threads.new_thread(root, agent);
+            self.threads.new_thread(agent);
         }
     }
 
-    fn add_agent(self, root: PathBuf, agent: KnownAgent) {
+    fn add_agent(self, root: &Path, agent: KnownAgent) {
         match self.agents.add(agent) {
             Ok(()) => self.new_thread_in(root),
             Err(error) => {
@@ -180,12 +180,11 @@ impl Sidebar {
         }
     }
 
-    fn new_thread_with(self, root: PathBuf, agent: AgentProfile) {
-        let name = agent.name.clone();
+    fn new_thread_with(self, agent: AgentProfile) {
         self.registry.update(|state| {
-            state.last_agents.insert(root.clone(), name);
+            state.last_agents.insert(agent.workspace.clone(), agent.name.clone());
         });
-        self.threads.new_thread(root, agent);
+        self.threads.new_thread(agent);
     }
 
     fn default_project(self) -> Option<PathBuf> {
@@ -372,14 +371,14 @@ impl Sidebar {
         if catalog.agents().len() == 1 && catalog.problems().is_empty() {
             let root = root.to_path_buf();
             return view! {
-                <icon_button test_id=button_id icon=IconName::Plus label on_click={move || self.new_thread_in(root.clone())}/>
+                <icon_button test_id=button_id icon=IconName::Plus label on_click={move || self.new_thread_in(&root)}/>
             }
             .into_any();
         }
         let agents = catalog.agents().iter().map(|agent| {
-            let (root, agent) = (root.to_path_buf(), agent.clone());
+            let agent = agent.clone();
             let id = format!("new-thread-agent-{}", agent.name);
-            MenuItem::callback(agent.name.clone(), move || self.new_thread_with(root.clone(), agent.clone())).id(id)
+            MenuItem::callback(agent.name.clone(), move || self.new_thread_with(agent.clone())).id(id)
         });
         let discovered = catalog.agents().is_empty().then(|| self.discovered_agents(root)).into_iter().flatten();
         let problems = catalog.problems().iter().enumerate().map(|(index, problem)| {
@@ -407,7 +406,7 @@ impl Sidebar {
             .filter(|agent| self.platform.with(|platform| platform.find_program(agent.command).is_some()))
             .map(|&agent| {
                 let root = root.to_path_buf();
-                MenuItem::callback(format!("Add {}", agent.name), move || self.add_agent(root.clone(), agent))
+                MenuItem::callback(format!("Add {}", agent.name), move || self.add_agent(&root, agent))
                     .id(format!("new-thread-add-{}", agent.name))
                     .icon(IconName::Plus)
             });

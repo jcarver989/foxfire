@@ -12,7 +12,7 @@ use crate::threads::{Thread, ThreadManager, ThreadStatus};
 use crate::ui::KINDLED_AFTER;
 use crate::ui::tokens::BASE_SIZE;
 use crate::{ActiveReviewTheme, DesktopApp, DesktopConfig, window_size};
-use agent_client_protocol::v2::schema::{AbsolutePath, SessionId, SessionInfo};
+use agent_client_protocol::v2::schema::{AbsolutePath, PromptRequest, SessionId, SessionInfo, StopReason};
 use agent_client_protocol::{Client, DynConnectTo};
 use chrono::{DateTime, Utc};
 use clankerdiff_ui_core::ReviewTheme;
@@ -370,9 +370,9 @@ impl FakeConnector {
 impl Transport for FakeConnector {
     fn review(&self, target: &SessionTarget) -> Option<ReviewOverride> {
         let dir = match target {
-            SessionTarget::Agent { agent, .. } if agent.config.diff.is_some() => return None,
+            SessionTarget::Agent(agent) if agent.config.diff.is_some() => return None,
             SessionTarget::Remote { remote, .. } if remote.diff.is_some() => return None,
-            SessionTarget::Agent { cwd, .. } => cwd,
+            SessionTarget::Agent(agent) => &agent.workspace,
             SessionTarget::Remote { remote, .. } => remote.dir.as_ref()?,
         };
         self.lock().gits.get(dir).cloned().map(ReviewOverride::InMemory)
@@ -467,10 +467,6 @@ impl FakePlatform {
         }
     }
 
-    pub fn path_prompts(&self) -> Vec<PathPrompt> {
-        self.state.borrow().prompts.iter().map(|(prompt, _)| prompt.clone()).collect()
-    }
-
     pub fn answer_path_prompt(&self, paths: Option<Vec<PathBuf>>) -> Option<PathPrompt> {
         let (prompt, answer) = self.state.borrow_mut().prompts.pop_front()?;
         let _ = answer.send(paths);
@@ -558,7 +554,7 @@ impl DesktopHarness {
     }
 
     pub fn threads(&self) -> ThreadManager {
-        self.app.threads()
+        self.app.threads
     }
 
     pub fn selected_thread(&self) -> Option<Thread> {
@@ -566,10 +562,9 @@ impl DesktopHarness {
     }
 
     pub fn new_thread(&mut self, cwd: impl Into<PathBuf>) -> Thread {
-        let cwd = cwd.into();
         let threads = self.threads();
-        let agent = threads.default_agent(&cwd).expect("the project has an agent");
-        let thread = threads.new_thread(cwd, agent);
+        let agent = threads.default_agent(&cwd.into()).expect("the project has an agent");
+        let thread = threads.new_thread(agent);
         self.advance();
         // A fresh thread's composer is hidden, and so can't be clicked, until its kindling has shown it.
         self.ui.advance(KINDLED_AFTER);
@@ -594,9 +589,22 @@ impl DesktopHarness {
         thread
     }
 
+    /// An `alpha` thread whose agent has taken up `prompt`, and answers as the test directs.
+    pub fn running(prompt: &str) -> (Self, Thread, QueuedTurns, FakeAgentRequests) {
+        let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
+        let (mut harness, thread) = Self::alpha(agent);
+        let turn = harness.start_turn(thread, &mut requests, prompt);
+        (harness, thread, turn, requests)
+    }
+
+    pub fn finish_turn(&mut self, thread: Thread, turn: &QueuedTurns) {
+        turn.end(StopReason::EndTurn);
+        self.run_until(|_| thread.status() == ThreadStatus::Idle);
+    }
+
     pub fn start_turn(&mut self, thread: Thread, requests: &mut FakeAgentRequests, prompt: &str) -> QueuedTurns {
         thread.send(prompt.into());
-        self.next(&mut requests.prompt);
+        self.next(requests.received::<PromptRequest>());
         self.run_until(|_| {
             thread.status() == ThreadStatus::Running
                 && thread.with_core(|core| core.queued_prompts().is_empty()).unwrap_or(false)
@@ -616,7 +624,7 @@ impl DesktopHarness {
     }
 
     pub fn fleet(&self) -> Fleet {
-        self.app.fleet()
+        self.app.fleet
     }
 
     pub fn remotes(&self) -> &FakeRemotes {
@@ -628,15 +636,15 @@ impl DesktopHarness {
     }
 
     pub fn preferences(&self) -> Preferences {
-        self.app.preferences()
+        self.app.preferences
     }
 
     pub fn history(&self) -> History {
-        self.app.history()
+        self.app.history
     }
 
     pub fn registry(&self) -> Registry {
-        self.app.registry()
+        self.app.registry
     }
 
     pub fn projects(&self) -> Vec<PathBuf> {
@@ -756,23 +764,17 @@ impl DesktopHarness {
     }
 
     pub fn run_until(&mut self, condition: impl Fn(&mut Self) -> bool) {
-        loop {
-            self.advance();
-            if condition(self) {
-                return;
-            }
-            std::thread::sleep(POLL);
-        }
+        self.wait_for(|harness| condition(harness).then_some(()));
     }
 
     pub fn next<T>(&mut self, receiver: &mut UnboundedReceiver<T>) -> T {
-        self.wait_for(|| receiver.try_recv().ok())
+        self.wait_for(|_| receiver.try_recv().ok())
     }
 
-    pub fn wait_for<T>(&mut self, mut ready: impl FnMut() -> Option<T>) -> T {
+    pub fn wait_for<T>(&mut self, mut ready: impl FnMut(&mut Self) -> Option<T>) -> T {
         loop {
             self.advance();
-            if let Some(value) = ready() {
+            if let Some(value) = ready(self) {
                 return value;
             }
             std::thread::sleep(POLL);

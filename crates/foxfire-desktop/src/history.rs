@@ -1,6 +1,6 @@
 use crate::agents::AgentProfile;
 use crate::sessions::{SessionKey, SessionSource};
-use crate::tasks::spawn_in;
+use crate::ui::spawn_in;
 use agent_client_protocol::v2::schema::{SessionId, SessionInfo};
 use chrono::{DateTime, Utc};
 use futures::future::join_all;

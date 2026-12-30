@@ -1,5 +1,5 @@
 use crate::agents::{AgentProfile, Catalogs};
-use crate::clock::Clock;
+use crate::clock::{Clock, age};
 use crate::history::{History, Listing, SavedSession};
 use crate::registry::Registry;
 use crate::target::SessionTarget;
@@ -11,7 +11,6 @@ use crate::ui::{
     selection, skeleton,
 };
 use chrono::{DateTime, Utc};
-use clankerdiff_core::format_age;
 use rouge::core::{AnyView, Ink, Styled, View, auto, div, dynamic, motion, pct, px, show, text, view};
 use rouge::reactive::{Signal, Stored, effect, memo, signal, stored, untrack};
 use std::sync::Arc;
@@ -185,7 +184,7 @@ impl PastSessions {
     /// The agent the thread was started with, if it runs on this machine.
     fn home(self) -> Option<AgentProfile> {
         match self.thread.target() {
-            SessionTarget::Agent { agent, .. } => Some(agent),
+            SessionTarget::Agent(agent) => Some(agent),
             SessionTarget::Remote { .. } => None,
         }
     }
@@ -255,10 +254,6 @@ fn recency(updated_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> &'static st
         2..=6 => "This week",
         _ => EARLIER,
     }
-}
-
-fn age(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    format_age(u64::try_from(now.signed_duration_since(at).num_seconds()).unwrap_or(0))
 }
 
 const EARLIER: &str = "Earlier";

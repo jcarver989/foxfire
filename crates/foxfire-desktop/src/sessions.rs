@@ -24,17 +24,11 @@ pub struct AcpSessions {
     requests: mpsc::UnboundedSender<Request>,
 }
 
-type Listing = Result<Vec<SessionInfo>, ConnectError>;
-type Reply = oneshot::Sender<Listing>;
+type Reply = oneshot::Sender<Result<Vec<SessionInfo>, ConnectError>>;
 
 struct Request {
     agent: AgentProfile,
     reply: Reply,
-}
-
-enum Entry {
-    Cached(Box<Connection>),
-    InFlight(Vec<Reply>),
 }
 
 impl SessionKey {
@@ -73,70 +67,43 @@ impl SessionSource for AcpSessions {
 }
 
 async fn cache(connector: Arc<AgentConnector>, mut requests: mpsc::UnboundedReceiver<Request>) {
-    let mut entries = Vec::<(AgentProfile, Entry)>::new();
+    let mut connections = Vec::<(AgentProfile, Connection)>::new();
     let mut listings = FuturesUnordered::new();
     loop {
         tokio::select! {
             request = requests.recv() => {
                 let Some(Request { agent, reply }) = request else { return };
-                let entry = entries.iter().position(|(profile, _)| *profile == agent)
-                    .map(|index| entries.swap_remove(index).1);
-                let connection = match entry {
-                    Some(Entry::InFlight(mut replies)) => {
-                        replies.push(reply);
-                        entries.push((agent, Entry::InFlight(replies)));
-                        continue;
-                    }
-                    Some(Entry::Cached(connection)) => Some(*connection),
-                    None => None,
-                };
-                entries.push((agent.clone(), Entry::InFlight(vec![reply])));
-                listings.push(list(connector.clone(), agent, connection));
+                let connection = connections.iter().position(|(profile, _)| *profile == agent)
+                    .map(|index| connections.swap_remove(index).1);
+                listings.push(list(connector.clone(), agent, connection, reply));
             }
-            Some((agent, result)) = listings.next() => {
-                let Some(index) = entries.iter().position(|(profile, _)| *profile == agent) else { continue };
-                let Entry::InFlight(replies) = entries.swap_remove(index).1 else { unreachable!() };
-                let listing = result.map(|(connection, sessions)| {
-                    entries.retain(|(profile, entry)| {
-                        matches!(entry, Entry::InFlight(_)) || profile.name != agent.name || profile.workspace != agent.workspace
-                    });
-                    entries.push((agent, Entry::Cached(Box::new(connection))));
+            Some((agent, reply, result)) = listings.next() => {
+                let _ = reply.send(result.map(|(connection, sessions)| {
+                    connections.retain(|(profile, _)| profile.name != agent.name || profile.workspace != agent.workspace);
+                    connections.push((agent, connection));
                     sessions
-                });
-                fan_out(replies, listing);
+                }));
             }
         }
     }
-}
-
-fn fan_out(mut replies: Vec<Reply>, listing: Listing) {
-    let Some(last) = replies.pop() else { return };
-    if replies.is_empty() {
-        let _ = last.send(listing);
-        return;
-    }
-    let shared = listing.map_err(Arc::new);
-    for reply in replies {
-        let _ = reply.send(shared.clone().map_err(ConnectError::Shared));
-    }
-    let _ = last.send(shared.map_err(ConnectError::Shared));
 }
 
 async fn list(
     connector: Arc<AgentConnector>,
     agent: AgentProfile,
     connection: Option<Connection>,
-) -> (AgentProfile, Result<(Connection, Vec<SessionInfo>), ConnectError>) {
+    reply: Reply,
+) -> (AgentProfile, Reply, Result<(Connection, Vec<SessionInfo>), ConnectError>) {
     let result = async {
         if let Some(connection) = connection
             && let Ok(sessions) = connection.list_sessions(&agent.workspace).await
         {
             return Ok((connection, sessions));
         }
-        let connection = connector.connect_agent(&agent, &agent.workspace).await?;
+        let connection = connector.connect_agent(&agent).await?;
         let sessions = connection.list_sessions(&agent.workspace).await?;
         Ok((connection, sessions))
     }
     .await;
-    (agent, result)
+    (agent, reply, result)
 }

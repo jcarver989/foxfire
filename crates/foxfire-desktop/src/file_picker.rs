@@ -1,8 +1,7 @@
 use crate::threads::Thread;
-use crate::ui::tokens::{MODAL_WIDTH, PICKER_LIST_HEIGHT};
-use crate::ui::{Material, PickerItem, SearchPickerEvent, SearchPickerHandle, backdrop, key_hints, search_picker};
+use crate::ui::{PickerItem, SearchPickerEvent, SearchPickerHandle, search_modal};
 use clankerdiff_core::RepoPath;
-use rouge::core::{Styled, View, px, view};
+use rouge::core::View;
 use rouge::reactive::{Callback, effect, memo, signal, untrack};
 
 pub(crate) fn file_picker(thread: Thread, on_picked: impl Fn(Option<RepoPath>) + 'static) -> impl View {
@@ -33,14 +32,8 @@ pub(crate) fn file_picker(thread: Thread, on_picked: impl Fn(Option<RepoPath>) +
             }
         });
     });
-    let picker = move || {
-        view! {
-            <search_picker test_id="file-picker" handle material={Material::SeaGlass} searchable="Search files…"
-                           empty="No matching files" footer={key_hints([("↑↓", "Move"), ("↵", "Open"), ("Esc", "Close")])}
-                           w={px(MODAL_WIDTH)} h={px(PICKER_LIST_HEIGHT)} status=status/>
-        }
-    };
-    backdrop(|| true, picker).test_id("file-picker-backdrop").align_top().on_dismiss(move || on_picked.call(None))
+    let dismiss = move || on_picked.call(None);
+    search_modal("file-picker", handle, "Search files…", "No matching files", status, dismiss)
 }
 
 const MAX_MATCHES: usize = 50;
