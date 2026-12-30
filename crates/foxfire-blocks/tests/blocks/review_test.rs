@@ -3,7 +3,7 @@ use agent_client_protocol::v2::schema::{
     CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope,
 };
 use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
-use foxfire_blocks::agent::{AgentError, AgentExt};
+use foxfire_blocks::agent::AgentError;
 use foxfire_blocks::review::{
     Anchor, Comment, DeliveryError, Review, ReviewConfig, ReviewError, ReviewExt, ReviewSubmitted, deliver,
 };
@@ -50,9 +50,7 @@ async fn delivery_enqueues_once_and_answers_only_the_bound_question() -> TestRes
     let fixture = Fixture::open(TestWorkspace::new()).await?;
     let review = fixture.client.create::<Review>(resource()).await?;
     let mut upstream = AgentFixture::open().await?;
-    let agent = upstream.attach().await?;
-    agent.prompt("start".into()).await?;
-    upstream.requests.prompt.recv().await.ok_or(TestError::Ended)?;
+    let agent = upstream.start("start").await?;
     review.edit(comments()).await?;
     let id = review.submit().await?;
     deliver(&review, id, &agent).await?;

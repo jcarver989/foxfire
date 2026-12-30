@@ -1,0 +1,280 @@
+use super::{
+    Fixture, SessionView, TestError, TestResult,
+    agent_test::{AgentFixture, permission, wait},
+    wait_for_review,
+};
+use agent_client_protocol::v2::schema::{
+    ContentBlock, EmbeddedResourceResource, PromptRequest, RequestPermissionOutcome, RequestPermissionResponse,
+    StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification,
+};
+use foxfire_acp::conversation::ConversationContent;
+use foxfire_acp::testing::{FakeAgentRequests, running_state, spawned, tool_call};
+use foxfire_blocks::agent::Activity;
+use foxfire_blocks::diff::Diff;
+use foxfire_blocks::session::BlockSession;
+use foxfire_blocks::workspace::{Workspace, WorkspaceConfig};
+use foxfire_core::command::{Command, CommandResult, GitReviewCommand, Reply, ReviewSource};
+use foxfire_core::composer::{attachment::PromptAttachment, submission::Submission};
+use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
+use foxfire_core::runtime::SessionDriver;
+use foxfire_core::session_core::{Effect, Input, SessionCore, ViewAction};
+use foxfire_core::testing::TestWorkspace;
+use foxfire_runtime::{Block, BlockId, BlockKey, Client, RuntimeError};
+use tokio::sync::oneshot;
+
+#[tokio::test]
+async fn repeated_session_lists_arrive_on_the_existing_watch() -> TestResult {
+    let fixture = AgentFixture::open().await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    for _ in 0..2 {
+        view.core.list_sessions();
+        view.dispatch();
+        loop {
+            view.next().await;
+            if let Some(sessions) = view.core.take_effects().into_iter().find_map(|effect| match effect {
+                Effect::Reply(None, Reply::SessionsListed(sessions)) => Some(sessions),
+                _ => None,
+            }) {
+                assert_eq!(sessions.len(), 1);
+                assert_eq!(sessions[0].session_id.to_string(), "saved");
+                break;
+            }
+        }
+    }
+    view.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
+
+#[tokio::test]
+async fn a_wrong_agent_contract_is_not_an_agent_free_workspace() -> TestResult {
+    let fixture = Fixture::open(TestWorkspace::new()).await?;
+    let client = fixture.client.clone();
+    client.ensure::<Workspace>(BlockKey::parse("agent/default")?, WorkspaceConfig {}).await?;
+    assert!(matches!(BlockSession::open(client, None).await, Err(RuntimeError::WrongType)));
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn agent_failure_withdraws_open_questions_but_keeps_the_link() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    let agent = fixture.start("work").await?;
+    fixture.requests.turns.update(tool_call("task", "Run child", ToolCallStatus::InProgress));
+    for notice in spawned::<UpdateSessionNotification>(
+        "root",
+        "task",
+        SubagentUpdate::new("child").title("Explore").state(running_state()),
+    ) {
+        fixture.requests.turns.update(notice.update);
+    }
+    let _response = fixture.requests.turns.ask(permission("child"));
+    view.until(|core| core.elicitation().is_some()).await;
+    let tool = view
+        .core
+        .conversation()
+        .items()
+        .iter()
+        .find_map(|item| match item.content() {
+            ConversationContent::Tool(tool) => Some(tool),
+            _ => None,
+        })
+        .ok_or(TestError::Ended)?;
+    assert_eq!(tool.sub_agents.len(), 1);
+    assert_eq!(tool.sub_agents[0].title(), Some("Explore"));
+    agent.close().await?;
+    while view.session.agent_error().is_none() {
+        view.next().await;
+    }
+    assert!(view.core.elicitation().is_none());
+    assert!(!view.core.is_agent_busy());
+    view.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
+
+#[tokio::test]
+async fn remote_uploads_use_client_bytes_without_disclosing_client_paths() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let local = TestWorkspace::new();
+    let note = local.write("notes.txt", "client text");
+    let image = local.write("photo.png", b"\x89PNG\r\n\x1a\n");
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    let draft = Submission {
+        mentions: vec![PromptAttachment::new(note, local.root())],
+        media: vec![PromptAttachment::new(image, local.root())],
+        ..Submission::default()
+    };
+    view.session.dispatch(Command::View(ViewAction::Submit(None, draft)));
+    let request = view.prompt(&mut fixture.requests).await?;
+    let [ContentBlock::Resource(note), ContentBlock::Image(image)] = request.prompt.as_slice() else {
+        panic!("missing uploads")
+    };
+    assert!(
+        matches!(&note.resource, EmbeddedResourceResource::TextResourceContents(t) if t.text == "client text" && t.uri == "attachment:///notes.txt")
+    );
+    assert_eq!(image.data, "iVBORw0KGgo=");
+    view.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
+
+#[tokio::test]
+async fn shared_history_reattaches_without_replaying_a_prompt() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    assert_eq!(view.session.agent_error(), None);
+    assert_eq!(view.core.session_id().to_string(), "root");
+    view.core.submit(None, "hello".into());
+    view.dispatch();
+    view.prompt(&mut fixture.requests).await?;
+    fixture.requests.turns.reply("response");
+    view.until(|core| core.conversation().items().len() >= 2).await;
+    let lease = view.session.detach();
+    let mut restored = SessionView::open(&fixture.client, Some(lease)).await?;
+    assert_eq!(restored.core.conversation().items().len(), 2);
+    assert!(fixture.requests.prompt.try_recv().is_err());
+    let answer = fixture.requests.turns.ask(permission("root"));
+    restored.until(|core| core.elicitation().is_some()).await;
+    let (id, _) = restored.core.elicitation().ok_or(TestError::Ended)?;
+    restored.allow(id, answer).await?;
+    restored.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
+
+#[tokio::test]
+async fn workspace_only_restores_drafts_and_rebinds_only_its_own_review() -> TestResult {
+    let repo = TestWorkspace::new().git_init().file("a", "before\n");
+    repo.commit("initial");
+    repo.write("a", "after\n");
+    let fixture = Fixture::open(repo).await?;
+    let client = &fixture.client;
+    let (_, mut first) = BlockSession::open(client.clone(), None).await?;
+    assert!(first.agent_error().is_some());
+    first.dispatch(Command::View(ViewAction::Submit(None, "draft".into())));
+    first.next().await;
+    assert!(
+        matches!(first.next().await,Input::Result(CommandResult::Reply(None,Reply::SubmissionRestored(draft))) if draft.text=="draft")
+    );
+    first.dispatch(Command::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable("no ACP".into()))));
+    let original = document(&mut first, client).await?;
+    let lease = first.detach();
+    let (_, mut resumed) = BlockSession::open(client.clone(), Some(lease.clone())).await?;
+    assert_eq!(document(&mut resumed, client).await?, original);
+    resumed.shutdown().await;
+    let fresh = crate::client(&fixture.host).await?;
+    let (_, mut replacement) = BlockSession::open(fresh.clone(), Some(lease)).await?;
+    assert_ne!(document(&mut replacement, &fresh).await?, original);
+    replacement.shutdown().await;
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn coalesced_updates_count_both_turns_and_refresh_once() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    let agent = fixture.start("first").await?;
+    let mut state = agent.watch().await?;
+    view.until(SessionCore::is_agent_busy).await;
+    view.core.take_effects();
+    // Pause the view across both completions so it cannot rely on observing each idle transition.
+    for (index, reply) in ["one", "two"].into_iter().enumerate() {
+        if index == 1 {
+            fixture.start("second").await?;
+        }
+        fixture.requests.turns.reply(reply);
+        fixture.requests.turns.end(StopReason::EndTurn);
+        wait(&mut state, |s| s.activity == Activity::Idle && s.completed_turns == index as u64 + 1).await?;
+    }
+    view.until(|core| core.conversation().items().len() == 4 && !core.is_agent_busy()).await;
+    assert_eq!(state.current().state.completed_turns, 2);
+    let effects = view.core.take_effects();
+    assert_eq!(effects.iter().filter(|e| matches!(e, Effect::TurnFinished)).count(), 1);
+    assert_eq!(
+        effects.iter().filter(|e| matches!(e, Effect::Dispatch(Command::ReadWorkspaceStatus { .. }))).count(),
+        1
+    );
+    let lease = view.session.detach();
+    let mut reopened = SessionView::open(&fixture.client, Some(lease)).await?;
+    assert!(!reopened.core.take_effects().iter().any(|e| matches!(e, Effect::TurnFinished)));
+    reopened.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
+
+#[tokio::test]
+async fn concurrent_questions_keep_their_session_and_independent_answers() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let agent = fixture.start("work").await?;
+    let mut state = agent.watch().await?;
+    let child = fixture.requests.turns.ask(permission("child"));
+    let root = fixture.requests.turns.ask(permission("root"));
+    wait(&mut state, |s| s.pending.len() == 2).await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    let questions: Vec<_> = view.core.questions().map(|(id, session, _)| (id, session)).collect();
+    let [(child_id, Some("child")), (root_id, Some("root"))] = questions.as_slice() else {
+        panic!("unexpected questions: {questions:?}");
+    };
+    let (child_id, root_id) = (*child_id, *root_id);
+    view.allow(child_id, child).await?;
+    wait(&mut state, |s| s.pending.len() == 1).await?;
+    assert_eq!(state.current().state.pending[0].session_id.as_deref(), Some("root"));
+    assert_eq!(view.core.elicitation().map(|(id, _)| id), Some(root_id));
+    view.allow(root_id, root).await?;
+    wait(&mut state, |s| s.pending.is_empty()).await?;
+    view.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
+
+impl SessionView {
+    fn dispatch(&mut self) {
+        for effect in self.core.take_effects() {
+            if let Effect::Dispatch(command) = effect {
+                self.session.dispatch(command);
+            }
+        }
+    }
+
+    async fn next(&mut self) {
+        let input = self.session.next().await;
+        assert!(!matches!(input, Input::Result(CommandResult::BackgroundFailed(_))));
+        self.core.on_input(input);
+    }
+
+    async fn until(&mut self, ready: impl Fn(&SessionCore) -> bool) {
+        while !ready(&self.core) {
+            self.next().await;
+        }
+    }
+
+    async fn allow(
+        &mut self,
+        id: ElicitationId,
+        mut answer: oneshot::Receiver<Result<RequestPermissionResponse, agent_client_protocol::Error>>,
+    ) -> TestResult {
+        self.core.answer_elicitation(id, ElicitationAnswer::Choose("allow".into()));
+        self.dispatch();
+        loop {
+            tokio::select! {
+                () = self.next() => {},
+                result = &mut answer => {
+                    assert!(matches!(result??.outcome, RequestPermissionOutcome::Selected(_)));
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    async fn prompt(&mut self, requests: &mut FakeAgentRequests) -> TestResult<PromptRequest> {
+        loop {
+            tokio::select! {
+                () = self.next() => {},
+                prompt = requests.prompt.recv() => return prompt.ok_or(TestError::Ended),
+            }
+        }
+    }
+}
+
+async fn document(session: &mut BlockSession, client: &Client) -> TestResult<BlockId> {
+    wait_for_review(session).await;
+    let mut diffs = client.list().await?.into_iter().filter(|b| b.kind == Diff::NAME);
+    let id = diffs.next().ok_or(TestError::Ended)?.id;
+    assert!(diffs.next().is_none());
+    Ok(id)
+}
