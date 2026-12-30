@@ -1,0 +1,123 @@
+{
+  "blocks": [
+    {
+      "name": "test.counter",
+      "version": 1,
+      "description": "A counter with a gated reader",
+      "config": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "uint32",
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "state": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "uint32",
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "methods": [
+        {
+          "name": "read",
+          "description": "Read the current counter",
+          "input": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Read",
+            "type": "object",
+            "properties": {
+              "gated": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "gated"
+            ]
+          },
+          "output": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "uint32",
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "error": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Rejection",
+            "type": "string",
+            "enum": [
+              "Rejected",
+              "Full"
+            ]
+          }
+        },
+        {
+          "name": "set",
+          "description": "Set the counter now or in a private completion",
+          "input": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Set",
+            "type": "object",
+            "properties": {
+              "background": {
+                "type": "boolean"
+              },
+              "reject": {
+                "type": "boolean"
+              },
+              "value": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "background",
+              "reject"
+            ]
+          },
+          "output": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "null",
+            "type": "null"
+          },
+          "error": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Rejection",
+            "type": "string",
+            "enum": [
+              "Rejected",
+              "Full"
+            ]
+          }
+        }
+      ],
+      "events": [
+        {
+          "name": "test.counter.changed",
+          "description": "A value was assigned, including repeated assignments",
+          "payload": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "Changed",
+            "description": "A value was assigned, including repeated assignments",
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "value"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
