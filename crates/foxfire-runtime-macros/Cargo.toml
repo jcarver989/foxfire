@@ -1,0 +1,27 @@
+[package]
+name = "foxfire-runtime-macros"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Block authoring macros for foxfire-runtime"
+
+[package.metadata.dist]
+dist = false
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
+
+[features]
+client = []
+host = ["client"]
+
+[dependencies]
+heck = "0.5"
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full", "visit", "visit-mut"] }

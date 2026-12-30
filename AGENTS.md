@@ -22,3 +22,5 @@
 7. Never put timeouts in tests. Wait on conditions, so a broken test hangs rather than flakes.
 8. When fixing a bug, write a failing test first.
 <!-- framer:end rust-monorepo/conventions -->
+
+Exception to General 6: `foxfire-runtime-macros` may implement `#[block]`, `#[block_impl]`, and `#[derive(BlockEvent)]` as specified in `blocks-plan.md`.
