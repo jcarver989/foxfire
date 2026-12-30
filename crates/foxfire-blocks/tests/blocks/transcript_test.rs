@@ -1,14 +1,14 @@
 use super::{
     TestError, TestResult,
-    agent_test::{AgentFixture, wait_for_items},
+    agent_test::{AgentFixture, AgentFixtureBuilder, wait_for_items},
 };
 use agent_client_protocol::v2::schema::{ContentBlock, SessionUpdate, ToolCallUpdate, ToolKind};
 use foxfire_acp::conversation::ConversationContent;
 use foxfire_acp::testing::thought_chunk;
-use foxfire_blocks::agent::{AgentError, AgentExt, TranscriptDelta, TranscriptSync};
-use foxfire_runtime::CallError;
+use foxfire_blocks::agent::{AgentError, AgentExt, Attachment, TranscriptDelta, TranscriptSync};
+use foxfire_runtime::{CallError, MAX_FRAME_BYTES};
 use futures::TryStreamExt;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[tokio::test]
 async fn a_paged_snapshot_and_live_edits_share_the_same_filtered_items() -> TestResult {
@@ -18,12 +18,7 @@ async fn a_paged_snapshot_and_live_edits_share_the_same_filtered_items() -> Test
     for index in 0..100 {
         fixture.requests.turns.update(thought_chunk(&index.to_string(), "thinking"));
     }
-    let tool = ToolCallUpdate::new("read")
-        .title("Read")
-        .kind(ToolKind::Read)
-        .raw_input(json!({"path":"private"}))
-        .raw_output(json!("private"));
-    fixture.requests.turns.update(SessionUpdate::ToolCallUpdate(tool));
+    fixture.requests.turns.update(read_tool("read", "private"));
     wait_for_items(&mut live, 102).await?;
     let snapshot = TranscriptSync::attach(&agent).await?;
     assert_eq!(snapshot.history_reads(), 2);
@@ -35,6 +30,54 @@ async fn a_paged_snapshot_and_live_edits_share_the_same_filtered_items() -> Test
     assert_eq!(tool.kind(), &ToolKind::Read);
     assert_eq!(tool.raw_input(), "");
     assert_eq!(tool.raw_output(), None);
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn a_full_transcript_keeps_tool_details_authors_and_links() -> TestResult {
+    let mut fixture = AgentFixtureBuilder::default().full().build().await?;
+    let agent = fixture.attach().await?;
+    let mut live = TranscriptSync::attach(&agent).await?;
+    let meta = json!({"author":"ada"}).as_object().cloned();
+    let link = Attachment::Link { name: "bug".into(), uri: "cb://files/1".into(), mime_type: None, size: None };
+    agent.submit("work".into(), vec![link], meta.clone(), None).await?;
+    fixture.prompt().await?;
+    fixture.requests.turns.update(read_tool("read", "contents"));
+    wait_for_items(&mut live, 2).await?;
+    let restored = TranscriptSync::attach(&agent).await?;
+    for view in [&live, &restored] {
+        let [prompt, tool] = view.conversation().items() else { return Err(TestError::Ended) };
+        let ConversationContent::User(blocks) = prompt.content() else { return Err(TestError::Ended) };
+        assert!(matches!(&blocks[..], [ContentBlock::Text(text), ContentBlock::ResourceLink(link)]
+            if text.meta == meta && link.uri == "cb://files/1"));
+        let ConversationContent::Tool(tool) = tool.content() else { return Err(TestError::Ended) };
+        assert_eq!(tool.raw_output(), Some(&json!("contents")));
+        assert!(tool.raw_input().contains("private"));
+    }
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn a_history_larger_than_a_frame_loads_in_pages() -> TestResult {
+    let mut fixture = AgentFixtureBuilder::default().full().build().await?;
+    let agent = fixture.start("work").await?;
+    let mut live = TranscriptSync::attach(&agent).await?;
+    let output = "x".repeat(MAX_FRAME_BYTES / 6);
+    for index in 0..8 {
+        fixture.requests.turns.update(read_tool(&index.to_string(), &output));
+        wait_for_items(&mut live, index + 2).await?;
+    }
+    fixture.requests.turns.update(read_tool("huge", &"x".repeat(MAX_FRAME_BYTES * 2)));
+    wait_for_items(&mut live, 10).await?;
+    let restored = TranscriptSync::attach(&agent).await?;
+    assert!(restored.history_reads() > 2);
+    assert_eq!(restored.conversation().items(), live.conversation().items());
+    let output_of = |index: usize| match restored.conversation().items()[index].content() {
+        ConversationContent::Tool(tool) => tool.raw_output().and_then(Value::as_str),
+        _ => None,
+    };
+    assert_eq!(output_of(8), Some(output.as_str()));
+    assert!(output_of(9).is_some_and(|text| text.ends_with("… [shortened]")));
     fixture.shutdown().await
 }
 
@@ -90,4 +133,13 @@ async fn long_turn_appends_without_refetching_and_lagged_reader_recovers() -> Te
     assert_eq!(slow.conversation().items(), live.conversation().items());
     assert_eq!(live.conversation().items(), agent.history(None, None).await?.patch.items);
     fixture.shutdown().await
+}
+
+fn read_tool(id: &str, output: &str) -> SessionUpdate {
+    let tool = ToolCallUpdate::new(id.to_owned())
+        .title("Read")
+        .kind(ToolKind::Read)
+        .raw_input(json!({"path":"private"}))
+        .raw_output(json!(output));
+    SessionUpdate::ToolCallUpdate(tool)
 }

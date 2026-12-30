@@ -16,12 +16,16 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Attachment {
-    /// A UTF-8 file relative to the active workspace. At most 1 MiB.
+    /// A file relative to the active workspace. UTF-8 text of up to 1 MiB is embedded; the agent
+    /// gets a link to open anything else itself.
     File { path: RepoPath },
     /// A named UTF-8 resource up to 1 MiB. The name is a label, never a path to open.
     Text { name: RepoPath, text: String },
     /// A comment pinned to a version of a published artifact.
     Comment { comment: ArtifactComment },
+    /// Something elsewhere that the agent can fetch, by absolute URI. The host never opens it, and
+    /// refuses `file:` URIs. Use [`Self::File`] for workspace files.
+    Link { name: String, uri: String, mime_type: Option<String>, size: Option<u64> },
     /// Standard padded base64 for a PNG, JPEG, GIF or WebP image.
     Image { mime_type: String, data: String },
 }
@@ -59,19 +63,24 @@ mod host {
     use crate::agent::AgentError;
     use crate::file_tree::WorkspaceFs;
     use crate::files::RepoPath;
-    use agent_client_protocol::v2::schema::{ContentBlock, ImageContent};
+    use agent_client_protocol::v2::schema::{ContentBlock, ImageContent, MediaType, ResourceLink};
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD;
     use foxfire_core::composer::attachment::{
         MAX_EMBED_TEXT_BYTES, MAX_MEDIA_BYTES, PromptAttachment, is_image_mime_type,
     };
     use foxfire_core::composer::submission::Submission;
-    use foxfire_core::native::{attached_uri, read_attachment_text, text_resource, validate_attachment_text};
+    use foxfire_core::native::{
+        AttachmentError, attached_uri, read_attachment_text, text_resource, validate_attachment_text,
+        workspace_file_link,
+    };
     use foxfire_core::session_core::AgentSession;
     use foxfire_core::session_model::{SessionModel, WorkspaceAccess};
     use std::path::Path;
     use tokio::task::spawn_blocking;
+    use url::Url;
 
+    const MAX_LINK_BYTES: usize = 8 * 1024;
     const MAX_ATTACHMENTS: usize = 32;
     const MAX_TOTAL: usize = MAX_MEDIA_BYTES;
 
@@ -104,10 +113,17 @@ mod host {
                     Attachment::File { path } => {
                         let (root, fs) = workspace.as_ref().ok_or(AgentError::InvalidInput)?;
                         let file = fs.open_file(&path).map_err(|_| AgentError::InvalidInput)?;
-                        let text =
-                            read_attachment_text(file, MAX_EMBED_TEXT_BYTES).map_err(|_| AgentError::InvalidInput)?;
-                        submission.mentions.push(PromptAttachment::in_workspace(root.join(path.as_str()), root));
-                        resource(&path, text)
+                        let on_disk = root.join(path.as_str());
+                        let content = match read_attachment_text(file, MAX_EMBED_TEXT_BYTES.min(remaining)) {
+                            Ok(text) => resource(&path, text),
+                            Err(AttachmentError::Read(_)) => return Err(AgentError::InvalidInput),
+                            Err(AttachmentError::TooLarge | AttachmentError::InvalidUtf8 | AttachmentError::Nul) => {
+                                let link = workspace_file_link(&on_disk, path.as_str().into());
+                                (link.map_err(|_| AgentError::InvalidInput)?, 0)
+                            }
+                        };
+                        submission.mentions.push(PromptAttachment::in_workspace(on_disk, root));
+                        content
                     }
                     Attachment::Text { name, text } => {
                         submission.mentions.push(PromptAttachment::new(name.as_str().into(), Path::new("")));
@@ -121,6 +137,16 @@ mod host {
                         }
                         remaining = remaining.checked_sub(size).ok_or(AgentError::InvalidInput)?;
                         submission.comments.push(comment);
+                        continue;
+                    }
+                    Attachment::Link { name, uri, mime_type, size } => {
+                        let length = name.len() + uri.len() + mime_type.as_ref().map_or(0, String::len);
+                        let remote = Url::parse(&uri).is_ok_and(|uri| uri.scheme() != "file");
+                        if name.trim().is_empty() || !remote || length > MAX_LINK_BYTES {
+                            return Err(AgentError::InvalidInput);
+                        }
+                        let link = ResourceLink::new(name, uri).mime_type(mime_type.map(MediaType::new)).size(size);
+                        submission.links.push(link);
                         continue;
                     }
                     Attachment::Image { mime_type, data } => {

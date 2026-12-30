@@ -1,4 +1,6 @@
 use foxfire_acp::conversation::{Conversation, ConversationId, ConversationPatch, Revision};
+#[cfg(feature = "session")]
+use foxfire_runtime::StreamError;
 use foxfire_runtime::{BlockHandle, CallError, Events, RuntimeError, WatchError};
 #[cfg(not(target_arch = "wasm32"))]
 use futures::future::BoxFuture;
@@ -21,6 +23,19 @@ pub enum TranscriptSyncError {
     Watch(#[from] WatchError),
     #[error("could not catch up with the transcript after repeated snapshots")]
     Behind,
+}
+
+impl TranscriptSyncError {
+    /// Whether the connection failed rather than the agent, which may still be running.
+    #[cfg(feature = "session")]
+    pub(crate) fn is_transport_lost(&self) -> bool {
+        matches!(
+            self,
+            Self::Subscribe(RuntimeError::TransportLost)
+                | Self::History(CallError::Runtime(RuntimeError::TransportLost))
+                | Self::Watch(WatchError::Stream(StreamError::TransportLost))
+        )
+    }
 }
 
 /// A live replica. Dropping it releases its subscription.

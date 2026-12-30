@@ -1,27 +1,32 @@
 use super::{
-    Activity, Agent, AgentConfig, AgentError, AgentState, Answer, HistoryPage, PageCursor, PendingRequest,
-    SavedSession, SettingValue, launch::launch, transcript::History,
+    Activity, Agent, AgentConfig, AgentError, AgentState, Answer, Delivery, HistoryPage, LastTurn, PageCursor,
+    PendingRequest, PromptSettled, PromptSource, QueuedPrompt, SavedSession, SettingValue, TranscriptDetail,
+    TurnOutcome, launch::launch, transcript::History,
 };
 use crate::artifact::{Publication, Sources};
 use crate::session::{Extension, Publisher};
 use agent_client_protocol::v2::schema::{
-    IdempotencyKey, SessionConfigOptionCategory, SessionConfigOptionValue, SessionUpdate, SetSessionConfigOptionRequest,
+    ContentBlock, IdempotencyKey, Meta, SessionConfigOptionCategory, SessionConfigOptionValue, SessionUpdate,
+    SetSessionConfigOptionRequest,
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::ConversationContent;
+use foxfire_acp::conversation::{Conversation, ConversationContent};
 use foxfire_core::command::{CommandResult, Reply};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::connection::Session;
 use foxfire_core::elicitation::{Elicitation, ElicitationId, form_content};
 use foxfire_core::runtime::LiveSession;
 use foxfire_core::session_config_view::LocalConfigKind;
-use foxfire_core::session_core::{AgentInput, AgentSession, Effect, SessionCoreConfig, ViewInput};
+use foxfire_core::session_core::{
+    AgentInput, AgentSession, Effect, ForegroundOperation, QueuedPrompt as WaitingPrompt, SessionCoreConfig, ViewInput,
+};
 use foxfire_core::session_model::SessionSetting;
 use foxfire_runtime::{
     BlockHandle, BlockKey, Completion, Context, Factory, Instance, Runtime, RuntimeBuilder, RuntimeError, block_impl,
 };
 use serde_json::{Map, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
@@ -29,21 +34,37 @@ use tokio::sync::{mpsc, oneshot};
 pub struct AgentHost {
     root: PathBuf,
     command: Vec<String>,
+    detail: TranscriptDetail,
 }
+
+const MAX_QUEUED: usize = 64;
+const MAX_RECEIPTS: usize = 256;
+const MAX_META_BYTES: usize = 64 * 1024;
+const PREVIEW_CHARS: usize = 256;
 
 impl AgentHost {
     /// The command includes the executable as its first element.
     pub fn new(root: PathBuf, command: Vec<String>) -> Self {
-        Self { root, command }
+        Self { root, command, detail: TranscriptDetail::default() }
+    }
+
+    /// Choose what clients see of the conversation. Redacted unless set.
+    pub fn transcripts(mut self, detail: TranscriptDetail) -> Self {
+        self.detail = detail;
+        self
     }
 
     /// Install the process factory before building the runtime.
     pub fn register(self, builder: RuntimeBuilder) -> RuntimeBuilder {
-        Self::register_with(builder, move || launch(self.root.clone(), self.command.clone()))
+        Self::register_with(builder, self.detail, move || launch(self.root.clone(), self.command.clone()))
     }
 
     /// Install an embedded session factory with the same resource access as a process host.
-    pub fn register_with<T>(builder: RuntimeBuilder, open: impl Fn() -> T + Send + Sync + 'static) -> RuntimeBuilder
+    pub fn register_with<T>(
+        builder: RuntimeBuilder,
+        detail: TranscriptDetail,
+        open: impl Fn() -> T + Send + Sync + 'static,
+    ) -> RuntimeBuilder
     where
         T: Future<Output = Result<Session, RuntimeError>> + Send + 'static,
     {
@@ -51,7 +72,7 @@ impl AgentHost {
         sources.register(builder).register(Agent::bind(Factory::new(move |_: AgentConfig| {
             let session = open();
             let sources = sources.clone();
-            async move { session.await.map(|session| AgentActor::new(session, sources)) }
+            async move { session.await.map(|session| AgentActor::start(session, sources, Some(detail)).0) }
         })))
     }
 
@@ -73,15 +94,11 @@ impl AgentHost {
         let open = Self::ensure(&runtime);
         let supply = async {
             let request = requests.recv().await.ok_or(RuntimeError::Closed)?;
-            let (mut actor, config) = AgentActor::from_session(session, sources);
-            let mut view = view;
-            while let Some(event) = actor.session.runtime.try_next_event() {
-                actor.session.receive(AgentInput::Event(event));
-            }
-            view.effects = actor.session.dispatch();
-            actor.publication.update(actor.session.core.conversation());
-            actor.history = History::private(actor.session.core.conversation());
+            let (mut actor, config, effects) = AgentActor::start(session, sources, None);
             actor.view = Some(view);
+            for effect in effects {
+                actor.show(effect);
+            }
             actor.publish_view();
             request.send(actor).map_err(|_| RuntimeError::Closed)?;
             Ok(config)
@@ -101,6 +118,8 @@ struct AgentActor {
     history: History,
     publication: Publication,
     view: Option<Publisher>,
+    /// Prompts the agent answered, and whether it took them.
+    receipts: VecDeque<(IdempotencyKey, bool)>,
 }
 
 impl Instance for AgentActor {
@@ -110,7 +129,11 @@ impl Instance for AgentActor {
             name: self.session.core.session().agent_name().into(),
             session_id: self.session.core.session_id().to_string(),
             activity: self.activity(),
-            queued: self.session.core.queued_prompts().len(),
+            commands: self.session.core.available_commands().to_vec(),
+            suggestions: self.session.core.prompt_suggestions().to_vec(),
+            queued: self.queued(),
+            prompt: None,
+            last_turn: None,
             completed_turns: 0,
             transcript: self.session.core.conversation().id(),
             pending: self.pending(),
@@ -150,17 +173,39 @@ impl Instance for AgentActor {
 }
 
 impl AgentActor {
-    fn new(session: Session, sources: Sources) -> Self {
-        Self::from_session(session, sources).0
-    }
-
-    fn from_session(session: Session, sources: Sources) -> (Self, SessionCoreConfig) {
+    /// Take in the history a resumed session replays, so that none of it is mistaken for news.
+    fn start(
+        session: Session,
+        sources: Sources,
+        detail: Option<TranscriptDetail>,
+    ) -> (Self, SessionCoreConfig, Vec<Effect>) {
         let handle = session.client().handle.clone();
         let (config, runtime) = session.into_core();
-        let session = LiveSession { core: AgentSession::new(config.clone()), runtime };
-        let publication = sources.publish(session.core.conversation().id(), handle);
-        let history = History::new(session.core.conversation());
-        (Self { session, history, publication, view: None }, config)
+        let mut session = LiveSession { core: AgentSession::new(config.clone()), runtime };
+        while let Some(event) = session.runtime.try_next_event() {
+            session.receive(AgentInput::Event(event));
+        }
+        let effects = session.dispatch();
+        let conversation = session.core.conversation();
+        let mut publication = sources.publish(conversation.id(), handle);
+        publication.update(conversation);
+        let history = History::new(conversation, detail);
+        (Self { session, history, publication, view: None, receipts: VecDeque::new() }, config, effects)
+    }
+
+    /// Pass an effect to the embedded view, unless the shared state already tells it.
+    fn show(&mut self, effect: Effect) {
+        if let Some(view) = &mut self.view
+            && !matches!(
+                effect,
+                Effect::TurnFinished
+                    | Effect::TurnEnded(_)
+                    | Effect::PromptSettled { .. }
+                    | Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)
+            )
+        {
+            view.effects.push(effect);
+        }
     }
 
     fn publish_view(&mut self) {
@@ -185,6 +230,15 @@ impl AgentActor {
                 question: question.clone(),
             })
             .collect()
+    }
+
+    fn queued(&self) -> Vec<QueuedPrompt> {
+        let show = |prompt: &WaitingPrompt| QueuedPrompt {
+            idempotency_key: prompt.idempotency_key.to_string(),
+            preview: preview(&prompt.submission),
+            meta: prompt.submission.meta.clone().filter(|_| self.history.shows_metadata()),
+        };
+        self.session.core.queued_prompts().iter().map(show).collect()
     }
 
     fn activity(&self) -> Activity {
@@ -232,6 +286,14 @@ impl AgentActor {
         for effect in self.session.dispatch() {
             match &effect {
                 Effect::TurnFinished => cx.state_mut().completed_turns += 1,
+                Effect::TurnEnded(outcome) => Self::record_turn(*outcome, cx.state_mut()),
+                Effect::PromptSettled { idempotency_key, accepted } => {
+                    self.receipts.push_back((idempotency_key.clone(), *accepted));
+                    if self.receipts.len() > MAX_RECEIPTS {
+                        self.receipts.pop_front();
+                    }
+                    cx.emit(PromptSettled { idempotency_key: idempotency_key.to_string(), accepted: *accepted });
+                }
                 Effect::SessionSettingsChanged(SessionSetting::ConfigOptions) => {
                     cx.state_mut().settings = self.session.core.session().config_options().to_vec();
                 }
@@ -244,14 +306,10 @@ impl AgentActor {
                 }
                 _ => {}
             }
-            if let Some(view) = &mut self.view
-                && !matches!(
-                    effect,
-                    Effect::TurnFinished | Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)
-                )
-            {
-                view.effects.push(effect);
-            }
+            self.show(effect);
+        }
+        if metadata {
+            self.publish_metadata(cx);
         }
         if metadata || self.view.as_ref().is_some_and(|v| !v.effects.is_empty()) {
             self.publish_view();
@@ -263,6 +321,11 @@ impl AgentActor {
                 let state = cx.state_mut();
                 state.sessions.clear();
                 state.transcript = delta.patch.id();
+                state.prompt = None;
+            }
+            let prompted = delta.patch.items.iter().any(|item| matches!(item.content(), ConversationContent::User(_)));
+            if prompted && !matches!(self.session.core.foreground(), ForegroundOperation::ResumingSession { .. }) {
+                cx.state_mut().prompt = latest_prompt(conversation, self.history.shows_metadata());
             }
             if switched
                 || delta.patch.items.iter().any(|item| matches!(item.content(), ConversationContent::Artifact(_)))
@@ -275,14 +338,44 @@ impl AgentActor {
         if !core.questions().map(|(id, _, _)| id.0).eq(cx.state().pending.iter().map(|q| q.id)) {
             cx.state_mut().pending = self.pending();
         }
-        let (session_id, queued, activity) = (&*core.session_id().0, core.queued_prompts().len(), self.activity());
+        let waiting = core.queued_prompts().iter().map(|prompt| prompt.idempotency_key.as_ref());
+        if !waiting.eq(cx.state().queued.iter().map(|prompt| prompt.idempotency_key.as_str())) {
+            cx.state_mut().queued = self.queued();
+        }
+        let (session_id, activity) = (&*core.session_id().0, self.activity());
         let state = cx.state();
         // Streamed text changes none of these; borrowing the state mutably would copy all of it per token.
-        if (state.session_id.as_str(), state.queued, state.activity) != (session_id, queued, activity) {
+        if (state.session_id.as_str(), state.activity) != (session_id, activity) {
             let state = cx.state_mut();
             state.session_id = session_id.to_string();
-            state.queued = queued;
             state.activity = activity;
+        }
+    }
+
+    fn publish_metadata(&self, cx: &mut Context<Self>) {
+        let core = &self.session.core;
+        if core.available_commands() != cx.state().commands {
+            cx.state_mut().commands = core.available_commands().to_vec();
+        }
+        if core.prompt_suggestions() != cx.state().suggestions {
+            cx.state_mut().suggestions = core.prompt_suggestions().to_vec();
+        }
+    }
+
+    fn record_turn(outcome: TurnOutcome, state: &mut AgentState) {
+        let number = state.last_turn.as_ref().map_or(1, |turn| turn.number + 1);
+        state.last_turn = Some(LastTurn { number, outcome, prompt: state.prompt.clone() });
+    }
+
+    /// What became of a submission this instance has already seen.
+    fn delivery(&self, key: &IdempotencyKey) -> Result<Option<Delivery>, AgentError> {
+        if self.session.core.queued_prompts().iter().any(|prompt| prompt.idempotency_key == *key) {
+            return Ok(Some(Delivery::Queued));
+        }
+        match self.receipts.iter().find(|(settled, _)| settled == key) {
+            Some((_, true)) => Ok(Some(Delivery::Accepted)),
+            Some((_, false)) => Err(AgentError::Rejected),
+            None => Ok(None),
         }
     }
 
@@ -290,12 +383,19 @@ impl AgentActor {
         if submission.text.trim().is_empty() {
             return Err(AgentError::InvalidInput);
         }
-        if !self.session.core.foreground().is_idle() || self.session.core.queued_prompts().len() >= 64 {
-            return Err(AgentError::Busy);
-        }
+        self.require_room()?;
         self.session.core.submit(None, submission);
         self.commit(cx);
         Ok(())
+    }
+
+    fn require_room(&self) -> Result<(), AgentError> {
+        let core = &self.session.core;
+        if core.foreground().is_idle() && core.queued_prompts().len() < MAX_QUEUED {
+            Ok(())
+        } else {
+            Err(AgentError::Busy)
+        }
     }
 
     fn require_idle(&self) -> Result<(), AgentError> {
@@ -324,20 +424,43 @@ impl AgentActor {
         meta: Option<Map<String, Value>>,
         idempotency_key: Option<String>,
         cx: &mut Context<Self>,
-    ) -> Result<(), AgentError> {
-        let idempotency_key =
-            idempotency_key.map(IdempotencyKey::new).transpose().map_err(|_| AgentError::InvalidInput)?;
-        let submission = Submission { text, meta, idempotency_key, ..Submission::default() };
+    ) -> Result<Delivery, AgentError> {
+        let idempotency_key = submission_key(idempotency_key, meta.as_ref())?;
+        if let Some(delivery) = self.delivery(&idempotency_key)? {
+            return Ok(delivery);
+        }
+        let submission = Submission { text, meta, idempotency_key: Some(idempotency_key), ..Submission::default() };
         if attachments.is_empty() {
-            return self.enqueue(submission, cx);
+            self.enqueue(submission, cx)?;
+            return Ok(Delivery::Queued);
         }
-        if !self.session.core.foreground().is_idle() || self.session.core.queued_prompts().len() >= 64 {
-            return Err(AgentError::Busy);
-        }
+        self.require_room()?;
         let prepared = super::attachment::prepare(self.session.core.session(), submission, attachments).await?;
-        let result = prepared.submit(&mut self.session.core);
+        prepared.submit(&mut self.session.core)?;
         self.commit(cx);
-        result
+        Ok(Delivery::Queued)
+    }
+
+    fn suggest(
+        &mut self,
+        id: u64,
+        meta: Option<Map<String, Value>>,
+        idempotency_key: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<Delivery, AgentError> {
+        let idempotency_key = submission_key(idempotency_key, meta.as_ref())?;
+        if let Some(delivery) = self.delivery(&idempotency_key)? {
+            return Ok(delivery);
+        }
+        self.require_room()?;
+        let offered = cx.state().suggestions.iter().find(|suggestion| suggestion.id == id);
+        let text = offered.ok_or(AgentError::UnknownRequest)?.label.clone();
+        let submission = Submission { text, meta, idempotency_key: Some(idempotency_key), ..Submission::default() };
+        if !self.session.core.send_suggestion(None, id, submission) {
+            return Err(AgentError::UnknownRequest);
+        }
+        self.commit(cx);
+        Ok(Delivery::Queued)
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) -> Result<(), AgentError> {
@@ -438,5 +561,48 @@ impl AgentActor {
 
     fn history(&mut self, cursor: Option<PageCursor>, limit: Option<u32>) -> Result<HistoryPage, AgentError> {
         self.history.page(self.session.core.conversation(), cursor, limit)
+    }
+}
+
+fn submission_key(key: Option<String>, meta: Option<&Meta>) -> Result<IdempotencyKey, AgentError> {
+    let meta_bytes = serde_json::to_vec(&meta).map_err(|_| AgentError::InvalidInput)?.len();
+    if meta_bytes > MAX_META_BYTES {
+        return Err(AgentError::InvalidInput);
+    }
+    key.map_or_else(
+        || Ok(IdempotencyKey::generate()),
+        |key| IdempotencyKey::new(key).map_err(|_| AgentError::InvalidInput),
+    )
+}
+
+/// The start of a prompt's text or, without any, the names of what it carries.
+fn preview(submission: &Submission) -> String {
+    let text = submission.text.trim();
+    if !text.is_empty() {
+        return text.chars().take(PREVIEW_CHARS).collect();
+    }
+    let files = submission.mentions.iter().chain(&submission.media).map(|file| file.display_name.as_str());
+    let links = submission.links.iter().map(|link| link.name.as_str());
+    let comments = submission.comments.iter().map(|comment| comment.note.as_str());
+    files.chain(links).chain(comments).collect::<Vec<_>>().join(", ").chars().take(PREVIEW_CHARS).collect()
+}
+
+fn latest_prompt(conversation: &Conversation, with_meta: bool) -> Option<PromptSource> {
+    conversation.items().iter().rev().find_map(|item| {
+        let ConversationContent::User(blocks) = item.content() else { return None };
+        let meta = blocks.iter().find_map(block_meta).filter(|_| with_meta).cloned();
+        Some(PromptSource { message_id: item.message_id()?.to_string(), meta })
+    })
+}
+
+fn block_meta(block: &ContentBlock) -> Option<&Meta> {
+    match block {
+        ContentBlock::Text(block) => block.meta.as_ref(),
+        ContentBlock::Image(block) => block.meta.as_ref(),
+        ContentBlock::Audio(block) => block.meta.as_ref(),
+        ContentBlock::ResourceLink(block) => block.meta.as_ref(),
+        ContentBlock::Resource(block) => block.meta.as_ref(),
+        ContentBlock::Skill(block) => block.meta.as_ref(),
+        _ => None,
     }
 }
