@@ -10,16 +10,12 @@ keywords = ["acp", "agent", "chat", "foxfire", "rouge"]
 categories = ["gui"]
 publish = false
 
-[features]
-testing = []
-
 [lints]
 workspace = true
 
 [dependencies]
 agent-client-protocol = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
 clankerdiff-client = { workspace = true }
 clankerdiff-core = { workspace = true }
 clankerdiff-markdown = { workspace = true }
@@ -28,7 +24,6 @@ clankerdiff-ui-core = { workspace = true }
 foxfire-acp = { workspace = true, features = ["websocket"] }
 foxfire-artifacts = { workspace = true, features = ["client"] }
 foxfire-core = { workspace = true }
-indexmap = { workspace = true }
 rouge = { workspace = true, features = ["markdown", "open-url", "persist", "webview"] }
 rouge-widgets = { workspace = true, features = ["webview"] }
 serde = { workspace = true }
@@ -48,7 +43,8 @@ rouge = { workspace = true, features = ["tokio-rt"] }
 [dev-dependencies]
 foxfire-runtime = { workspace = true, features = ["testing"] }
 foxfire-core = { workspace = true, features = ["testing"] }
-foxfire-ui = { path = ".", features = ["testing"] }
+foxfire-artifacts = { workspace = true, features = ["host"] }
+tempfile = { workspace = true }
 foxfire-acp = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
@@ -56,5 +52,5 @@ tokio = { workspace = true, features = ["macros", "rt"] }
 foxfire-blocks = { workspace = true, features = ["session"] }
 foxfire-runtime = { workspace = true, features = ["client"] }
 futures.workspace = true
-gloo-net = { version = "0.8", default-features = false, features = ["websocket"] }
+gloo-net = { version = "0.8", default-features = false, features = ["json", "websocket"] }
 gloo-timers = { version = "0.4", features = ["futures"] }

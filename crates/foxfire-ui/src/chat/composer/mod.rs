@@ -11,7 +11,7 @@ use crate::thread::{Thread, ThreadEvent, ThreadStatus};
 use crate::ui::tokens::{COMPOSER_POPUP_HEIGHT, CONTROL_HEIGHT_LARGE, ICON_SIZE, ROW_HEIGHT, Radius, Space};
 use crate::ui::typography::READING;
 use crate::ui::{
-    FontRole, IconButton, IconName, Material, MaterialExt, PickerItem, SearchPickerEvent, SearchPickerHandle, Wording,
+    FontRole, IconButton, IconName, Material, MaterialExt, PickerItem, SearchPickerEvent, SearchPickerHandle,
     icon_button, picker_closed, popping, presence, search_picker,
 };
 use crate::ui::{chord, spawn_in};
@@ -21,7 +21,7 @@ use foxfire_core::composer::completion_token::Trigger;
 use foxfire_core::composer::prompt_history::PromptHistory;
 use foxfire_core::composer::prompt_search::PromptSearchStatus;
 use foxfire_core::composer::submission::Submission;
-use foxfire_core::session_core::prompt_suggestion_text;
+use foxfire_core::session_core::{SessionView, prompt_suggestion_text};
 use foxfire_core::session_model::WorkspaceAccess;
 use queued::queued_prompts;
 use rouge::core::{
@@ -204,10 +204,13 @@ impl Composer {
             .color(Ink::Text)
             .placeholder(
                 {
-                    let (wording, annotating) = (Wording::current(), self.drafts.annotating);
+                    let annotating = self.drafts.annotating;
                     move || {
-                        let commenting = annotating.with(Option::is_some);
-                        (if commenting { wording.placeholder_commenting } else { wording.placeholder }).to_owned()
+                        if annotating.with(Option::is_some) {
+                            "Click the page to comment, or message the agent…".to_owned()
+                        } else {
+                            "Message the agent…  / for commands, @ for files".to_owned()
+                        }
                     }
                 },
                 Ink::Muted,
@@ -460,9 +463,7 @@ impl Composer {
     }
 
     fn cancel(self) {
-        self.thread.update_core(|core| {
-            core.cancel(agent_client_protocol::v2::schema::CancelSessionNotification::new(core.session_id().clone()));
-        });
+        self.thread.update_core(SessionView::cancel);
     }
 
     fn completion(self) -> Option<CompletionMenu> {

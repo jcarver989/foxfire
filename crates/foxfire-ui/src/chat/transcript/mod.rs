@@ -13,13 +13,13 @@ pub use message::reconnect_banner;
 
 use super::attachment::Attachment;
 use super::composer::{CommentDrafts, Composer};
-use super::status::Doing;
+use super::status::doing;
 use crate::platform::ChatPlatform;
 use crate::thread::{Thread, ThreadEvent, ThreadStatus};
 use crate::ui::tokens::{CONTENT_MAX_WIDTH, GRID_COLUMNS, HEADER_HEIGHT, Pace, ROW_HEIGHT, SCROLLBAR_WIDTH, Space};
 use crate::ui::{
-    ActiveReviewTheme, IconName, Material, MaterialExt, UiStyles, Wording, column_grid, empty_state, grid_cell,
-    icon_button, reading_cell, reading_span, vertical_scrollbar,
+    ActiveReviewTheme, IconName, Material, MaterialExt, UiStyles, column_grid, empty_state, grid_cell, icon_button,
+    reading_cell, reading_span, vertical_scrollbar,
 };
 use agent_client_protocol::v2::schema as acp;
 use artifact::ArtifactPages;
@@ -395,7 +395,7 @@ impl Transcript {
     fn line(self, start: usize, id: ConversationItemId) -> Div {
         let thread = self.thread;
         let work = memo(move || {
-            let doing = Doing::now(thread);
+            let doing = doing(thread);
             let work = self.summary.with(|summary| {
                 let group = summary.group(start)?;
                 thread.with_core(|core| {
@@ -458,7 +458,7 @@ impl Transcript {
     }
 
     fn kind(self, index: usize) -> Option<Kind> {
-        self.thread.with_core(|core| core.conversation().items().get(index).map(kind_of)).flatten()
+        self.thread.with_item(index, kind_of)
     }
 
     fn item(self, index: usize, kind: Kind, compact: bool, hovered: Signal<bool>) -> AnyView {
@@ -467,18 +467,9 @@ impl Transcript {
             Kind::User => self.user(index, hovered),
             Kind::Assistant => {
                 let text = memo(move || {
-                    thread
-                        .with_core(|core| {
-                            core.conversation().items().get(index).and_then(|item| item.text().map(Cow::into_owned))
-                        })
-                        .flatten()
-                        .unwrap_or_default()
+                    thread.with_item(index, |item| item.text().map(Cow::into_owned)).flatten().unwrap_or_default()
                 });
-                let open = memo(move || {
-                    thread
-                        .with_core(|core| core.conversation().items().get(index).is_some_and(ConversationItem::is_open))
-                        .unwrap_or(false)
-                });
+                let open = memo(move || thread.with_item(index, ConversationItem::is_open).unwrap_or(false));
                 let (window, platform) = (self.window, self.platform);
                 if compact {
                     let said = markdown::reply(text, platform).compact();
@@ -500,9 +491,7 @@ impl Transcript {
     /// An item that is rebuilt whenever it changes. In the tail of a turn it is one row, which unfolds the turn at it.
     fn settled(self, index: usize, tail_of: Option<ConversationItemId>) -> AnyView {
         let thread = self.thread;
-        let revision = memo(move || {
-            thread.with_core(|core| core.conversation().items().get(index).map(ConversationItem::revision)).flatten()
-        });
+        let revision = memo(move || thread.with_item(index, ConversationItem::revision));
         dynamic(move || {
             revision.get();
             untrack(|| self.settled_item(index, tail_of))
@@ -557,15 +546,14 @@ impl Transcript {
             open_location: self.on_location,
         };
         self.thread
-            .with_core(|core| {
-                let item = core.conversation().items().get(index)?;
+            .with_item(index, |item| {
                 let id = item.id();
                 let expanded = tail_of.is_none() && self.expanded(Fold::Item(id));
                 let toggle = Callback::from(move || match tail_of {
                     Some(turn) => self.fold(FoldAction::OpenStep { turn, item: id }),
                     None => self.fold(FoldAction::Toggle(Fold::Item(id))),
                 });
-                Some(match item.content() {
+                match item.content() {
                     ConversationContent::Thought(_) => {
                         let text = item.text().unwrap_or_default().into_owned();
                         thinking_block(text, item.is_open(), index, expanded, toggle)
@@ -592,9 +580,8 @@ impl Transcript {
                     ConversationContent::User(_)
                     | ConversationContent::Assistant(_)
                     | ConversationContent::Artifact(_) => ().into_any(),
-                })
+                }
             })
-            .flatten()
             .unwrap_or_else(|| ().into_any())
     }
 
@@ -618,16 +605,15 @@ impl Transcript {
 
     fn empty_state(self) -> impl View {
         let thread = self.thread;
-        let wording = Wording::current();
         let state = memo(move || (thread.status(), thread.error(), thread.is_fresh()));
         dynamic(move || {
             let (status, error, fresh) = state.get();
             if fresh {
                 return div().into_any();
             }
-            if let Some(problem) = wording.problem(status) {
-                let detail =
-                    error.map_or_else(|| wording.disconnected_detail.to_owned(), |failure| failure.to_string());
+            if let Some(problem) = status.problem() {
+                let detail = error
+                    .map_or_else(|| "Reconnect to pick up where it left off".to_owned(), |failure| failure.to_string());
                 let color = if status == ThreadStatus::Errored { Ink::Destructive } else { Ink::Warning };
                 return view! {
                     <div size_full p=Space::X6 flex col items_center justify_center gap=Space::X3>
@@ -640,9 +626,9 @@ impl Transcript {
             }
             let (title, detail) = match status {
                 ThreadStatus::Idle => return div().into_any(),
-                ThreadStatus::Connecting => (wording.connecting, wording.connecting_detail),
-                ThreadStatus::Dormant => (wording.stopped, wording.stopped_detail),
-                _ => (wording.untitled, wording.unprompted),
+                ThreadStatus::Connecting => ("Connecting…", "Starting the agent for this thread"),
+                ThreadStatus::Dormant => ("Stopped", "This thread's agent is not running"),
+                _ => ("New thread", "Send a prompt to start"),
             };
             view! {
                 <div size_full flex items_center justify_center>

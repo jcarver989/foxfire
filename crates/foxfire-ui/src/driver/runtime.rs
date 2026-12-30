@@ -1,10 +1,11 @@
-use super::OpenedSession;
+use super::{OpenedSession, unconfigured};
 use crate::backend::ConnectFailure;
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_acp::websocket::ConnectError;
 use foxfire_acp::websocket::Endpoint;
 use foxfire_blocks::session::{BlockSession, SessionLease};
 use foxfire_runtime::{ClientId, FrameTransport, Remote, RuntimeError, RuntimeId};
+#[cfg(target_arch = "wasm32")]
 use std::future::ready;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -91,11 +92,7 @@ pub async fn open_runtime(endpoint: Endpoint, lease: RuntimeLease) -> Result<Ope
         RuntimeError::TransportLost | RuntimeError::Busy => ConnectFailure::Retryable(error.to_string()),
         _ => ConnectFailure::Other(error.to_string()),
     })?;
-    Ok(OpenedSession {
-        session: Box::new(opened),
-        reconnect: Some((info.session_id, lease)),
-        review: Box::pin(ready(None)),
-    })
+    Ok(OpenedSession { session: Box::new(opened), reconnect: Some((info.session_id, lease)), review: unconfigured() })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

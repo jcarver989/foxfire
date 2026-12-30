@@ -4,12 +4,12 @@ use clankerdiff_client::{ClientError, ClientState, LookupReply};
 use clankerdiff_core::DiffReviewEvent;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::content::{first_text, prompt_title};
-use foxfire_acp::conversation::ConversationContent;
-use foxfire_core::command::{Command, Reply};
+use foxfire_acp::conversation::{ConversationContent, ConversationItem};
+use foxfire_core::command::Reply;
 use foxfire_core::composer::file_listing::{FileListing, RepoFiles};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{ArtifactReviewElicitationMeta, Elicitation, ElicitationId};
-use foxfire_core::session_core::{Effect, SessionCore};
+use foxfire_core::session_core::{Effect, Intent, SessionView};
 use rouge::reactive::{Callback, Scope, Signal, Stored, Task, batch, effect, memo, signal, sleep, spawn, stored};
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::hash::{Hash, Hasher};
@@ -60,7 +60,7 @@ pub struct Thread {
 type Connect = Box<dyn Fn(Opening) -> SessionLink>;
 
 struct Driver {
-    commands: UnboundedSender<Command>,
+    intents: UnboundedSender<Intent>,
     _receive: Task<()>,
 }
 
@@ -68,7 +68,7 @@ type Listeners = Vec<(Stored<()>, Callback<(ThreadEvent,)>)>;
 
 struct ThreadState {
     session_id: Option<SessionId>,
-    core: Option<SessionCore>,
+    core: Option<SessionView>,
     link: Link,
     keeps_connected: bool,
     /// How often it has tried to reconnect by itself since it was last connected.
@@ -140,16 +140,21 @@ impl Thread {
         })
     }
 
-    pub fn with_core<T>(&self, read: impl FnOnce(&SessionCore) -> T) -> Option<T> {
+    pub fn with_core<T>(&self, read: impl FnOnce(&SessionView) -> T) -> Option<T> {
         self.state.with(|state| state.core.as_ref().map(read))
     }
 
-    pub fn with_connected_core<T>(&self, read: impl FnOnce(&SessionCore) -> T) -> Option<T> {
+    pub fn with_connected_core<T>(&self, read: impl FnOnce(&SessionView) -> T) -> Option<T> {
         self.state.with(|state| state.connected_core().map(read))
     }
 
     pub fn status(&self) -> ThreadStatus {
         self.state.with(ThreadState::status)
+    }
+
+    /// Reads one item of the conversation, if there is one at `index`.
+    pub(crate) fn with_item<T>(&self, index: usize, read: impl FnOnce(&ConversationItem) -> T) -> Option<T> {
+        self.with_core(|core| core.conversation().items().get(index).map(read)).flatten()
     }
 
     /// Not yet sent a prompt: connected, or still starting a brand-new session. A resumed session is never
@@ -201,7 +206,7 @@ impl Thread {
     }
 
     pub fn listed_files(&self) -> Result<RepoFiles, String> {
-        self.state.with(|state| state.core.as_ref().map_or(FileListing::Pending, SessionCore::files).into_result())
+        self.state.with(|state| state.core.as_ref().map_or(FileListing::Pending, SessionView::files).into_result())
     }
 
     pub fn send(&self, submission: Submission) {
@@ -228,7 +233,7 @@ impl Thread {
         self.with_connected_core(|core| core.session().capabilities().prompt_search).unwrap_or(false)
     }
 
-    pub fn update_core(&self, change: impl FnOnce(&mut SessionCore)) {
+    pub fn update_core(&self, change: impl FnOnce(&mut SessionView)) {
         if !self.state.is_alive() {
             return;
         }
@@ -332,7 +337,7 @@ impl Thread {
             SessionEvent::Launched(_) => unreachable!(),
             SessionEvent::Connected(config, replay) => {
                 state.session_id = Some(config.session_id.clone());
-                let core = state.core.insert(SessionCore::new(*config));
+                let core = state.core.insert(SessionView::new(*config));
                 for input in replay {
                     core.on_input(input);
                 }
@@ -358,7 +363,7 @@ impl Thread {
         self.state.update(|state| state.link = Link::Connecting);
         let thread = *self;
         let driver = self.scope.run(|| {
-            let SessionLink { commands, mut events } = self.connect.with(|open| open(opening));
+            let SessionLink { intents, mut events } = self.connect.with(|open| open(opening));
             let receive = spawn(async move {
                 while let Some(event) = events.recv().await {
                     let batch = std::iter::once(event).chain(std::iter::from_fn(|| events.try_recv().ok()));
@@ -372,7 +377,7 @@ impl Thread {
                     }
                 });
             });
-            Driver { commands, _receive: receive.cancel_on_drop() }
+            Driver { intents, _receive: receive.cancel_on_drop() }
         });
         self.driver.set(Some(driver));
     }
@@ -380,7 +385,7 @@ impl Thread {
     fn mutate(&self, change: impl FnOnce(&mut ThreadState)) {
         let effects = self.state.try_update(|state| {
             change(state);
-            let effects = state.core.as_mut().map_or_default(SessionCore::take_effects);
+            let effects = state.core.as_mut().map_or_default(SessionView::take_effects);
             if effects.iter().any(|effect| matches!(effect, Effect::ConnectionClosed)) {
                 state.link = Link::Closed;
             }
@@ -395,10 +400,10 @@ impl Thread {
 
     fn apply(&self, effect: Effect) {
         let event = match effect {
-            Effect::Dispatch(command) => {
+            Effect::Dispatch(intent) => {
                 return self.driver.with(|driver| {
                     if let Some(driver) = driver {
-                        let _ = driver.commands.send(command);
+                        let _ = driver.intents.send(intent);
                     }
                 });
             }
@@ -433,7 +438,7 @@ impl Thread {
 }
 
 impl ThreadState {
-    fn connected_core(&self) -> Option<&SessionCore> {
+    fn connected_core(&self) -> Option<&SessionView> {
         self.core.as_ref().filter(|_| self.link == Link::Connected)
     }
 
@@ -490,7 +495,17 @@ impl ThreadStatus {
     }
 
     pub fn has_problem(self) -> bool {
-        matches!(self, Self::Errored | Self::Disconnected | Self::Reconnecting)
+        self.problem().is_some()
+    }
+
+    /// What is wrong with the thread, if anything.
+    pub(crate) fn problem(self) -> Option<&'static str> {
+        match self {
+            Self::Errored => Some("The agent could not start"),
+            Self::Reconnecting => Some("Reconnecting to the agent…"),
+            Self::Disconnected => Some("The agent connection closed"),
+            _ => None,
+        }
     }
 }
 

@@ -20,18 +20,15 @@ pub(super) struct ArtifactPages {
 impl Transcript {
     pub(super) fn artifact(self, index: usize) -> AnyView {
         let thread = self.thread;
-        let revision = memo(move || {
-            thread.with_core(|core| core.conversation().items().get(index).map(ConversationItem::revision)).flatten()
-        });
+        let revision = memo(move || thread.with_item(index, ConversationItem::revision));
         let set = memo(move || {
             revision.get();
             untrack(|| {
-                thread
-                    .with_core(|core| match core.conversation().items().get(index)?.content() {
-                        ConversationContent::Artifact(set) => Some(set.clone()),
-                        _ => None,
-                    })
-                    .flatten()
+                let set = thread.with_item(index, |item| match item.content() {
+                    ConversationContent::Artifact(set) => Some(set.clone()),
+                    _ => None,
+                });
+                set.flatten()
             })
         });
         let obscured = move || self.preview.with(Option::is_some) || self.full_diff.with(Option::is_some);

@@ -1,22 +1,22 @@
 mod runtime;
 use crate::backend::{ConnectFailure, SessionEvent, SessionLink};
 use clankerdiff_client::MaybeSend;
-use foxfire_acp::client::AcpEvent;
 use foxfire_blocks::session::BlockSession;
-use foxfire_core::command::Command;
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_core::connection::Session;
+#[cfg(not(target_arch = "wasm32"))]
 use foxfire_core::runtime::ReviewOverride;
-use foxfire_core::session_core::{Input, SessionViewConfig};
+use foxfire_core::session_core::{Intent, SessionViewConfig, ViewInput};
 use foxfire_runtime::ClientId;
 #[cfg(target_arch = "wasm32")]
 use rouge::reactive::spawn;
 #[cfg(not(target_arch = "wasm32"))]
 use rouge::reactive::spawn_tokio;
 pub use runtime::{RuntimeLease, open_runtime};
-use std::future::Future;
+#[cfg(target_arch = "wasm32")]
+use std::future::Ready;
+use std::future::{Future, ready};
 #[cfg(not(target_arch = "wasm32"))]
-use std::future::ready;
 use std::pin::Pin;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Instrument;
@@ -34,28 +34,29 @@ pub struct Launches(UnboundedSender<SessionEvent>);
 
 #[cfg(not(target_arch = "wasm32"))]
 type Review = Pin<Box<dyn Future<Output = Option<ReviewOverride>> + Send>>;
+/// Only a native host can configure where a session is reviewed.
 #[cfg(target_arch = "wasm32")]
-type Review = Pin<Box<dyn Future<Output = Option<ReviewOverride>>>>;
+type Review = Ready<()>;
 
 /// Opens a session and runs it until its agent disconnects or the link is dropped.
 pub fn drive<T>(open: impl FnOnce(Launches) -> T) -> SessionLink
 where
     T: Future<Output = Result<OpenedSession, ConnectFailure>> + MaybeSend + 'static,
 {
-    start_link(|messages, commands| {
+    start_link(|messages, intents| {
         let opening = open(Launches(messages.clone()));
-        run(opening, commands, messages)
+        run(opening, intents, messages)
     })
 }
 
-fn start_link<T>(run: impl FnOnce(UnboundedSender<SessionEvent>, UnboundedReceiver<Command>) -> T) -> SessionLink
+fn start_link<T>(run: impl FnOnce(UnboundedSender<SessionEvent>, UnboundedReceiver<Intent>) -> T) -> SessionLink
 where
     T: Future<Output = ()> + MaybeSend + 'static,
 {
-    let (commands, commands_rx) = unbounded_channel();
+    let (intents, intents_rx) = unbounded_channel();
     let (messages, events) = unbounded_channel();
-    start(run(messages, commands_rx).in_current_span());
-    SessionLink { commands, events }
+    start(run(messages, intents_rx).in_current_span());
+    SessionLink { intents, events }
 }
 
 impl OpenedSession {
@@ -63,12 +64,13 @@ impl OpenedSession {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn embed(session: Session) -> Result<Self, ConnectFailure> {
         let opened = BlockSession::embed(session).await.map_err(|error| ConnectFailure::Other(error.to_string()))?;
-        Ok(Self { session: Box::new(opened), reconnect: None, review: Box::pin(ready(None)) })
+        Ok(Self { session: Box::new(opened), reconnect: None, review: unconfigured() })
     }
 
     /// Reviews the session's changes where `review` says, instead of through its agent.
+    #[cfg(not(target_arch = "wasm32"))]
     #[must_use]
-    pub fn reviewed_at(mut self, review: impl Future<Output = Option<ReviewOverride>> + MaybeSend + 'static) -> Self {
+    pub fn reviewed_at(mut self, review: impl Future<Output = Option<ReviewOverride>> + Send + 'static) -> Self {
         self.review = Box::pin(review);
         self
     }
@@ -90,10 +92,17 @@ fn start(session: impl Future<Output = ()> + 'static) {
     spawn(session);
 }
 
+fn unconfigured() -> Review {
+    #[cfg(not(target_arch = "wasm32"))]
+    return Box::pin(ready(None));
+    #[cfg(target_arch = "wasm32")]
+    ready(())
+}
+
 fn hand_off(
     messages: &UnboundedSender<SessionEvent>,
     config: SessionViewConfig,
-    replay: Vec<Input>,
+    replay: Vec<ViewInput>,
     started: Instant,
 ) -> bool {
     let closed = replay.iter().any(is_closed);
@@ -104,8 +113,8 @@ fn hand_off(
     true
 }
 
-fn is_closed(input: &Input) -> bool {
-    matches!(input, Input::Event(AcpEvent::ConnectionClosed))
+fn is_closed(input: &ViewInput) -> bool {
+    matches!(input, ViewInput::ConnectionClosed)
 }
 
 async fn connect<T>(
@@ -127,7 +136,7 @@ async fn connect<T>(
 
 async fn run(
     opening: impl Future<Output = Result<OpenedSession, ConnectFailure>>,
-    mut commands: UnboundedReceiver<Command>,
+    mut intents: UnboundedReceiver<Intent>,
     messages: UnboundedSender<SessionEvent>,
 ) {
     let started = Instant::now();
@@ -148,15 +157,18 @@ async fn run(
         loop {
             let message = tokio::select! {
                 () = messages.closed() => break,
-                source = &mut review, if review_pending => {
+                configured = &mut review, if review_pending => {
                     review_pending = false;
-                    runtime.set_review_override(source);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    runtime.set_review_override(configured);
+                    #[cfg(target_arch = "wasm32")]
+                    let () = configured;
                     SessionEvent::OpenReview
                 }
                 input = runtime.next() => SessionEvent::Input(input),
-                command = commands.recv() => match command {
-                    Some(command) => {
-                        runtime.dispatch(command);
+                intent = intents.recv() => match intent {
+                    Some(intent) => {
+                        runtime.dispatch(intent);
                         continue;
                     }
                     None => break,
