@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
+use thiserror::Error;
+
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+#[error("Unknown reasoning effort: '{0}'")]
+pub struct UnknownReasoningEffort(String);
 
 #[derive(
     Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, schemars::JsonSchema,
@@ -76,7 +81,7 @@ impl ReasoningEffort {
 
     /// Parse a string into an optional effort level.
     /// Empty input clears the setting; explicit selections, including default, are retained.
-    pub fn parse(s: &str) -> Result<Option<Self>, String> {
+    pub fn parse(s: &str) -> Result<Option<Self>, UnknownReasoningEffort> {
         match s {
             "" => Ok(None),
             other => other.parse().map(Some),
@@ -98,13 +103,13 @@ impl fmt::Display for ReasoningEffort {
 }
 
 impl FromStr for ReasoningEffort {
-    type Err = String;
+    type Err = UnknownReasoningEffort;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::all()
             .iter()
             .copied()
             .find(|effort| effort.as_str() == s)
-            .ok_or_else(|| format!("Unknown reasoning effort: '{s}'"))
+            .ok_or_else(|| UnknownReasoningEffort(s.to_owned()))
     }
 }
