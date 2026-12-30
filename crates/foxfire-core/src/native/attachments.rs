@@ -102,7 +102,7 @@ pub fn prepare_client_attachment(file: &PromptAttachment) -> Result<PreparedAtta
 pub fn build_attachments(attachments: &[PromptAttachment], access: WorkspaceAccess) -> AttachmentOutcome {
     let mut outcome = AttachmentOutcome::default();
     for attachment in attachments {
-        if let Some(link) = attachment.link(access) {
+        if let Some(link) = agent_file_link(attachment, access) {
             outcome.blocks.push(link);
             continue;
         }
@@ -202,4 +202,13 @@ pub fn text_resource(text: String, uri: String, mime_type: impl Into<String>) ->
     acp::ContentBlock::Resource(acp::EmbeddedResource::new(acp::EmbeddedResourceResource::TextResourceContents(
         content,
     )))
+}
+
+/// Names a file that only the agent can read.
+fn agent_file_link(file: &PromptAttachment, access: WorkspaceAccess) -> Option<acp::ContentBlock> {
+    (access == WorkspaceAccess::Remote && file.origin == AttachmentOrigin::Agent).then(|| {
+        let mut url = Url::parse("file:///").expect("a valid base URL");
+        url.set_path(&file.path.to_string_lossy());
+        acp::ContentBlock::ResourceLink(acp::ResourceLink::new(file.display_name.clone(), url.to_string()))
+    })
 }

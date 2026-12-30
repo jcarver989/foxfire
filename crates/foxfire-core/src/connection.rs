@@ -2,8 +2,8 @@ use crate::runtime::SessionRuntime;
 use crate::session_core::SessionCoreConfig;
 use crate::session_model::{WorkspaceAccess, initial_workspace_status};
 use agent_client_protocol::v2::schema::{
-    AbsolutePath, AuthMethod, AuthMethodAgent, AuthMethodId, Implementation, ListSessionsRequest, LoginAuthRequest,
-    NewSessionRequest, NewSessionResponse, ReplayFrom, ReplayFromStart, ResumeSessionRequest, SessionId, SessionInfo,
+    AbsolutePath, AuthMethod, AuthMethodId, Implementation, ListSessionsRequest, LoginAuthRequest, NewSessionRequest,
+    NewSessionResponse, ReplayFrom, ReplayFromStart, ResumeSessionRequest, SessionId, SessionInfo,
 };
 use agent_client_protocol::{Client, ConnectTo, ErrorCode};
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpClientHandle, connect_acp_client, initialize_request};
@@ -28,14 +28,6 @@ pub enum ConnectionError {
     SignInRequired(Vec<AuthMethod>),
     #[error("{0}")]
     Acp(#[from] AcpClientError),
-}
-
-/// Sign-in methods the agent can complete without a separate terminal.
-pub fn agent_sign_in_methods(methods: &[AuthMethod]) -> impl Iterator<Item = &AuthMethodAgent> {
-    methods.iter().filter_map(|method| match method {
-        AuthMethod::Agent(method) => Some(method),
-        _ => None,
-    })
 }
 
 impl Connection {

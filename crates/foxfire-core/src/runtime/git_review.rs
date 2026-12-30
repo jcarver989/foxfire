@@ -1,31 +1,24 @@
-#[cfg(not(target_arch = "wasm32"))]
-use super::Task;
-#[cfg(not(target_arch = "wasm32"))]
-use super::host;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::command::RequestId;
-use crate::command::{CommandResult, GitReviewCommand, Reply, ReviewSource, failed_review};
-#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
-use crate::testing::FakeGit;
-use clankerdiff_client::ClientError;
-#[cfg(not(target_arch = "wasm32"))]
-use clankerdiff_client::{ClientSubscription, ConnectionHeader, DiffClient, DiffReviewEvent};
-#[cfg(not(target_arch = "wasm32"))]
+use crate::command::{Reply, RequestId};
+use crate::session_core::ViewInput;
+#[cfg(feature = "testing")]
+use crate::testing::{FakeGit, ReviewTransport};
+use clankerdiff_client::transport::StreamTransport;
+use clankerdiff_client::{
+    ClientError, ClientOptions, ClientSubscription, ConnectionHeader, DiffClient, DiffReviewEvent,
+};
 use foxfire_remote::Invocation;
-#[cfg(not(target_arch = "wasm32"))]
-use futures::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
-use std::future::pending;
-#[cfg(not(target_arch = "wasm32"))]
-use tokio::process::Child;
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
+use std::process::Stdio;
+use tokio::process::{Child, Command};
 
 /// A host-configured review source that takes precedence over the session's default.
 #[derive(Debug, Clone)]
 pub enum ReviewOverride {
-    #[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+    #[cfg(feature = "testing")]
     InMemory(FakeGit),
-    #[cfg(not(target_arch = "wasm32"))]
     Stdio(Invocation),
-    #[cfg(not(target_arch = "wasm32"))]
     WebSocket {
         url: String,
         headers: Vec<ConnectionHeader>,
@@ -33,123 +26,85 @@ pub enum ReviewOverride {
     Unavailable(String),
 }
 
-/// A host-configured review endpoint. Never opens a workspace from a client path.
-#[derive(Default)]
-pub struct ReviewProvider {
-    pub(super) source: Option<ReviewOverride>,
-    connection: Connection,
-}
-
-#[derive(Default)]
-enum Connection {
-    #[default]
-    Closed,
-    #[cfg(not(target_arch = "wasm32"))]
-    Opening(BoxFuture<'static, Result<ReviewConnection, ClientError>>),
-    #[cfg(not(target_arch = "wasm32"))]
-    Open(Box<ReviewConnection>),
-}
-
-impl ReviewProvider {
-    pub(super) fn close(&mut self) {
-        self.connection = Connection::Closed;
-    }
-
-    /// Start a configured endpoint independently of any ACP agent.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn open(source: ReviewOverride) -> Self {
-        Self { source: None, connection: Connection::Opening(Box::pin(host::open_review(source))) }
-    }
-
-    /// Route a review command, returning an immediate reply if one is available.
-    pub fn dispatch(&mut self, command: GitReviewCommand) -> Option<CommandResult> {
-        match command {
-            GitReviewCommand::Close => self.close(),
-            GitReviewCommand::Open(source) => {
-                self.close();
-                match (self.source.clone(), source) {
-                    (Some(ReviewOverride::Unavailable(reason)), _) | (None, ReviewSource::Unavailable(reason)) => {
-                        return Some(failed(ClientError::Transport(reason)));
-                    }
-                    (None, ReviewSource::Local(_)) => {
-                        return Some(failed(ClientError::Transport("local reviews require a workspace".into())));
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    (Some(source), _) => self.connection = Connection::Opening(Box::pin(host::open_review(source))),
-                }
-            }
-            GitReviewCommand::Event(origin, event) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Connection::Open(connection) = &mut self.connection {
-                    return connection.dispatch(origin, event);
-                }
-                return Some(CommandResult::Reply(origin, Reply::disconnected_review(event)));
-            }
-        }
-        None
-    }
-
-    /// Wait for the next publication or asynchronous command reply.
-    pub async fn next(&mut self) -> CommandResult {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Connection::Opening(opening) = &mut self.connection {
-                match opening.await {
-                    Ok(connection) => self.connection = Connection::Open(Box::new(connection)),
-                    Err(error) => {
-                        self.close();
-                        return failed(error);
-                    }
-                }
-            }
-            if let Connection::Open(connection) = &mut self.connection {
-                tokio::select! {
-                    Some(reply) = connection.requests.next() => return reply,
-                    state = connection.subscription.changed() => match state {
-                        Ok(state) => return CommandResult::GitReview(state),
-                        Err(_) => self.close(),
-                    }
-                }
-            }
-        }
-        pending().await
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) struct ReviewConnection {
+/// An open review served by a host-configured endpoint, independently of any ACP agent.
+pub struct ReviewConnection {
     client: DiffClient,
     subscription: ClientSubscription,
-    requests: FuturesUnordered<Task>,
+    requests: FuturesUnordered<BoxFuture<'static, ViewInput>>,
     _child: Option<Child>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl ReviewConnection {
-    pub(super) fn new(client: DiffClient, child: Option<Child>) -> Self {
+    pub async fn open(source: ReviewOverride) -> Result<Self, ClientError> {
+        match source {
+            #[cfg(feature = "testing")]
+            ReviewOverride::InMemory(git) => {
+                let client = DiffClient::from_messages(ReviewTransport::new(git), ClientOptions::default()).await?;
+                Ok(Self::new(client, None))
+            }
+            ReviewOverride::Stdio(invocation) => Self::launch(invocation).await,
+            ReviewOverride::WebSocket { url, headers } => {
+                let client = DiffClient::connect_with_headers(&url, ClientOptions::default(), headers).await?;
+                Ok(Self::new(client, None))
+            }
+            ReviewOverride::Unavailable(reason) => Err(ClientError::Transport(reason)),
+        }
+    }
+
+    async fn launch(Invocation { program, args, dir, env }: Invocation) -> Result<Self, ClientError> {
+        let mut child = Command::new(&program)
+            .args(&args)
+            .envs(&env)
+            .current_dir(&dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| ClientError::Transport(format!("failed to start `{program}`: {error}")))?;
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            unreachable!("both pipes were requested at spawn");
+        };
+        let client = DiffClient::from_messages(StreamTransport::new(stdout, stdin), ClientOptions::default())
+            .await
+            .map_err(|error| match error {
+                ClientError::Disconnected => {
+                    ClientError::Transport(format!("`{program}` exited before serving a diff"))
+                }
+                error => error,
+            })?;
+        Ok(Self::new(client, Some(child)))
+    }
+
+    fn new(client: DiffClient, child: Option<Child>) -> Self {
         Self { subscription: client.subscribe(), client, requests: FuturesUnordered::new(), _child: child }
     }
 
-    fn dispatch(&mut self, origin: Option<RequestId>, event: DiffReviewEvent) -> Option<CommandResult> {
+    /// Route a review event, returning an immediate reply if one is available.
+    pub fn dispatch(&mut self, origin: Option<RequestId>, event: DiffReviewEvent) -> Option<ViewInput> {
         if let DiffReviewEvent::Lookup(lookup) = event {
             let client = self.client.clone();
             self.requests.push(Box::pin(async move {
-                CommandResult::Reply(origin, Reply::GitReviewLookup(client.lookup(lookup).await))
+                ViewInput::Reply(origin, Reply::GitReviewLookup(client.lookup(lookup).await))
             }));
             return None;
         }
         match self.client.dispatch(event) {
             Ok(Some(reply)) => self.requests.push(Box::pin(async move {
                 let result = reply.await.unwrap_or(Err(ClientError::Disconnected));
-                CommandResult::Reply(origin, Reply::GitReviewAction(result))
+                ViewInput::Reply(origin, Reply::GitReviewAction(result))
             })),
             Ok(None) => (),
-            Err(error) => return Some(CommandResult::Reply(origin, Reply::GitReviewAction(Err(error)))),
+            Err(error) => return Some(ViewInput::Reply(origin, Reply::GitReviewAction(Err(error)))),
         }
         None
     }
-}
 
-fn failed(error: ClientError) -> CommandResult {
-    CommandResult::GitReview(failed_review(error))
+    /// The next publication or asynchronous reply, or `None` once the endpoint is gone.
+    pub async fn next(&mut self) -> Option<ViewInput> {
+        tokio::select! {
+            Some(reply) = self.requests.next() => Some(reply),
+            state = self.subscription.changed() => state.ok().map(ViewInput::GitReview),
+        }
+    }
 }

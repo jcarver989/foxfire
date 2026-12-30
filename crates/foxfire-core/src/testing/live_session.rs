@@ -1,8 +1,6 @@
-use super::FakeGit;
 use crate::connection::{Connection, ConnectionError};
 pub use crate::runtime::LiveSession;
-use crate::runtime::ReviewOverride;
-use crate::session_core::SessionCore;
+use crate::session_core::AgentSession;
 use agent_client_protocol::v2::schema::{Implementation, SessionId};
 use foxfire_acp::testing::FakeAgent;
 use std::future::Future;
@@ -21,13 +19,7 @@ impl LiveSession {
         }
     }
 
-    pub async fn reviewing(git: FakeGit) -> Result<Self, ConnectionError> {
-        let mut live = Self::connect(FakeAgent::new("reviewing"), git.root(), None).await?;
-        live.runtime.set_review_override(Some(ReviewOverride::InMemory(git)));
-        Ok(live)
-    }
-
-    pub async fn run_until(&mut self, done: impl Fn(&SessionCore) -> bool) {
+    pub async fn run_until(&mut self, done: impl Fn(&AgentSession) -> bool) {
         loop {
             self.dispatch();
             if done(&self.core) {

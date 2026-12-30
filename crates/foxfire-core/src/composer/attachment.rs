@@ -1,8 +1,6 @@
-use crate::session_model::WorkspaceAccess;
 use agent_client_protocol::v2::schema as acp;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use url::Url;
 
 /// Maximum byte length of an individual text attachment.
 pub const MAX_EMBED_TEXT_BYTES: usize = 1024 * 1024;
@@ -54,15 +52,6 @@ impl PromptAttachment {
 
     pub fn in_workspace(path: PathBuf, root: &Path) -> Self {
         Self { origin: AttachmentOrigin::Agent, ..Self::new(path, root) }
-    }
-
-    /// Names a file that only the agent can read.
-    pub(crate) fn link(&self, access: WorkspaceAccess) -> Option<acp::ContentBlock> {
-        (access == WorkspaceAccess::Remote && self.origin == AttachmentOrigin::Agent).then(|| {
-            let mut url = Url::parse("file:///").expect("a valid base URL");
-            url.set_path(&self.path.to_string_lossy());
-            acp::ContentBlock::ResourceLink(acp::ResourceLink::new(self.display_name.clone(), url.to_string()))
-        })
     }
 }
 
