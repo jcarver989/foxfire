@@ -108,7 +108,7 @@ impl Workspace {
             (ThreadTab::Review, _) => below(header, untrack(|| self.review.view())),
         });
         view! {
-            <div test_id="conversation-surface" relative size_full min_h=0.0 anchor={self.chat.stage()}>
+            <div test_id="conversation-surface" relative size_full min_h=0.0 anchor={self.chat.stage}>
                 {content}
                 {self.review_pill()}
                 <show when={move || fresh.get()}>{fire(&self.chat, reveal)}</show>

@@ -1,5 +1,5 @@
 use super::tools::ToolPreviews;
-use crate::chat::status::Doing;
+use crate::ui::ActivityState;
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::conversation::{ConversationContent, ConversationItem, ToolCall, ToolStatus};
 use std::collections::HashSet;
@@ -30,7 +30,7 @@ pub(crate) struct Work {
     pub(super) removed: usize,
     /// Calls that failed, except commands that went on to succeed.
     pub(super) failed: usize,
-    pub(super) doing: Option<Doing>,
+    pub(super) doing: Option<ActivityState>,
 }
 
 pub(crate) fn groups(items: &[ConversationItem]) -> Vec<Group> {
@@ -53,7 +53,12 @@ impl Group {
     }
 
     /// Sums up the group, whose turn is still going if the agent is `doing` something after it.
-    pub(super) fn sum_up(&self, items: &[ConversationItem], doing: Option<Doing>, previews: &mut ToolPreviews) -> Work {
+    pub(super) fn sum_up(
+        &self,
+        items: &[ConversationItem],
+        doing: Option<ActivityState>,
+        previews: &mut ToolPreviews,
+    ) -> Work {
         let calls: Vec<(&ConversationItem, &ToolCall)> = self
             .work
             .iter()
@@ -71,7 +76,7 @@ impl Group {
         let latest =
             !items.iter().skip(self.span.end).any(|item| matches!(item.content(), ConversationContent::User(_)));
         let running = calls.iter().any(|(_, tool)| tool.is_running());
-        let doing = doing.filter(|_| latest).or_else(|| running.then_some(Doing::Working));
+        let doing = doing.filter(|_| latest).or_else(|| running.then_some(ActivityState::Working));
         let mut changed: Vec<&Path> = Vec::new();
         for path in calls.iter().flat_map(|(_, tool)| tool.changed_paths()) {
             if !changed.contains(&path) {

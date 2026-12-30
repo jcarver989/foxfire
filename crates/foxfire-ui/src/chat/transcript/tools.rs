@@ -1,6 +1,5 @@
 use super::code::highlights;
 use super::groups::Work;
-use crate::chat::status::Doing;
 use crate::ui::tokens::{HAIRLINE, ICON_SIZE_SMALL, ROW_HEIGHT, Space, TREE_INDENT};
 use crate::ui::{
     ActivityState, ButtonVariant, ControlSize, FontRole, Hint, Icon, IconName, Theme, UiStyles, activity, button,
@@ -109,7 +108,7 @@ pub(crate) fn turn_line(
         })
     };
     let tint = move || match doing.get() {
-        Some(Doing::Waiting) => theme.get().warning,
+        Some(ActivityState::Waiting) => theme.get().warning,
         _ => theme.get().info,
     };
     let hanging = switch(
@@ -118,7 +117,7 @@ pub(crate) fn turn_line(
             if !live {
                 return chevron().into_any();
             }
-            activity(ICON_SIZE_SMALL, tint, move || doing.get().unwrap_or(Doing::Working).state())
+            activity(ICON_SIZE_SMALL, tint, move || doing.get().unwrap_or(ActivityState::Working))
                 .test_id(format!("turn-activity-{row}"))
                 .into_any()
         },
@@ -137,8 +136,8 @@ pub(crate) fn turn_line(
 
 fn line_content(row: usize, work: &Work, review: ReadSignal<ReviewTheme>) -> Div {
     if let Some(doing) = work.doing {
-        let doing = if doing == Doing::Waiting { doing } else { Doing::Working };
-        let says = doing.describe().0;
+        let doing = if doing == ActivityState::Waiting { doing } else { ActivityState::Working };
+        let says = doing.label();
         return view! { <div test_id={format!("turn-doing-{row}")} flex_none><text primary no_wrap>{says}</text></div> };
     }
     let outcome = view! {

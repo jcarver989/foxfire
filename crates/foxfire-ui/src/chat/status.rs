@@ -6,8 +6,8 @@ use crate::ui::{ActivityMotion, ActivityState, Hint, Icon, IconName, Theme, UiSt
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::conversation::{Activity, Conversation, ConversationContent, ToolStatus, is_plan_entry_finished};
 use rouge::core::{
-    Cursor, Div, Ease, Ground, Ink, Keyframes, Placement, Pose, Styled, View, anchor, div, dynamic, show, switch, text,
-    view, window_focused,
+    Cursor, Div, Ease, Ground, Ink, Keyframes, Placement, Pose, Styled, View, anchor, div, dynamic, each, show, switch,
+    text, view, window_focused,
 };
 use rouge::reactive::{Memo, Scope, Signal, effect, memo, signal, sleep, stored, untrack};
 use rouge::widgets::popover;
@@ -25,15 +25,6 @@ pub struct StatusLine {
     scope: Scope,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Doing {
-    Compacting,
-    Thinking,
-    Writing,
-    Waiting,
-    Working,
-}
-
 impl StatusLine {
     pub fn new(thread: Thread) -> Self {
         let status = Self {
@@ -44,7 +35,7 @@ impl StatusLine {
             plan_open: signal(false),
             scope: Scope::new(),
         };
-        let running = memo(move || Doing::now(thread).is_some());
+        let running = memo(move || doing(thread).is_some());
         effect(move || {
             let running = running.get();
             untrack(|| status.sync(running));
@@ -83,13 +74,13 @@ impl StatusLine {
         let usage = memo(move || thread.with_core(|core| core.conversation().context_usage().cloned()).flatten());
         let doing = memo(move || {
             self.running_since.get()?;
-            Doing::now(thread)
+            doing(thread)
         });
         let activity = memo(move || doing.get().is_some() || self.last_turn.get().is_some());
         let planned = memo(move || plan.with(Option::is_some));
         let timing = memo(move || self.running_since.with(Option::is_some));
         let metered = memo(move || usage.with(Option::is_some));
-        let working = memo(move || doing.get().is_some_and(|doing| doing != Doing::Waiting));
+        let working = memo(move || doing.get().is_some_and(|doing| doing != ActivityState::Waiting));
         let reporting = memo(move || activity.get() || planned.get() || metered.get());
         view! {
             <show when={move || reporting.get()}>
@@ -104,7 +95,7 @@ impl StatusLine {
         }
     }
 
-    fn activity(self, doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>) -> impl View {
+    fn activity(self, doing: Memo<Option<ActivityState>>, plan: Memo<Option<Vec<acp::PlanEntry>>>) -> impl View {
         let theme = Theme::current();
         let motion = ActivityMotion::current();
         let details = signal(false);
@@ -113,7 +104,7 @@ impl StatusLine {
             restoring_focus.set(true);
             details.set(true);
         };
-        let label = move || doing.get().map_or_default(|doing| doing.label(plan.get().as_deref()));
+        let label = move || doing.get().map_or_default(|doing| label(doing, plan.get().as_deref()));
         let last_turn = memo(move || self.last_turn.get().filter(|_| doing.get().is_none()));
         let busy = move || doing.get().is_some();
         let mark = switch(
@@ -123,7 +114,7 @@ impl StatusLine {
                 if reduced { mark } else { mark.enter(UNSUMMONED, Pace::Enter).exit(UNSUMMONED, Pace::Exit) }
             },
         );
-        let detail = memo(move || activity_detail(self.thread, doing, plan));
+        let detail = memo(move || activity_details(self.thread, doing, plan));
         let trigger = view! {
             <div test_id="activity-details-trigger" min_h=ROW_HEIGHT px=Space::X2 flex items_center gap=Space::X2 rounded=Radius::Inner
                  on_activate=open_details
@@ -137,13 +128,13 @@ impl StatusLine {
                  }}>
                 {mark}
                 <dynamic>{
-                    let detail = detail.get();
+                    let detail: Vec<_> = detail.get().into_iter().map(|(_, text)| text).collect();
                     view! {
                         <div>
                             <show when=busy>
                                 <div test_id="status-label">
                                     <text truncate color={move || {
-                                        if doing.get() == Some(Doing::Waiting) { theme.get().warning } else { theme.get().text_secondary }
+                                        if doing.get() == Some(ActivityState::Waiting) { theme.get().warning } else { theme.get().text_secondary }
                                     }}>{label}</text>
                                 </div>
                             </show>
@@ -151,7 +142,7 @@ impl StatusLine {
                                 <div test_id="last-turn"><text muted truncate>{format!("Took {}", clock(took))}</text></div>
                             })}</dynamic>
                         </div>
-                    }.tooltip(detail)
+                    }.tooltip(detail.join("\n"))
                 }</dynamic>
             </div>
         };
@@ -159,17 +150,10 @@ impl StatusLine {
         popover(details, trigger, move || {
             view! {
                 <div test_id="activity-details" w=PLAN_PANEL_WIDTH p=Space::X3 flex col gap=Space::X2>
-                    <div test_id="activity-detail-state"><text label primary>{move || {
-                        doing.get().map_or("Turn ended", |doing| doing.describe().0)
-                    }}</text></div>
-                    <dynamic>{plan.get().and_then(|entries| {
-                        entries.into_iter().find(|entry| entry.status == acp::PlanEntryStatus::InProgress)
-                    }).map(|entry| view! {
-                        <div test_id="activity-detail-plan"><text body secondary>{format!("Working on: {}", entry.content)}</text></div>
-                    })}</dynamic>
-                    <dynamic>{current_tool(self.thread).map(|tool| view! {
-                        <div test_id="activity-detail-tool"><text body secondary>{tool}</text></div>
-                    })}</dynamic>
+                    <each items={move || detail.get()} key=Clone::clone let:detail>
+                        {let (part, text) = detail.get_untracked();
+                         detail_line(part, text)}
+                    </each>
                 </div>
             }
         })
@@ -202,59 +186,37 @@ impl StatusLine {
     }
 }
 
-impl Doing {
-    /// What the agent is doing about a prompt it has not answered yet.
-    pub(super) fn now(thread: Thread) -> Option<Self> {
-        match thread.status() {
-            ThreadStatus::NeedsInput => Some(Self::Waiting),
-            ThreadStatus::Running => {
-                Some(thread.with_core(|core| Self::of(core.conversation())).unwrap_or(Self::Working))
-            }
-            _ => None,
+/// What the agent is doing about a prompt it has not answered yet.
+pub(super) fn doing(thread: Thread) -> Option<ActivityState> {
+    match thread.status() {
+        ThreadStatus::NeedsInput => Some(ActivityState::Waiting),
+        ThreadStatus::Running => {
+            let activity = thread.with_core(|core| core.conversation().activity());
+            Some(match activity {
+                Some(Activity::Compacting) => ActivityState::Compacting,
+                Some(Activity::Thinking) => ActivityState::Thinking,
+                Some(Activity::Responding) => ActivityState::Writing,
+                Some(Activity::RequiresAction) => ActivityState::Waiting,
+                Some(Activity::Switching | Activity::Working | Activity::Idle) | None => ActivityState::Working,
+            })
         }
-    }
-
-    fn of(conversation: &Conversation) -> Self {
-        match conversation.activity() {
-            Activity::Compacting => Self::Compacting,
-            Activity::Thinking => Self::Thinking,
-            Activity::Responding => Self::Writing,
-            Activity::RequiresAction => Self::Waiting,
-            Activity::Switching | Activity::Working | Activity::Idle => Self::Working,
-        }
-    }
-
-    fn label(self, plan: Option<&[acp::PlanEntry]>) -> String {
-        let step =
-            plan.and_then(|entries| entries.iter().find(|entry| entry.status == acp::PlanEntryStatus::InProgress));
-        match (self, step) {
-            (Self::Waiting | Self::Compacting, _) | (_, None) => self.describe().0.to_owned(),
-            (_, Some(step)) => step.content.clone(),
-        }
-    }
-
-    pub(super) fn describe(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Compacting => ("Compacting the conversation", "activity-compacting"),
-            Self::Thinking => ("Thinking", "activity-thinking"),
-            Self::Writing => ("Writing", "activity-writing"),
-            Self::Waiting => ("Waiting for you", "activity-waiting"),
-            Self::Working => ("Working", "activity-working"),
-        }
-    }
-
-    pub(super) fn state(self) -> ActivityState {
-        match self {
-            Self::Waiting => ActivityState::Waiting,
-            Self::Thinking => ActivityState::Thinking,
-            Self::Compacting => ActivityState::Compacting,
-            Self::Working => ActivityState::Working,
-            Self::Writing => ActivityState::Writing,
-        }
+        _ => None,
     }
 }
 
-fn indicator(doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>) -> impl View {
+fn label(doing: ActivityState, plan: Option<&[acp::PlanEntry]>) -> String {
+    match plan.and_then(step) {
+        Some(step) if !matches!(doing, ActivityState::Waiting | ActivityState::Compacting) => step.content.clone(),
+        _ => doing.label().to_owned(),
+    }
+}
+
+/// The part of the plan the agent is working on.
+fn step(entries: &[acp::PlanEntry]) -> Option<&acp::PlanEntry> {
+    entries.iter().find(|entry| entry.status == acp::PlanEntryStatus::InProgress)
+}
+
+fn indicator(doing: Memo<Option<ActivityState>>, plan: Memo<Option<Vec<acp::PlanEntry>>>) -> impl View {
     let theme = Theme::current();
     let motion = ActivityMotion::current();
     let focused = window_focused();
@@ -287,7 +249,7 @@ fn indicator(doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>
         let allowed = !motion.reduced()
             && focused.get()
             && !frame.paint_region().bounds.is_empty()
-            && doing.get().is_some_and(|doing| doing != Doing::Waiting);
+            && doing.get().is_some_and(|doing| doing != ActivityState::Waiting);
         let generation = if !allowed {
             None
         } else if fresh {
@@ -320,13 +282,13 @@ fn indicator(doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>
             })
         },
     );
-    let tint = move || if doing.get() == Some(Doing::Waiting) { theme.get().warning } else { theme.get().info };
+    let tint = move || if doing.get() == Some(ActivityState::Waiting) { theme.get().warning } else { theme.get().info };
     view! {
         <div test_id="activity" flex_none relative size=ICON_SIZE_SMALL flex items_center justify_center anchor=frame>
-            {activity(ICON_SIZE_SMALL, tint, move || doing.get().unwrap_or(Doing::Waiting).state())}
+            {activity(ICON_SIZE_SMALL, tint, move || doing.get().unwrap_or(ActivityState::Waiting))}
             {cue}
             <dynamic>{doing.get().map(|doing| view! {
-                <div test_id={doing.describe().1} absolute top=0.0 left=0.0 size_full pass_through/>
+                <div test_id={format!("activity-{}", format!("{doing:?}").to_lowercase())} absolute top=0.0 left=0.0 size_full pass_through/>
             })}</dynamic>
         </div>
     }
@@ -345,20 +307,27 @@ fn current_tool(thread: Thread) -> Option<String> {
         .flatten()
 }
 
-fn activity_detail(thread: Thread, doing: Memo<Option<Doing>>, plan: Memo<Option<Vec<acp::PlanEntry>>>) -> String {
-    let mut detail = doing.get().map_or("Turn ended", |doing| doing.describe().0).to_owned();
-    if let Some(step) = plan
-        .get()
-        .and_then(|entries| entries.into_iter().find(|entry| entry.status == acp::PlanEntryStatus::InProgress))
-    {
-        detail.push_str("\nWorking on: ");
-        detail.push_str(&step.content);
+/// The activity, then the step of the plan and the tool it is on, with what each is called in the popover.
+fn activity_details(
+    thread: Thread,
+    doing: Memo<Option<ActivityState>>,
+    plan: Memo<Option<Vec<acp::PlanEntry>>>,
+) -> Vec<(&'static str, String)> {
+    let state = doing.get().map_or("Turn ended", ActivityState::label).to_owned();
+    let step = plan.with(|plan| Some(format!("Working on: {}", step(plan.as_deref()?)?.content)));
+    [("state", Some(state)), ("plan", step), ("tool", current_tool(thread))]
+        .into_iter()
+        .filter_map(|(part, text)| Some((part, text?)))
+        .collect()
+}
+
+fn detail_line(part: &str, detail: String) -> Div {
+    let line = div().test_id(format!("activity-detail-{part}"));
+    if part == "state" {
+        line.child(text(detail).label().primary())
+    } else {
+        line.child(text(detail).body().secondary())
     }
-    if let Some(tool) = current_tool(thread) {
-        detail.push('\n');
-        detail.push_str(&tool);
-    }
-    detail
 }
 
 fn plan_entries(entries: &[acp::PlanEntry]) -> Div {

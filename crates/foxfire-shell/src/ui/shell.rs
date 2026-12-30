@@ -67,7 +67,7 @@ impl ThreadShell {
     }
 
     /// Keeps the sidebar toggle in reach while a thread has no conversation header.
-    pub fn placeholder(self, content: impl View) -> impl View {
+    fn placeholder(self, content: impl View) -> impl View {
         view! {
             <div size_full flex col>
                 <show when={move || self.collapsed.get()}>
@@ -232,6 +232,7 @@ pub fn thread_status_icon(row: &str, status: ThreadStatus) -> AnyView {
     hint(id.clone(), label, tagged(format!("{id}-{shape}"), mark))
 }
 
-fn tagged(id: String, child: impl View) -> AnyView {
+/// Names something that has no test id of its own.
+pub fn tagged(id: String, child: impl View) -> AnyView {
     div().test_id(id).flex().child(child).into_any()
 }

@@ -1,5 +1,4 @@
-use super::tokens::{Pace, Radius};
-use rouge::core::{Anchor, AnyView, Div, Fill, IntoProp, Prop, Styled, View, anchor, div, view, window_focused};
+use rouge::core::{Anchor, AnyView, Div, Fill, IntoProp, Prop, Styled, View, div, view, window_focused};
 use rouge::reactive::{Memo, Signal, expect_context, memo, provide_context, signal, stored, use_context};
 use std::rc::Rc;
 
@@ -33,10 +32,7 @@ pub struct Activity {
 pub fn activity<T>(size: f32, tint: impl IntoProp<Fill, T>, state: impl Fn() -> ActivityState + 'static) -> Div {
     let tint = stored(tint.into_prop());
     let activity = Activity { size, tint: Rc::new(move || tint.with(Prop::get)), state: memo(state) };
-    let mark = match use_context::<ActivityMark>() {
-        Some(ActivityMark(draw)) => draw(activity),
-        None => dot(activity),
-    };
+    let mark = use_context::<ActivityMark>().map(|ActivityMark(draw)| draw(activity));
     view! { <div flex_none relative size=size pass_through>{mark}</div> }
 }
 
@@ -92,20 +88,3 @@ impl ActivityMark {
         provide_context(Self(Rc::new(move |activity| mark(activity).into_any())));
     }
 }
-
-/// What a host without a mark shows.
-fn dot(activity: Activity) -> AnyView {
-    let Activity { size, tint, state } = activity;
-    let frame = anchor();
-    let allowed = may_animate(frame);
-    let active = memo(move || allowed.get() && state.get() != ActivityState::Waiting);
-    let lit = move || if active.get() { 1.0 } else { STILL };
-    view! {
-        <div size_full flex items_center justify_center anchor=frame>
-            <div size={size / 2.0} rounded=Radius::Full bg={move || tint()} opacity=lit transition=Pace::Move/>
-        </div>
-    }
-    .into_any()
-}
-
-const STILL: f32 = 0.6;

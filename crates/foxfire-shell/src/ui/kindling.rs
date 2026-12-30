@@ -1,5 +1,5 @@
 use foxfire_ui::ui::tokens::Radius;
-use foxfire_ui::ui::{ActivityMotion, Theme};
+use foxfire_ui::ui::{ActivityMotion, Theme, may_animate};
 use rouge::core::{
     Div, Ease, Ground, Inputs, Motion, Rect, ShaderEffect, Styled, Tween, anchor, div, switch, window_focused,
 };
@@ -16,11 +16,9 @@ pub fn kindling(composer: impl Fn() -> Rect + 'static, reveal: Motion) -> Div {
     let composer = memo(composer);
     let theme = Theme::current();
     let frame = anchor();
-    let focused = window_focused();
-    let motion = use_context::<ActivityMotion>();
-    let reduced = move || motion.is_some_and(ActivityMotion::reduced);
-    let animated = memo(move || focused.get() && !reduced() && !frame.paint_region().bounds.is_empty());
-    let veiled = focused.get_untracked() && !untrack(reduced);
+    let animated = may_animate(frame);
+    let reduced = use_context::<ActivityMotion>().is_some_and(|motion| untrack(|| motion.reduced()));
+    let veiled = window_focused().get_untracked() && !reduced;
     reveal.set(if veiled { HIDDEN } else { 1.0 });
     let started = signal(false);
     let kindled = signal(false);
@@ -46,7 +44,11 @@ pub fn kindling(composer: impl Fn() -> Rect + 'static, reveal: Motion) -> Div {
         move || animated.get(),
         move |animated| {
             let art = div().size_full().pass_through().bg(Ground::Canvas);
-            if animated { art.effect(move || Burning(fire(true))) } else { art.effect(move || Still(fire(false))) }
+            if animated {
+                art.effect(move || Burning::<true>(fire(true)))
+            } else {
+                art.effect(move || Burning::<false>(fire(false)))
+            }
         },
     ))
 }
@@ -60,24 +62,12 @@ struct Fire {
 }
 
 #[derive(Clone, Copy)]
-struct Burning(Fire);
+struct Burning<const CLOCKED: bool>(Fire);
 
-#[derive(Clone, Copy)]
-struct Still(Fire);
-
-impl ShaderEffect for Burning {
+impl<const CLOCKED: bool> ShaderEffect for Burning<CLOCKED> {
     const WGSL: &'static str = include_str!("kindling.wgsl");
     const INPUTS: Inputs = Inputs::CONTENT;
-    const CLOCK: Option<usize> = Some(0);
-
-    fn uniforms(&self, values: &mut [f32; 16]) {
-        self.0.uniforms(values);
-    }
-}
-
-impl ShaderEffect for Still {
-    const WGSL: &'static str = include_str!("kindling.wgsl");
-    const INPUTS: Inputs = Inputs::CONTENT;
+    const CLOCK: Option<usize> = if CLOCKED { Some(0) } else { None };
 
     fn uniforms(&self, values: &mut [f32; 16]) {
         self.0.uniforms(values);

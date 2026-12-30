@@ -3,12 +3,12 @@ use crate::chat::attachment::{Attachment, chip, chip_icon, thumbnail};
 use crate::thread::{Thread, ThreadStatus};
 use crate::ui::tokens::{Pace, Space};
 use crate::ui::{
-    ButtonVariant, IconName, Material, MaterialExt, NoticeTone, UiStyles, Wording, backdrop, button, disclosure,
-    icon_button, notification,
+    ButtonVariant, IconName, Material, MaterialExt, NoticeTone, UiStyles, backdrop, button, disclosure, icon_button,
+    notification,
 };
 use agent_client_protocol::v2::schema::AuthMethodAgent;
 use clankerdiff_rouge::{ReviewHandle, diff_view};
-use foxfire_core::connection::agent_sign_in_methods;
+use foxfire_core::session_model::agent_sign_in_methods;
 use rouge::core::{
     AnyView, Cursor, Div, Fit, ImageSource, Ink, Styled, View, WindowHandle, div, dynamic, image, pct, px, text, view,
 };
@@ -124,7 +124,7 @@ pub(crate) fn error(index: usize, text: &str) -> AnyView {
 }
 
 pub fn reconnect_banner(thread: Thread, status: ThreadStatus) -> Option<Div> {
-    let problem = Wording::current().problem(status)?;
+    let problem = status.problem()?;
     let banner = notification(problem.to_owned(), NoticeTone::Warning, None)
         .material(Material::Foam)
         .p(Space::X2)
@@ -134,7 +134,6 @@ pub fn reconnect_banner(thread: Thread, status: ThreadStatus) -> Option<Div> {
 
 /// Reconnects the thread, or signs in to its agent when that is what it is waiting for.
 pub(crate) fn reconnect_button(thread: Thread) -> AnyView {
-    let reconnect = Wording::current().reconnect;
     dynamic(move || {
         let methods = match thread.error() {
             Some(ConnectFailure::AgentSignIn(methods)) => methods,
@@ -145,7 +144,7 @@ pub(crate) fn reconnect_button(thread: Thread) -> AnyView {
             return div().flex().row().flex_wrap().justify_center().gap(Space::X2).children(buttons).into_any();
         }
         view! {
-            <button test_id="transcript-reconnect" label=reconnect icon=IconName::RotateCw variant=ButtonVariant::Primary
+            <button test_id="transcript-reconnect" label="Reconnect" icon=IconName::RotateCw variant=ButtonVariant::Primary
                     on_click={move || thread.reconnect()}/>
         }
         .into_any()

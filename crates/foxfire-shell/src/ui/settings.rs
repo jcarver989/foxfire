@@ -1,12 +1,12 @@
-use clankerdiff_ui_core::{Appearance, AppearanceMode, ThemePreference};
+use clankerdiff_ui_core::{Appearance, AppearanceMode, ThemeChoice, ThemePreference};
 use foxfire_ui::ui::tokens::{Space, UNIT};
 use foxfire_ui::ui::{
     ActiveReviewTheme, ButtonVariant, IconButton, IconName, InterfaceSize, Material, ModalSize, ThemePickerEvent,
-    ThemeSet, UiStyles, button, icon_button, key_hints, modal, number_field, search_picker, segment, segmented_control,
-    theme_picker, toggle,
+    UiStyles, button, icon_button, key_hints, modal, number_field, search_picker, segment, segmented_control,
+    theme_picker, themes, toggle,
 };
 use rouge::core::{AnyView, Div, Placement, Styled, View, div, dynamic, input, pct, scroll, text, view};
-use rouge::reactive::{Callback, Memo, Signal, Stored, effect, memo, signal, stored, untrack};
+use rouge::reactive::{Callback, Memo, Signal, effect, memo, signal, untrack};
 use rouge::widgets::{Slotted, list_group, popover};
 
 /// A setting read from and committed to the host's state.
@@ -29,37 +29,26 @@ impl<T: 'static> SettingsField<T> {
     }
 }
 
-/// The user's choice among a host's themes.
-#[derive(Clone, Copy)]
-pub struct AppearanceField {
-    themes: Stored<ThemeSet>,
-    field: SettingsField<ThemePreference>,
-}
-
-impl AppearanceField {
-    pub fn new(themes: ThemeSet, field: SettingsField<ThemePreference>) -> Self {
-        Self { themes: stored(themes), field }
-    }
-
+impl SettingsField<ThemePreference> {
     fn commit(self, active: ActiveReviewTheme, change: impl FnOnce(&mut ThemePreference)) {
-        let current = self.field.value.get_untracked();
+        let current = self.value.get_untracked();
         let mut next = current.clone();
         change(&mut next);
-        self.themes.with(|themes| themes.apply(&next, active));
+        themes::apply(&next, active);
         if next != current {
-            self.field.set.call(next);
+            self.set.call(next);
         }
     }
 
     fn restore(self, active: ActiveReviewTheme) {
-        self.field.value.with_untracked(|value| self.themes.with(|themes| themes.apply(value, active)));
+        self.value.with_untracked(|value| themes::apply(value, active));
     }
 }
 
 /// The host's settings bindings. Absent capabilities have no row in Settings.
 #[derive(Clone, Copy)]
 pub struct SettingsModel {
-    pub appearance: AppearanceField,
+    pub appearance: SettingsField<ThemePreference>,
     pub reduced_motion: Option<SettingsField<bool>>,
     pub interface_size: Option<InterfaceSize>,
     pub edit_file: Option<Callback>,
@@ -199,8 +188,8 @@ fn edit_file(edit: Callback) -> AnyView {
     .into_any()
 }
 
-fn mode(field: AppearanceField, active: ActiveReviewTheme) -> AnyView {
-    let current = memo(move || field.field.value.with(|value| value.mode));
+fn mode(field: SettingsField<ThemePreference>, active: ActiveReviewTheme) -> AnyView {
+    let current = memo(move || field.value.with(|value| value.mode));
     let choices = [(AppearanceMode::System, "System"), (AppearanceMode::Light, "Light"), (AppearanceMode::Dark, "Dark")]
         .map(|(mode, label)| {
             view! {
@@ -212,14 +201,13 @@ fn mode(field: AppearanceField, active: ActiveReviewTheme) -> AnyView {
 }
 
 fn theme_choice(
-    field: AppearanceField,
+    field: SettingsField<ThemePreference>,
     active: ActiveReviewTheme,
     slot: Appearance,
     touch_picker: Option<Signal<Option<Appearance>>>,
 ) -> AnyView {
     let open = signal(false);
-    let name =
-        memo(move || field.field.value.with(|value| field.themes.with(|themes| themes.name(value.pair.id(slot)))));
+    let name = memo(move || field.value.with(|value| themes::name(value.pair.id(slot))));
     let trigger = view! {
         <button test_id={format!("{}-theme", key(slot))} label={move || name.get()} variant=ButtonVariant::Secondary
                 on_click={move || if let Some(touch_picker) = touch_picker {
@@ -242,17 +230,14 @@ fn theme_choice(
 }
 
 fn picker(
-    field: AppearanceField,
+    field: SettingsField<ThemePreference>,
     active: ActiveReviewTheme,
     slot: Appearance,
     touch: bool,
     close: impl Fn() + 'static,
 ) -> impl View {
-    let (current, choices) = field.themes.with(|themes| {
-        let current = field.field.value.with_untracked(|value| themes.theme(value, slot));
-        (current, themes.choices_for(slot))
-    });
-    let handle = theme_picker(&current, choices, move |event| match event {
+    let current = field.value.with_untracked(|value| themes::chosen(value, slot));
+    let handle = theme_picker(&current, ThemeChoice::catalog_for(slot), move |event| match event {
         ThemePickerEvent::Preview(theme) => {
             if !touch {
                 active.set(theme);

@@ -11,12 +11,15 @@ use std::rc::Rc;
 /// The parts of a conversation and what connects them, for a host to lay out. Each part is drawn at most once.
 #[derive(Clone, Copy)]
 pub struct ChatPane {
-    thread: Thread,
-    stage: Anchor,
-    dock: Anchor,
-    composer_bounds: Anchor,
+    pub thread: Thread,
+    /// Where the host draws the conversation, which it tracks the bounds of.
+    pub stage: Anchor,
+    /// Where the host draws whatever covers the end of the transcript, which it tracks the bounds of.
+    pub dock: Anchor,
+    /// Where the host draws the composer, which it tracks the bounds of.
+    pub composer_bounds: Anchor,
+    pub composer: Composer,
     transcript: Transcript,
-    composer: Composer,
     options: SessionOptions,
     status: StatusLine,
     elicitation: ElicitationCard,
@@ -46,25 +49,6 @@ impl ChatPane {
         }
     }
 
-    pub fn thread(self) -> Thread {
-        self.thread
-    }
-
-    /// Where the host draws the conversation, which it tracks the bounds of.
-    pub fn stage(self) -> Anchor {
-        self.stage
-    }
-
-    /// Where the host draws whatever covers the end of the transcript, which it tracks the bounds of.
-    pub fn dock(self) -> Anchor {
-        self.dock
-    }
-
-    /// Where the host draws the composer, which it tracks the bounds of.
-    pub fn composer_bounds(self) -> Anchor {
-        self.composer_bounds
-    }
-
     /// The columns the transcript reads in, for whatever lines up with it.
     pub fn reading(self) -> Memo<u16> {
         self.transcript.reading()
@@ -73,10 +57,6 @@ impl ChatPane {
     /// The width of the transcript's scrollbar.
     pub fn gutter(self) -> Memo<f32> {
         self.transcript.gutter()
-    }
-
-    pub fn composer(self) -> Composer {
-        self.composer
     }
 
     pub fn transcript(self) -> impl View {

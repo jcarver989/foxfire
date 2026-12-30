@@ -4,14 +4,14 @@ use crate::ui::kindling;
 use foxfire_ui::ChatPane;
 use foxfire_ui::thread::ThreadStatus;
 use foxfire_ui::ui::tokens::{BAR_HEIGHT, CONTROL_HEIGHT_LARGE, ICON_SIZE_SMALL, ROW_HEIGHT, Space, UNIT};
-use foxfire_ui::ui::{ActivityState, UiStyles, Wording, activity, column_grid, reading_cell, scroll_edge};
+use foxfire_ui::ui::{ActivityState, UiStyles, activity, column_grid, reading_cell, scroll_edge};
 use rouge::core::{Div, Ink, Motion, Rect, Styled, TextAlign, View, auto, div, input, px, show, text, view};
 use rouge::reactive::memo;
 
 /// The composer and what surrounds it, with optional host-specific controls. A fresh thread centers it under a
 /// heading.
 pub fn dock(pane: &ChatPane, reveal: Motion, actions: impl View, tray: impl View) -> Div {
-    let thread = pane.thread();
+    let thread = pane.thread;
     let fresh = memo(move || thread.is_fresh());
     let connecting = memo(move || fresh.get() && thread.status() == ThreadStatus::Connecting);
     let spacer = move || view! { <show when={move || fresh.get()}><div flex_1/></show> };
@@ -20,7 +20,7 @@ pub fn dock(pane: &ChatPane, reveal: Motion, actions: impl View, tray: impl View
     view! {
         <div absolute left=0.0 right={move || px(gutter.get())} bottom=0.0
              top={move || if fresh.get() { px(0.0) } else { auto() }}
-             pb=Space::X3 flex col pass_through anchor={pane.dock()}>
+             pb=Space::X3 flex col pass_through anchor={pane.dock}>
             <show when={move || !fresh.get()}>{scroll_edge(false, BAR_HEIGHT, BAR_HEIGHT)}</show>
             {spacer()}
             <column_grid flex_none pass_through>
@@ -32,7 +32,7 @@ pub fn dock(pane: &ChatPane, reveal: Motion, actions: impl View, tray: impl View
                     </show>
                     {pane.reconnect_banner()}
                     {pane.elicitation()}
-                    <div anchor={pane.composer_bounds()} opacity=reveal>{pane.composer().view()}</div>
+                    <div anchor={pane.composer_bounds} opacity=reveal>{pane.composer.view()}</div>
                     <div flex col opacity=reveal>
                         <div test_id="composer-bar" min_h=controls_height mt=Space::X1 px=Space::X1
                              flex flex_wrap items_center gap=Space::X1>
@@ -52,7 +52,7 @@ pub fn dock(pane: &ChatPane, reveal: Motion, actions: impl View, tray: impl View
 
 /// The fire a fresh thread kindles behind its composer.
 pub fn fire(pane: &ChatPane, reveal: Motion) -> Div {
-    let (stage, composer) = (pane.stage(), pane.composer_bounds());
+    let (stage, composer) = (pane.stage, pane.composer_bounds);
     kindling(
         move || {
             let (stage, composer) = (stage.bounds(), composer.bounds());
@@ -72,7 +72,7 @@ fn connecting_message() -> impl View {
     view! {
         <div test_id="new-thread-connecting" flex_none px=Space::X2 flex items_center gap=Space::X2>
             {activity(ICON_SIZE_SMALL, muted, || ActivityState::Connecting)}
-            <text body muted>{Wording::current().connecting}</text>
+            <text body muted>"Connecting…"</text>
         </div>
     }
 }

@@ -1,5 +1,5 @@
 use crate::thread::{Thread, ThreadEvent};
-use crate::ui::{ActiveReviewTheme, IconName, Wording, empty_state};
+use crate::ui::{ActiveReviewTheme, IconName, empty_state};
 use clankerdiff_core::{DiffReviewCommand, DiffReviewEvent, DiffSide, FilesMode, RepoPath, SourcePath, TargetLocation};
 use clankerdiff_rouge::{DiffClientView, DiffViewerOptions, ReviewHandle, ReviewOutput};
 use rouge::core::{Styled, View, WindowHandle, div, dynamic, view, window_handle};
@@ -78,12 +78,12 @@ impl Files {
     }
 
     pub fn view(self) -> impl View {
-        let (thread, wording) = (self.thread, Wording::current());
+        let thread = self.thread;
         let waiting = memo(move || {
             if thread.status().is_stopped() {
-                return (wording.files_stopped, wording.files_stopped_detail.to_owned());
+                return ("Agent not running", "Start the thread again to browse its files".to_owned());
             }
-            (wording.files_waiting, thread.listed_files().err().unwrap_or_default())
+            ("Waiting for the agent", thread.listed_files().err().unwrap_or_default())
         });
         let client = self.client;
         let shown = memo(move || client.with(Option::is_some));
