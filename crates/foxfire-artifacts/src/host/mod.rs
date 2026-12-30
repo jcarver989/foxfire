@@ -5,6 +5,8 @@ mod mcp;
 mod session;
 
 use crate::store::ArtifactStore;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::store::{StoreError, TmpDir};
 use agent_client_protocol::v2::ConnectionTo;
 use agent_client_protocol::v2::schema::{
     InitializeProxyRequest, InitializeProxyResponse, NewSessionRequest, NewSessionResponse, PromptRequest,
@@ -40,6 +42,14 @@ struct ArtifactProxy {
 impl<T: ConnectTo<Client>, U: ArtifactStore> ArtifactHost<T, U> {
     pub fn new(agent: T, store: U) -> Self {
         Self { agent, store }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: ConnectTo<Client>> ArtifactHost<T, TmpDir> {
+    /// Keep local agent artifacts in a private directory for the lifetime of this connection.
+    pub fn temporary(agent: T) -> Result<Self, StoreError> {
+        Ok(Self::new(agent, TmpDir::new()?))
     }
 }
 
