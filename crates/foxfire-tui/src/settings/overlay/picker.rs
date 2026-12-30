@@ -3,8 +3,9 @@ use crate::surfaces::input::UiOutput;
 use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use crate::view::wrap::truncate_to_width;
+use crossterm::event::Event;
 use foxfire_core::session_config_view::LocalConfigValue;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -32,10 +33,8 @@ impl SettingsPicker {
 
         Some(Self { config_id: entry.config_id.clone(), title: entry.title.clone(), current_value, values })
     }
-}
 
-impl SettingsPicker {
-    pub(crate) fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
+    pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
         match self.values.on_nav_event(event) {
             Nav::Activate | Nav::Clicked => {
                 let change =
@@ -47,9 +46,7 @@ impl SettingsPicker {
             Nav::Close | Nav::Moved | Nav::Unhandled => Vec::new(),
         }
     }
-}
 
-impl SettingsPicker {
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         let [header_area, list_area] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
         Paragraph::new(truncate_to_width(

@@ -1,14 +1,11 @@
-#[cfg(feature = "testing")]
-pub mod overlay;
-#[cfg(not(feature = "testing"))]
 pub(crate) mod overlay;
 mod settings_model;
 mod themes;
 
 use clankerdiff_ratatui::theme::ReviewTheme;
 pub(crate) use settings_model::SettingsModel;
-pub(crate) use themes::{builtin_review_theme_choices, review_theme_choices};
-pub use themes::{list_theme_files, load_theme_file};
+pub(crate) use themes::review_theme_choices;
+pub use themes::{ThemeFile, list_theme_files, load_theme_file};
 
 use foxfire_core::path::app_home;
 use foxfire_core::settings::SettingsFile;
@@ -259,109 +256,6 @@ fn load_or_create(file: &SettingsFile) -> UiSettings {
         Err(error) => {
             warn!("Failed to load settings: {error}");
             UiSettings::default()
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use StatusLineSegmentConfig::{Agent, Cwd, GitRef, Model, Text};
-    use serde_json::json;
-
-    #[test]
-    fn launcher_defaults_fill_only_missing_status_line_fields() {
-        let settings = UiSettings {
-            status_line: Some(StatusLineSettings {
-                separator: Some(" | ".to_string()),
-                left: None,
-                right: Some(Vec::new()),
-            }),
-            ..UiSettings::default()
-        };
-        let defaults = StatusLineSettings {
-            separator: Some(" · ".to_string()),
-            left: Some(vec![StatusLineSegmentConfig::GitRef]),
-            right: Some(vec![StatusLineSegmentConfig::Agent]),
-        };
-
-        assert_eq!(
-            settings.with_default_status_line(defaults).status_line,
-            Some(StatusLineSettings {
-                separator: Some(" | ".into()),
-                left: Some(vec![GitRef]),
-                right: Some(Vec::new()),
-            })
-        );
-    }
-
-    #[test]
-    fn tagged_and_shorthand_segments_preserve_other_settings() -> serde_json::Result<()> {
-        let tagged = json!({
-            "left": [{"type": "cwd"}, {"type": "gitRef"}],
-            "right": [{"type": "agent"}, {"type": "model", "maxWidth": 32}]
-        });
-        let mixed = json!({"left": ["cwd", "gitRef"], "right": ["agent", {"type": "model", "maxWidth": 32}]});
-        let expected = StatusLineSettings {
-            left: Some(vec![Cwd { max_width: None }, GitRef]),
-            right: Some(vec![Agent, Model { max_width: Some(32) }]),
-            ..Default::default()
-        };
-        for status_line in [&tagged, &mixed] {
-            let settings: UiSettings = serde_json::from_value(json!({
-                "contentPadding": 4,
-                "theme": {"source": "file", "file": "nord.json"},
-                "statusLine": status_line
-            }))?;
-            assert_eq!(settings.content_padding, Some(4));
-            assert_eq!(settings.theme, ThemeSettings::File { file: "nord.json".into() });
-            assert_eq!(settings.status_line.as_ref(), Some(&expected), "{status_line}");
-            assert_eq!(serde_json::to_value(settings.status_line)?, tagged);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn status_line_preserves_segment_options_and_omits_missing_fields() -> serde_json::Result<()> {
-        for (wire, expected) in [
-            (
-                json!({"left": [{"type": "cwd"}, {"type": "gitRef"}]}),
-                StatusLineSettings { left: Some(vec![Cwd { max_width: None }, GitRef]), ..Default::default() },
-            ),
-            (
-                json!({"right": [{"type": "cwd", "maxWidth": 30}]}),
-                StatusLineSettings { right: Some(vec![Cwd { max_width: Some(30) }]), ..Default::default() },
-            ),
-            (
-                json!({"left": [{"type": "text", "value": "hello", "style": "warning"}]}),
-                StatusLineSettings {
-                    left: Some(vec![Text { value: "hello".into(), style: Some(StatusLineStyle::Warning) }]),
-                    ..Default::default()
-                },
-            ),
-        ] {
-            let settings: UiSettings = serde_json::from_value(json!({"statusLine": wire}))?;
-            assert_eq!(settings.status_line, Some(expected), "{wire}");
-            assert_eq!(serde_json::to_value(settings.status_line)?, wire);
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn rejects_unknown_status_line_fields_and_invalid_styles() {
-        for (wire, expected) in [
-            (json!({"left": [{"type": "cwd"}], "unknownField": true}), &["unknown field"][..]),
-            (json!({"left": [{"type": "cwd", "maxWidth": 30, "foo": 42}]}), &["unknown field", "did not match"]),
-            (
-                json!({"left": [{"type": "text", "value": "hi", "style": "notARealStyle"}]}),
-                &["unknown variant", "did not match"],
-            ),
-        ] {
-            let Err(error) = serde_json::from_value::<UiSettings>(json!({"statusLine": wire})) else {
-                panic!("accepted {wire}");
-            };
-            let message = error.to_string();
-            assert!(expected.iter().any(|part| message.contains(part)), "{wire}: {message}");
         }
     }
 }

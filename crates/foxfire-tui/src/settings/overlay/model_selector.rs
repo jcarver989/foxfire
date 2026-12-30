@@ -3,11 +3,11 @@ use crate::surfaces::input::UiOutput;
 use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use crate::view::reasoning_bar::{reasoning_bar, reasoning_column_width, reasoning_label_width};
 use crate::view::selection::Direction;
 use crate::view::wrap::truncate_to_width;
-use crossterm::event::KeyCode;
+use crossterm::event::{Event, KeyCode};
 use foxfire_acp::ReasoningEffort;
 use foxfire_core::session_config_view::{LocalConfigSelect, LocalConfigValue};
 use ratatui::buffer::Buffer;
@@ -142,13 +142,11 @@ impl ModelSelector {
             .filter(|value| !value.meta.reasoning_levels.is_empty())
             .map(|value| value.meta.reasoning_levels.clone())
     }
-}
 
-impl ModelSelector {
     /// Enter toggles the focused model, and Tab cycles reasoning effort, so
     /// those never reach the shared picker navigation.
-    pub(crate) fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
-        if let UiEvent::Key(key) = event {
+    pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
+        if let Event::Key(key) = event {
             match key.code {
                 KeyCode::Tab => {
                     self.cycle_reasoning(Direction::Forward);
@@ -178,9 +176,7 @@ impl ModelSelector {
             Nav::Close | Nav::Activate | Nav::Unhandled => Vec::new(),
         }
     }
-}
 
-impl ModelSelector {
     /// Model changes are batched and committed when the pane closes, so
     /// toggling several models costs one round-trip instead of one each.
     fn pending_changes(&self) -> Vec<SettingsChange> {
@@ -216,9 +212,7 @@ impl ModelSelector {
         }
         changes
     }
-}
 
-impl ModelSelector {
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         let [header_area, list_area] =
             Layout::vertical([Constraint::Length(HEADER_ROWS), Constraint::Min(0)]).areas(area);
@@ -309,6 +303,27 @@ impl ModelSelector {
                 .render(Rect::new(area.x, area.y + 2, area.width, 1), buf);
         }
     }
+
+    pub(crate) fn take_changes(&mut self) -> Option<Vec<UiOutput>> {
+        let invalid = self.reasoning_effort == Some(ReasoningEffort::Disabled)
+            && self.items.entries().iter().filter_map(ModelSelectorRow::model).any(|value| {
+                self.selected_models.contains(&value.value)
+                    && !value.meta.reasoning_levels.contains(&ReasoningEffort::Disabled)
+            });
+        if invalid {
+            self.validation_error = Some("Cannot disable reasoning; choose Default or a supported level".to_string());
+            return None;
+        }
+        Some(self.pending_changes().into_iter().map(UiOutput::ConfigChange).collect())
+    }
+
+    pub(crate) fn footer(&self) -> Vec<KeyHint> {
+        vec![
+            ("Enter", "toggle".into()),
+            ("Tab", format!("effort: {}", ReasoningEffort::config_str(self.reasoning_effort)).into()),
+            ("Esc", "done".into()),
+        ]
+    }
 }
 
 fn build_rows(items: Vec<LocalConfigValue>) -> Vec<ModelSelectorRow> {
@@ -377,27 +392,4 @@ fn labeled(label: &str, value: &str, theme: &Theme) -> Line<'static> {
         Span::styled(format!(" {label}: "), theme.text_secondary),
         Span::styled(value.to_string(), theme.text_primary),
     ])
-}
-
-impl ModelSelector {
-    pub(crate) fn take_changes(&mut self) -> Option<Vec<UiOutput>> {
-        let invalid = self.reasoning_effort == Some(ReasoningEffort::Disabled)
-            && self.items.entries().iter().filter_map(ModelSelectorRow::model).any(|value| {
-                self.selected_models.contains(&value.value)
-                    && !value.meta.reasoning_levels.contains(&ReasoningEffort::Disabled)
-            });
-        if invalid {
-            self.validation_error = Some("Cannot disable reasoning; choose Default or a supported level".to_string());
-            return None;
-        }
-        Some(self.pending_changes().into_iter().map(UiOutput::ConfigChange).collect())
-    }
-
-    pub(crate) fn footer(&self) -> Vec<KeyHint> {
-        vec![
-            ("Enter", "toggle".into()),
-            ("Tab", format!("effort: {}", ReasoningEffort::config_str(self.reasoning_effort)).into()),
-            ("Esc", "done".into()),
-        ]
-    }
 }

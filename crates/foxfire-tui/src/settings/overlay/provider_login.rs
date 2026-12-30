@@ -3,8 +3,9 @@ use crate::surfaces::input::{UiOutput, one};
 use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use agent_client_protocol::v2::schema::{AuthMethod, AuthState, AuthStatusResponse};
+use crossterm::event::Event;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -32,12 +33,10 @@ pub(crate) enum ProviderLoginStatus {
 
 impl ProviderLoginPane {
     pub(super) fn new(entries: Vec<ProviderLoginEntry>) -> Self {
-        Self { entries: list_of(entries) }
+        Self { entries: FilterableList::new(entries, |entry| entry.name.clone()) }
     }
-}
 
-impl ProviderLoginPane {
-    pub(crate) fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
+    pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
         match self.entries.on_nav_event(event) {
             Nav::Activate | Nav::Clicked => one(self
                 .entries
@@ -47,9 +46,7 @@ impl ProviderLoginPane {
             Nav::Close | Nav::Moved | Nav::Unhandled => Vec::new(),
         }
     }
-}
 
-impl ProviderLoginPane {
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         let (view, selection) = self.entries.view(theme, |entry| {
             let (indicator, detail, style) = match entry.status {
@@ -66,21 +63,10 @@ impl ProviderLoginPane {
             .highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING);
         StatefulWidget::render(view, area, buf, selection);
     }
-}
-impl ProviderLoginPane {
-    pub(crate) fn refresh(&mut self, providers: &[ProviderLoginEntry]) {
-        let keep = self.entries.selected_entry().map(|entry| entry.method_id.clone());
-        self.entries = list_of(providers.to_vec());
-        if let Some(method_id) = keep
-            && let Some(index) = self.entries.entries().iter().position(|entry| entry.method_id == method_id)
-        {
-            self.entries.select_index(index);
-        }
-    }
-}
 
-fn list_of(entries: Vec<ProviderLoginEntry>) -> FilterableList<ProviderLoginEntry> {
-    FilterableList::new(entries, |entry| entry.name.clone())
+    pub(crate) fn refresh(&mut self, providers: &[ProviderLoginEntry]) {
+        self.entries.replace_entries(providers.to_vec(), |entry| entry.method_id.clone());
+    }
 }
 
 pub(crate) fn build_provider_login_entries(methods: &[AuthMethod]) -> Vec<ProviderLoginEntry> {

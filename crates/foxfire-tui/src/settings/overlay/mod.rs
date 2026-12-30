@@ -14,9 +14,9 @@ use crate::renderer::DrawContext;
 use crate::surfaces::input::{UiOutput, one};
 use crate::surfaces::modal::{ElicitationModal, frame::ModalFrame};
 use crate::theme::Theme;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use crate::view::widgets::key_hints;
-use crossterm::event::KeyCode;
+use crossterm::event::{Event, KeyCode};
 use foxfire_core::elicitation::ElicitationId;
 use foxfire_core::session_config_view::{LocalConfigOption, LocalConfigSelect, LocalConfigValue, LocalConfigView};
 use foxfire_core::session_model::{SessionModel, SessionSetting};
@@ -25,6 +25,7 @@ use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Clear, Paragraph, Widget};
 
+pub(crate) const THEME_CONFIG_ID: &str = "__theme";
 const MIN_WIDTH: u16 = 6;
 const MIN_HEIGHT: u16 = 3;
 
@@ -39,9 +40,6 @@ pub struct SettingsMenuEntry {
     pub config_id: String,
     pub title: String,
     pub select: LocalConfigSelect,
-    /// Client-side rather than part of the agent's schema, so it survives a
-    /// config-options push that replaces every agent-provided row.
-    pub local: bool,
 }
 
 /// A settings screen that is not a config option.
@@ -91,7 +89,7 @@ enum SettingsPane {
 }
 
 impl SettingsPane {
-    pub(crate) fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
+    pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
         match self {
             Self::ServerStatus(pane) => pane.on_ui_event(event),
             Self::ProviderLogin(pane) => pane.on_ui_event(event),
@@ -125,21 +123,25 @@ impl SettingsPane {
         }
     }
 }
+
 impl SettingsOverlay {
-    pub fn new(session: &SessionModel) -> Self {
-        let mut overlay = Self {
-            menu: SettingsMenu::from_config_options(session.config_options()),
+    /// `local` are the client's own options, listed above the agent's.
+    pub fn new(session: &SessionModel, local: Vec<SettingsMenuEntry>) -> Self {
+        let providers = build_provider_login_entries(session.auth_methods());
+        let mut panes = vec![PaneKind::McpServers];
+        if !providers.is_empty() {
+            panes.push(PaneKind::ProviderLogins);
+        }
+        Self {
+            menu: SettingsMenu::new(local, session.config_options(), panes),
             pane: None,
-            providers: build_provider_login_entries(session.auth_methods()),
+            providers,
             pending_elicitation: None,
-        };
-        overlay.sync_pane_rows();
-        overlay
+        }
     }
 
-    /// Adds the given rows, replacing any already shown for the same option.
-    pub fn upsert_local_entries(&mut self, entries: Vec<SettingsMenuEntry>) {
-        self.menu.upsert_local_entries(entries);
+    pub fn set_local_entries(&mut self, entries: Vec<SettingsMenuEntry>) {
+        self.menu.set_local_entries(entries);
     }
 
     pub fn on_setting_changed(&mut self, setting: SessionSetting, session: &SessionModel) {
@@ -162,7 +164,9 @@ impl SettingsOverlay {
         if let Some(entry) = self.providers.iter_mut().find(|entry| entry.method_id == method_id) {
             entry.status = status;
         }
-        self.refresh_providers();
+        if let Some(SettingsPane::ProviderLogin(pane)) = self.pane.as_mut() {
+            pane.refresh(&self.providers);
+        }
     }
 
     pub(crate) fn show_elicitation(&mut self, modal: ElicitationModal) {
@@ -181,7 +185,7 @@ impl SettingsOverlay {
         self.pending_elicitation.take_if(|pending| pending.id() == id);
     }
 
-    pub fn on_ui_event(&mut self, event: &UiEvent, session: &SessionModel) -> Vec<UiOutput> {
+    pub fn on_ui_event(&mut self, event: &Event, session: &SessionModel) -> Vec<UiOutput> {
         if let Some(pending) = self.pending_elicitation.as_mut() {
             return one(pending.on_ui_event(event));
         }
@@ -189,7 +193,7 @@ impl SettingsOverlay {
             return self.on_menu_event(event, session);
         };
         let outputs = match event {
-            UiEvent::Key(key) if key.code == KeyCode::Esc => pane.take_changes().map_or_default(|mut outputs| {
+            Event::Key(key) if key.code == KeyCode::Esc => pane.take_changes().map_or_default(|mut outputs| {
                 outputs.push(UiOutput::Close);
                 outputs
             }),
@@ -234,9 +238,7 @@ impl SettingsOverlay {
         };
         pending.render_inline(prompt, buf, theme)
     }
-}
 
-impl SettingsOverlay {
     /// Key hints for the current focus, shown in the overlay footer.
     fn footer_hints(&self) -> Vec<KeyHint> {
         if let Some(pending) = self.pending_elicitation.as_ref() {
@@ -245,17 +247,6 @@ impl SettingsOverlay {
         self.pane
             .as_ref()
             .map_or_else(|| vec![("Enter", "select".into()), ("Esc", "close".into())], SettingsPane::footer)
-    }
-
-    fn sync_pane_rows(&mut self) {
-        self.menu.show_pane_row(PaneKind::McpServers, true);
-        self.menu.show_pane_row(PaneKind::ProviderLogins, !self.providers.is_empty());
-    }
-
-    fn refresh_providers(&mut self) {
-        if let Some(SettingsPane::ProviderLogin(pane)) = self.pane.as_mut() {
-            pane.refresh(&self.providers);
-        }
     }
 
     fn render_content(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme, session: &SessionModel) {
@@ -287,8 +278,8 @@ impl SettingsOverlay {
 
     /// Handles an event the menu itself owns, because no pane or request is open
     /// above it.
-    fn on_menu_event(&mut self, event: &UiEvent, session: &SessionModel) -> Vec<UiOutput> {
-        match self.menu.selection.on_nav_event(event, self.menu.rows.len(), |_| true) {
+    fn on_menu_event(&mut self, event: &Event, session: &SessionModel) -> Vec<UiOutput> {
+        match self.menu.navigate(event) {
             Nav::Close => return vec![UiOutput::Close],
             Nav::Activate | Nav::Clicked => self.pane = self.open_selected_pane(session),
             Nav::Moved | Nav::Unhandled => {}
@@ -299,7 +290,7 @@ impl SettingsOverlay {
     fn open_selected_pane(&self, session: &SessionModel) -> Option<SettingsPane> {
         let pane = match self.menu.selected_row()? {
             MenuRow::Pane(PaneKind::McpServers) => {
-                SettingsPane::ServerStatus(ServerStatusPane::new(session.server_statuses().to_vec()))
+                SettingsPane::ServerStatus(ServerStatusPane::new(session.server_statuses()))
             }
             MenuRow::Pane(PaneKind::ProviderLogins) => {
                 SettingsPane::ProviderLogin(ProviderLoginPane::new(self.providers.clone()))

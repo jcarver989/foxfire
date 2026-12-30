@@ -1,19 +1,24 @@
 use super::{PaneKind, SettingsChange, SettingsMenuEntry};
 use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
-use crate::view::list_view::ListView;
-use crate::view::selection::SelectionState;
+use crate::view::filterable_list::FilterableList;
+use crate::view::input::Nav;
 use agent_client_protocol::v2::schema::SessionConfigOptionCategory;
+use crossterm::event::Event;
 use foxfire_core::session_config_view::{LocalConfigOption, LocalConfigView};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui::widgets::StatefulWidget;
-use std::ops::Not;
 
+/// The menu's rows in display order: the client's own options, the agent's, then
+/// the panes. Each source is replaced on its own, so an update to one never moves
+/// the others.
 pub(super) struct SettingsMenu {
-    pub(super) rows: Vec<MenuRow>,
-    pub(super) selection: SelectionState,
+    local: Vec<SettingsMenuEntry>,
+    agent: Vec<SettingsMenuEntry>,
+    panes: Vec<PaneKind>,
+    rows: FilterableList<MenuRow>,
 }
 
 /// One row of the settings menu.
@@ -27,6 +32,13 @@ pub(super) enum MenuRow {
 }
 
 impl MenuRow {
+    fn key(&self) -> String {
+        match self {
+            Self::Select(entry) => entry.config_id.clone(),
+            Self::Pane(kind) => kind.title().to_owned(),
+        }
+    }
+
     /// The `title: value` line drawn for this row, with `summary` describing a
     /// pane's live data.
     fn label(&self, summary: impl Fn(PaneKind) -> String) -> String {
@@ -45,58 +57,36 @@ impl MenuRow {
 }
 
 impl SettingsMenu {
-    pub(super) fn from_config_options(options: &[LocalConfigOption]) -> Self {
-        let reasoning_controls = LocalConfigView::new(options).reasoning_levels().is_empty().not();
-        let rows: Vec<MenuRow> = options
-            .iter()
-            .filter(|option| {
-                !(reasoning_controls && option.category == Some(SessionConfigOptionCategory::ThoughtLevel))
-            })
-            .filter_map(|option| menu_entry(option).map(MenuRow::Select))
-            .collect();
-        let selection = SelectionState::new(rows.len());
-        Self { rows, selection }
+    pub(super) fn new(local: Vec<SettingsMenuEntry>, options: &[LocalConfigOption], panes: Vec<PaneKind>) -> Self {
+        let rows = FilterableList::new(Vec::new(), |_| String::new());
+        let mut menu = Self { local, agent: agent_entries(options), panes, rows };
+        menu.rebuild();
+        menu
     }
 
     pub(super) fn selected_row(&self) -> Option<&MenuRow> {
-        self.selection.selected().and_then(|selected| self.rows.get(selected))
+        self.rows.selected_entry()
     }
 
-    /// Adds or refreshes rows that are not part of the agent's schema, above the
-    /// ones that are. Refreshing in place matters for a row whose values arrive
-    /// after it is drawn — the theme list is read off disk — because a second row
-    /// for the same option would leave the user a copy that never fills in.
-    pub(super) fn upsert_local_entries(&mut self, entries: Vec<SettingsMenuEntry>) {
-        let mut added = Vec::new();
-        for entry in entries {
-            let existing = self.rows.iter().position(
-                |row| matches!(row, MenuRow::Select(select) if select.local && select.config_id == entry.config_id),
-            );
-            match existing {
-                Some(index) => self.rows[index] = MenuRow::Select(entry),
-                None => added.push(MenuRow::Select(entry)),
-            }
-        }
-        self.rows.splice(0..0, added);
-        self.selection.clamp(self.rows.len());
+    pub(super) fn navigate(&mut self, event: &Event) -> Nav {
+        self.rows.navigate(event)
     }
 
-    /// Replaces the agent-provided rows, keeping local and pane rows.
+    pub(super) fn set_local_entries(&mut self, entries: Vec<SettingsMenuEntry>) {
+        self.local = entries;
+        self.rebuild();
+    }
+
     pub(super) fn update_options(&mut self, options: &[LocalConfigOption]) {
-        let preserved: Vec<MenuRow> =
-            self.rows.iter().filter(|row| !matches!(row, MenuRow::Select(entry) if !entry.local)).cloned().collect();
-        *self = Self::from_config_options(options);
-        self.rows.splice(0..0, preserved);
-        self.selection.clamp(self.rows.len());
+        self.agent = agent_entries(options);
+        self.rebuild();
     }
 
     pub(super) fn apply_change(&mut self, change: &SettingsChange) {
-        let entry = self.rows.iter_mut().find_map(|row| match row {
-            MenuRow::Select(entry) if entry.config_id == change.config_id => Some(entry),
-            _ => None,
-        });
-        if let Some(entry) = entry {
+        let mut entries = self.local.iter_mut().chain(&mut self.agent);
+        if let Some(entry) = entries.find(|entry| entry.config_id == change.config_id) {
             entry.select.current_value.clone_from(&change.new_value);
+            self.rebuild();
         }
     }
 
@@ -107,34 +97,27 @@ impl SettingsMenu {
         theme: &Theme,
         summary: impl Fn(PaneKind) -> String,
     ) {
-        let rows =
-            self.rows.iter().map(|row| Line::styled(format!(" {}", row.label(&summary)), theme.text_primary)).collect();
-        let view = ListView::new(rows, theme)
-            .pane(" (no settings options)")
-            .highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING);
-        StatefulWidget::render(view, area, buffer, &mut self.selection);
+        let (view, selection) =
+            self.rows.view(theme, |row| Line::styled(format!(" {}", row.label(&summary)), theme.text_primary));
+        let view = view.pane(" (no settings options)").highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING);
+        StatefulWidget::render(view, area, buffer, selection);
     }
 
-    /// Adds or removes the row that opens `kind`'s pane.
-    pub(super) fn show_pane_row(&mut self, kind: PaneKind, shown: bool) {
-        let existing = self.rows.iter().position(|row| matches!(row, MenuRow::Pane(existing) if *existing == kind));
-        match (existing, shown) {
-            (None, true) => self.rows.push(MenuRow::Pane(kind)),
-            (Some(index), false) => {
-                self.rows.remove(index);
-            }
-            _ => {}
-        }
-        self.selection.clamp(self.rows.len());
+    fn rebuild(&mut self) {
+        let entries = self.local.iter().chain(&self.agent).cloned().map(MenuRow::Select);
+        let panes = self.panes.iter().copied().map(MenuRow::Pane);
+        self.rows.replace_entries(entries.chain(panes).collect(), MenuRow::key);
     }
 }
 
-fn menu_entry(option: &LocalConfigOption) -> Option<SettingsMenuEntry> {
-    let select = option.select().filter(|select| !select.values.is_empty())?;
-    Some(SettingsMenuEntry {
-        config_id: option.id.clone(),
-        title: option.name.clone(),
-        select: select.clone(),
-        local: false,
-    })
+fn agent_entries(options: &[LocalConfigOption]) -> Vec<SettingsMenuEntry> {
+    let reasoning_controls = !LocalConfigView::new(options).reasoning_levels().is_empty();
+    options
+        .iter()
+        .filter(|option| !(reasoning_controls && option.category == Some(SessionConfigOptionCategory::ThoughtLevel)))
+        .filter_map(|option| {
+            let select = option.select().filter(|select| !select.values.is_empty())?;
+            Some(SettingsMenuEntry { config_id: option.id.clone(), title: option.name.clone(), select: select.clone() })
+        })
+        .collect()
 }

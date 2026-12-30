@@ -2,122 +2,97 @@ use super::summarize;
 use crate::surfaces::input::{UiOutput, one};
 use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
-use crate::view::input::{Nav, UiEvent};
-use crate::view::list_view::ListView;
-use crate::view::selection::SelectionState;
+use crate::view::filterable_list::FilterableList;
+use crate::view::input::Nav;
+use crossterm::event::Event;
 use foxfire_core::aether::{McpServerStatus, McpServerStatusEntry};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::StatefulWidget;
 
 /// Read-only view of MCP server health, with authentication for OAuth servers.
 pub(super) struct ServerStatusPane {
-    rows: Vec<ServerStatusRow>,
-    selection: SelectionState,
+    rows: FilterableList<ServerStatusRow>,
 }
 
 #[derive(Clone)]
 pub(super) enum ServerStatusRow {
-    Header(String),
+    Header(&'static str),
     Spacer,
     Server { entry: McpServerStatusEntry, indented: bool },
 }
 
-impl ServerStatusPane {
-    pub(super) fn new(entries: Vec<McpServerStatusEntry>) -> Self {
-        let mut pane = Self { rows: Vec::new(), selection: SelectionState::default() };
-        pane.set_rows(entries, None);
-        pane
-    }
-
-    fn selected_entry(&self) -> Option<&McpServerStatusEntry> {
-        match self.selection.selected().and_then(|selected| self.rows.get(selected))? {
-            ServerStatusRow::Server { entry, .. } => Some(entry),
-            ServerStatusRow::Header(_) | ServerStatusRow::Spacer => None,
+impl ServerStatusRow {
+    fn server(&self) -> Option<&McpServerStatusEntry> {
+        match self {
+            Self::Server { entry, .. } => Some(entry),
+            Self::Header(_) | Self::Spacer => None,
         }
-    }
-
-    /// Rebuilds the row list, keeping focus on `keep` (or the first server).
-    fn set_rows(&mut self, entries: Vec<McpServerStatusEntry>, keep: Option<&str>) {
-        self.rows = build_rows(entries);
-        let selected = keep
-            .and_then(|name| {
-                self.rows
-                    .iter()
-                    .position(|row| matches!(row, ServerStatusRow::Server { entry, .. } if entry.name == name))
-            })
-            .or_else(|| self.rows.iter().position(is_server));
-        self.selection.select(selected, self.rows.len());
     }
 }
 
 impl ServerStatusPane {
-    pub(crate) fn on_ui_event(&mut self, event: &UiEvent) -> Vec<UiOutput> {
-        let rows = &self.rows;
-        match self.selection.on_nav_event(event, rows.len(), |index| is_server(&rows[index])) {
+    pub(super) fn new(entries: &[McpServerStatusEntry]) -> Self {
+        let rows = FilterableList::new(build_rows(entries), |_| String::new());
+        Self { rows: rows.selectable(|row| row.server().is_some()) }
+    }
+
+    pub(crate) fn refresh(&mut self, servers: &[McpServerStatusEntry]) {
+        self.rows.replace_entries(build_rows(servers), |row| row.server().map(|entry| entry.name.clone()));
+    }
+
+    pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
+        match self.rows.navigate(event) {
             Nav::Activate | Nav::Clicked => one(self
+                .rows
                 .selected_entry()
+                .and_then(ServerStatusRow::server)
                 .filter(|entry| entry.can_authenticate())
                 .map(|entry| UiOutput::AuthenticateServer(entry.name.clone()))),
             Nav::Close | Nav::Moved | Nav::Unhandled => Vec::new(),
         }
     }
-}
 
-impl ServerStatusPane {
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        let rows = self.rows.iter().map(|row| match row {
-            ServerStatusRow::Header(label) => Line::styled(label.clone(), theme.heading),
+        let (view, selection) = self.rows.view(theme, |row| match row {
+            ServerStatusRow::Header(label) => Line::styled(*label, theme.heading),
             ServerStatusRow::Spacer => Line::default(),
             ServerStatusRow::Server { entry, indented } => {
                 let (indicator, detail) = server_status_detail(entry);
                 let prefix = if *indented { "  " } else { "" };
-                let style = match &entry.status {
-                    McpServerStatus::Connected { .. } | McpServerStatus::Connecting => Style::from(theme.text_primary),
-                    McpServerStatus::Failed { .. } => Style::from(theme.error),
-                    McpServerStatus::Authenticating | McpServerStatus::NeedsOAuth => Style::from(theme.warning),
+                let color = match &entry.status {
+                    McpServerStatus::Connected { .. } | McpServerStatus::Connecting => theme.text_primary,
+                    McpServerStatus::Failed { .. } => theme.error,
+                    McpServerStatus::Authenticating | McpServerStatus::NeedsOAuth => theme.warning,
                 };
-                let row_prefix = if area.width > 30 { " " } else { "" };
-                let name_separator = if area.width <= 30 { " " } else { "  " };
-                Line::styled(format!("{row_prefix}{prefix}{}{name_separator}{indicator} {detail}", entry.name), style)
+                let (row_prefix, name_separator) = if area.width > 30 { (" ", "  ") } else { ("", " ") };
+                Line::styled(format!("{row_prefix}{prefix}{}{name_separator}{indicator} {detail}", entry.name), color)
             }
         });
-        let view = ListView::new(rows.collect(), theme)
-            .pane(" (no MCP servers configured)")
-            .highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING);
-        StatefulWidget::render(view, area, buf, &mut self.selection);
+        let view = view.pane(" (no MCP servers configured)").highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING);
+        StatefulWidget::render(view, area, buf, selection);
     }
-}
-impl ServerStatusPane {
-    pub(crate) fn refresh(&mut self, servers: &[McpServerStatusEntry]) {
-        let keep = self.selected_entry().map(|entry| entry.name.clone());
-        self.set_rows(servers.to_vec(), keep.as_deref());
-    }
-}
-
-fn is_server(row: &ServerStatusRow) -> bool {
-    matches!(row, ServerStatusRow::Server { .. })
 }
 
 /// Groups servers under Model-visible/Deferred headings, but only when deferred
 /// tools exist — a model-visible-only list needs no headings.
-fn build_rows(entries: Vec<McpServerStatusEntry>) -> Vec<ServerStatusRow> {
-    let (deferred, model_visible): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| entry.deferred_tools);
-
-    if deferred.is_empty() {
-        return model_visible.into_iter().map(|entry| ServerStatusRow::Server { entry, indented: false }).collect();
-    }
-
+fn build_rows(entries: &[McpServerStatusEntry]) -> Vec<ServerStatusRow> {
+    let (deferred, model_visible): (Vec<_>, Vec<_>) = entries.iter().cloned().partition(|entry| entry.deferred_tools);
+    let indented = !deferred.is_empty();
+    let server = |entry| ServerStatusRow::Server { entry, indented };
     let mut rows = Vec::new();
-    if !model_visible.is_empty() {
-        rows.push(ServerStatusRow::Header("Model-visible".to_string()));
-        rows.extend(model_visible.into_iter().map(|entry| ServerStatusRow::Server { entry, indented: true }));
+    if indented && !model_visible.is_empty() {
+        rows.push(ServerStatusRow::Header("Model-visible"));
+        rows.extend(model_visible.into_iter().map(server));
         rows.push(ServerStatusRow::Spacer);
+    } else {
+        rows.extend(model_visible.into_iter().map(server));
     }
-    rows.push(ServerStatusRow::Header("Deferred".to_string()));
-    rows.extend(deferred.into_iter().map(|entry| ServerStatusRow::Server { entry, indented: true }));
+    if indented {
+        rows.push(ServerStatusRow::Header("Deferred"));
+        rows.extend(deferred.into_iter().map(server));
+    }
     rows
 }
 

@@ -1,10 +1,10 @@
 use crate::theme::Theme;
 use crate::view::edit_buffer::is_composed_char;
-use crate::view::input::{Nav, UiEvent};
+use crate::view::input::Nav;
 use crate::view::list_view::ListView;
 use crate::view::selection::{Direction, SelectionState};
 use clankerdiff_ui_core::{PickerOption, PickerState};
-use crossterm::event::KeyCode;
+use crossterm::event::{Event, KeyCode};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -18,6 +18,7 @@ use ratatui::widgets::StatefulWidget;
 #[derive(Clone, Debug)]
 pub struct FilterableList<T> {
     entries: Vec<T>,
+    match_key: fn(&T) -> String,
     picker: PickerState,
     query: String,
     filtered_indices: Vec<usize>,
@@ -28,12 +29,13 @@ pub struct FilterableList<T> {
 }
 
 impl<T> FilterableList<T> {
-    pub fn new(entries: Vec<T>, match_key: impl Fn(&T) -> String) -> Self {
-        let picker = PickerState::new(entries.iter().map(|entry| PickerOption::new(match_key(entry))).collect());
+    pub fn new(entries: Vec<T>, match_key: fn(&T) -> String) -> Self {
+        let picker = picker_over(&entries, match_key);
         let filtered_indices = picker.matches().to_vec();
         let selection = SelectionState::new(entries.len());
         Self {
             entries,
+            match_key,
             picker,
             query: String::new(),
             filtered_indices,
@@ -116,6 +118,19 @@ impl<T> FilterableList<T> {
         self.refilter();
     }
 
+    /// Replaces the entries, keeping the query and the selection on the entry
+    /// `key` identifies for as long as it is still listed.
+    pub fn replace_entries<U: PartialEq>(&mut self, entries: Vec<T>, key: impl Fn(&T) -> U) {
+        let selected = self.selected_entry().map(&key);
+        self.picker = picker_over(&entries, self.match_key);
+        self.entries = entries;
+        self.refilter();
+        if let Some(index) = selected.and_then(|selected| self.entries.iter().position(|entry| key(entry) == selected))
+        {
+            self.select_index(index);
+        }
+    }
+
     /// Selects the entry drawn at terminal `row`, reporting whether one was hit.
     pub fn select_at(&mut self, row: u16) -> bool {
         let (selection, len, selectable) = self.navigation();
@@ -129,8 +144,8 @@ impl<T> FilterableList<T> {
         selection.step(len, direction, selectable);
     }
 
-    pub(crate) fn on_nav_event(&mut self, event: &UiEvent) -> Nav {
-        if let UiEvent::Key(key) = event {
+    pub(crate) fn on_nav_event(&mut self, event: &Event) -> Nav {
+        if let Event::Key(key) = event {
             match key.code {
                 KeyCode::Backspace => {
                     self.pop_query_char();
@@ -146,7 +161,7 @@ impl<T> FilterableList<T> {
         self.navigate(event)
     }
 
-    pub(crate) fn navigate(&mut self, event: &UiEvent) -> Nav {
+    pub(crate) fn navigate(&mut self, event: &Event) -> Nav {
         let (selection, len, selectable) = self.navigation();
         selection.on_nav_event(event, len, selectable)
     }
@@ -221,4 +236,8 @@ impl<T> FilterableList<T> {
             self.selection.set_offset(0);
         }
     }
+}
+
+fn picker_over<T>(entries: &[T], match_key: fn(&T) -> String) -> PickerState {
+    PickerState::new(entries.iter().map(|entry| PickerOption::new(match_key(entry))).collect())
 }
