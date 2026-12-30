@@ -1,15 +1,13 @@
-use super::{SettingsChange, SettingsMenuEntry, value_match_key};
+use super::{SettingsChange, SettingsMenuEntry, value_option};
 use crate::surfaces::input::UiOutput;
-use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::Nav;
+use crate::view::selection::Nav;
 use crate::view::wrap::truncate_to_width;
 use crossterm::event::Event;
 use foxfire_core::session_config_view::LocalConfigValue;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, StatefulWidget, Widget};
 
@@ -27,24 +25,21 @@ impl SettingsPicker {
         let current_value_index =
             select.values.iter().position(|value| value.value == select.current_value).unwrap_or(0);
         let current_value = select.values.get(current_value_index)?.value.clone();
-        let mut values =
-            FilterableList::new(select.values.clone(), value_match_key).selectable(|value| !value.is_disabled);
+        let mut values = FilterableList::new(select.values.clone(), value_option);
         values.select_index(current_value_index);
 
         Some(Self { config_id: entry.config_id.clone(), title: entry.title.clone(), current_value, values })
     }
 
     pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
-        match self.values.on_nav_event(event) {
-            Nav::Activate | Nav::Clicked => {
-                let change =
-                    self.values.selected_entry().filter(|value| value.value != self.current_value).map(|value| {
-                        SettingsChange { config_id: self.config_id.clone(), new_value: value.value.clone() }
-                    });
-                change.map(UiOutput::ConfigChange).into_iter().chain([UiOutput::Close]).collect()
-            }
-            Nav::Close | Nav::Moved | Nav::Unhandled => Vec::new(),
-        }
+        let (Nav::Activate | Nav::Clicked) = self.values.on_nav_event(event) else {
+            return Vec::new();
+        };
+        let picked = self.values.selected_entry().filter(|value| value.value != self.current_value);
+        let change = picked.map(|value| {
+            UiOutput::ConfigChange(SettingsChange { config_id: self.config_id.clone(), new_value: value.value.clone() })
+        });
+        change.into_iter().chain([UiOutput::Close]).collect()
     }
 
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
@@ -62,15 +57,8 @@ impl SettingsPicker {
             } else {
                 format!("{} ({})", value.name, value.value)
             };
-            let style =
-                if value.is_disabled { Style::from(theme.text_secondary) } else { Style::from(theme.text_primary) };
-            Line::styled(label, style)
+            Line::styled(label, if value.is_disabled { theme.text_secondary } else { theme.text_primary })
         });
-        StatefulWidget::render(
-            view.pane(" (no matches found)").highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING),
-            list_area,
-            buf,
-            selection,
-        );
+        StatefulWidget::render(view.pane(" (no matches found)"), list_area, buf, selection);
     }
 }

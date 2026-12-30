@@ -2,6 +2,7 @@ use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
 use crate::view::list_view::ListView;
 use crate::view::selection::SelectionState;
+use clankerdiff_ui_core::PickerOption;
 use foxfire_core::aether::AetherCapabilities;
 use foxfire_core::composer::attachment::PromptAttachment;
 use foxfire_core::composer::completion_token::Trigger;
@@ -61,7 +62,7 @@ impl CompletionOverlay {
             Err(reason) => (Vec::new(), reason),
         };
         self.empty_message = empty_message;
-        self.entries.replace_entries(entries, CompletionEntry::match_key);
+        self.entries.replace_entries(entries, CompletionEntry::option);
     }
 
     /// The trigger that opened this overlay, and the one whose token the
@@ -104,7 +105,7 @@ impl CompletionOverlay {
     fn new(trigger: Trigger, entries: Vec<CompletionEntry>, empty_message: &'static str) -> Self {
         Self {
             trigger,
-            entries: FilterableList::new(entries, CompletionEntry::match_key),
+            entries: FilterableList::new(entries, CompletionEntry::option),
             empty_message: empty_message.to_owned(),
             loading: false,
         }
@@ -173,10 +174,10 @@ impl CompletionEntry {
         }
     }
 
-    fn match_key(&self) -> String {
+    fn option(&self) -> PickerOption {
         match self {
-            Self::Command(command) => format!("{} {}", command.name(), command.description()),
-            Self::File(file) => file.display_name.clone(),
+            Self::Command(command) => PickerOption::new(format!("{} {}", command.name(), command.description())),
+            Self::File(file) => PickerOption::new(&file.display_name),
         }
     }
 }

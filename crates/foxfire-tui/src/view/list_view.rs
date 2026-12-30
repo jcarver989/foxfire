@@ -1,6 +1,6 @@
 use crate::theme::Theme;
 use crate::view::selection::{SelectionState, scroll_into_view};
-use crate::view::widgets::{render_vertical_scrollbar, rows_and_track};
+use crate::view::widgets::{MODAL_HORIZONTAL_PADDING, render_vertical_scrollbar, rows_and_track};
 use crate::view::wrap::{as_u16, fit_line};
 use clankerdiff_ratatui::theme::SelectionState as ThemeSelectionState;
 use ratatui::buffer::Buffer;
@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, StatefulWidget, Widget};
+use std::mem;
 use unicode_width::UnicodeWidthStr;
 
 /// Rows drawn against a [`SelectionState`], with the chrome every list pane in
@@ -38,7 +39,7 @@ impl<'a> ListView<'a> {
     pub fn new(rows: Vec<Line<'static>>, theme: &'a Theme) -> Self {
         let len = rows.len();
         let mut rows = rows;
-        Self::lazy(len, move |index| std::mem::take(&mut rows[index]), theme)
+        Self::lazy(len, move |index| mem::take(&mut rows[index]), theme)
     }
 
     /// `len` rows, each built by `row` only if it is drawn.
@@ -72,9 +73,11 @@ impl<'a> ListView<'a> {
         self.block(Block::bordered().title(title.into()).style(style))
     }
 
+    /// The list as the focused pane of a modal, its highlight reaching the modal's edges.
     pub fn pane(self, empty_message: &'a str) -> Self {
         let highlight = self.theme.selection_style(ThemeSelectionState::Focused);
-        self.empty_message(empty_message).highlight_style(highlight)
+        let list = self.empty_message(empty_message).highlight_style(highlight);
+        Self { highlight_horizontal_padding: MODAL_HORIZONTAL_PADDING, ..list }
     }
 
     /// Reserves the rightmost column for a scrollbar, so the track never sits on
@@ -91,11 +94,6 @@ impl<'a> ListView<'a> {
 
     pub fn highlight_symbol(mut self, symbol: &'static str) -> Self {
         self.highlight_symbol = Some(symbol);
-        self
-    }
-
-    pub fn highlight_horizontal_padding(mut self, padding: u16) -> Self {
-        self.highlight_horizontal_padding = padding;
         self
     }
 }

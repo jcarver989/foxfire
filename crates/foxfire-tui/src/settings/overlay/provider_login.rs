@@ -1,10 +1,10 @@
 use super::summarize;
 use crate::surfaces::input::{UiOutput, one};
-use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::Nav;
+use crate::view::selection::Nav;
 use agent_client_protocol::v2::schema::{AuthMethod, AuthState, AuthStatusResponse};
+use clankerdiff_ui_core::PickerOption;
 use crossterm::event::Event;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -33,18 +33,15 @@ pub(crate) enum ProviderLoginStatus {
 
 impl ProviderLoginPane {
     pub(super) fn new(entries: Vec<ProviderLoginEntry>) -> Self {
-        Self { entries: FilterableList::new(entries, |entry| entry.name.clone()) }
+        Self { entries: FilterableList::new(entries, |entry| PickerOption::new(&entry.name)) }
     }
 
     pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
-        match self.entries.on_nav_event(event) {
-            Nav::Activate | Nav::Clicked => one(self
-                .entries
-                .selected_entry()
-                .filter(|entry| entry.status != ProviderLoginStatus::Authenticating)
-                .map(|entry| UiOutput::AuthenticateProvider(entry.method_id.clone()))),
-            Nav::Close | Nav::Moved | Nav::Unhandled => Vec::new(),
-        }
+        let (Nav::Activate | Nav::Clicked) = self.entries.on_nav_event(event) else {
+            return Vec::new();
+        };
+        let entry = self.entries.selected_entry().filter(|entry| entry.status != ProviderLoginStatus::Authenticating);
+        one(entry.map(|entry| UiOutput::AuthenticateProvider(entry.method_id.clone())))
     }
 
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
@@ -57,10 +54,7 @@ impl ProviderLoginPane {
             };
             Line::styled(format!(" {}  {indicator} {detail}", entry.name), style)
         });
-        let view = view
-            .empty_message(" (no login methods)")
-            .highlight_style((theme.background, theme.warning))
-            .highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING);
+        let view = view.pane(" (no login methods)").highlight_style((theme.background, theme.warning));
         StatefulWidget::render(view, area, buf, selection);
     }
 

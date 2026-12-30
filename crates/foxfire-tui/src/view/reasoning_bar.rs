@@ -1,6 +1,7 @@
 use crate::theme::Theme;
 use foxfire_acp::ReasoningEffort;
 use ratatui::style::Color;
+use std::iter;
 
 /// Renders a compact reasoning effort bar labeled with the current effort.
 ///
@@ -26,7 +27,7 @@ pub(crate) fn reasoning_column_width(levels: &[ReasoningEffort]) -> usize {
 
 /// Widest label these levels can show, including "default".
 pub(crate) fn reasoning_label_width(levels: &[ReasoningEffort]) -> usize {
-    levels.iter().map(|level| level.as_str().len()).chain(std::iter::once("default".len())).max().unwrap_or(0)
+    levels.iter().map(|level| level.as_str().len()).chain(iter::once("default".len())).max().unwrap_or(0)
 }
 
 /// The appropriate theme color for the given reasoning effort: `Max` is

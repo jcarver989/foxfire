@@ -1,9 +1,9 @@
 use super::{PaneKind, SettingsChange, SettingsMenuEntry};
-use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::Nav;
+use crate::view::selection::Nav;
 use agent_client_protocol::v2::schema::SessionConfigOptionCategory;
+use clankerdiff_ui_core::PickerOption;
 use crossterm::event::Event;
 use foxfire_core::session_config_view::{LocalConfigOption, LocalConfigView};
 use ratatui::buffer::Buffer;
@@ -58,7 +58,7 @@ impl MenuRow {
 
 impl SettingsMenu {
     pub(super) fn new(local: Vec<SettingsMenuEntry>, options: &[LocalConfigOption], panes: Vec<PaneKind>) -> Self {
-        let rows = FilterableList::new(Vec::new(), |_| String::new());
+        let rows = FilterableList::new(Vec::new(), |_| PickerOption::new(""));
         let mut menu = Self { local, agent: agent_entries(options), panes, rows };
         menu.rebuild();
         menu
@@ -99,8 +99,7 @@ impl SettingsMenu {
     ) {
         let (view, selection) =
             self.rows.view(theme, |row| Line::styled(format!(" {}", row.label(&summary)), theme.text_primary));
-        let view = view.pane(" (no settings options)").highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING);
-        StatefulWidget::render(view, area, buffer, selection);
+        StatefulWidget::render(view.pane(" (no settings options)"), area, buffer, selection);
     }
 
     fn rebuild(&mut self) {

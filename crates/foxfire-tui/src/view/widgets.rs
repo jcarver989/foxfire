@@ -16,6 +16,9 @@ pub type KeyHint = (&'static str, Cow<'static, str>);
 /// Columns a vertical scrollbar track occupies.
 pub const SCROLLBAR_WIDTH: u16 = 1;
 
+/// Columns between a modal's edge and its content.
+pub(crate) const MODAL_HORIZONTAL_PADDING: u16 = 2;
+
 /// Splits `area` into the rows and the scrollbar track beside them, so the
 /// track never sits on top of a row. Without a scrollbar the rows get it all.
 ///

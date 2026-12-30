@@ -1,3 +1,4 @@
+use clankerdiff_ui_core::PickerOption;
 use foxfire_tui::theme::Theme;
 use foxfire_tui::view::filterable_list::FilterableList;
 use foxfire_tui::view::selection::Direction;
@@ -9,10 +10,12 @@ use ratatui::widgets::StatefulWidget;
 #[test]
 fn filters_once_per_query_change_and_selects_from_cached_matches() {
     let mut list =
-        FilterableList::new(vec!["alpha".to_string(), "bravo".to_string(), "alphabet".to_string()], Clone::clone);
+        FilterableList::new(vec!["alpha".to_string(), "bravo".to_string(), "alphabet".to_string()], |entry| {
+            PickerOption::new(entry)
+        });
 
     list.set_query("alp");
-    assert_eq!(list.filtered_entries().map(|(_, entry)| entry.as_str()).collect::<Vec<_>>(), ["alpha", "alphabet"]);
+    assert_eq!(list.filtered_len(), 2);
     assert_eq!(list.selected_entry().map(String::as_str), Some("alpha"));
 
     list.step(Direction::Forward);
@@ -27,7 +30,7 @@ fn filters_once_per_query_change_and_selects_from_cached_matches() {
 
 #[test]
 fn clearing_or_emptying_a_filter_keeps_selection_valid() {
-    let mut list = FilterableList::new(vec!["one".to_string(), "two".to_string()], Clone::clone);
+    let mut list = FilterableList::new(vec!["one".to_string(), "two".to_string()], |entry| PickerOption::new(entry));
 
     list.set_query("missing");
     assert_eq!(list.filtered_len(), 0);
@@ -41,7 +44,8 @@ fn clearing_or_emptying_a_filter_keeps_selection_valid() {
 #[test]
 fn maps_a_click_to_the_row_drawn_under_it() {
     let area = Rect::new(0, 0, 20, 4);
-    let mut list = FilterableList::new((0..10).map(|index| format!("item {index}")).collect(), Clone::clone);
+    let mut list =
+        FilterableList::new((0..10).map(|index| format!("item {index}")).collect(), |entry| PickerOption::new(entry));
     let mut buffer = Buffer::empty(area);
 
     for _ in 0..7 {
@@ -62,7 +66,7 @@ fn maps_a_click_to_the_row_drawn_under_it() {
 #[test]
 fn ignores_clicks_outside_the_rows_it_drew() {
     let area = Rect::new(0, 0, 20, 4);
-    let mut list = FilterableList::new(vec!["only".to_string()], Clone::clone);
+    let mut list = FilterableList::new(vec!["only".to_string()], |entry| PickerOption::new(entry));
     let mut buffer = Buffer::empty(area);
     let theme = Theme::default();
     let (view, selection) = list.view(&theme, |entry| Line::raw(entry.clone()));
@@ -76,7 +80,8 @@ fn ignores_clicks_outside_the_rows_it_drew() {
 
 #[test]
 fn caches_normalized_search_keys_and_edits_its_own_query() {
-    let mut list = FilterableList::new(vec!["Älpha".to_string(), "bravo".to_string()], Clone::clone);
+    let mut list =
+        FilterableList::new(vec!["Älpha".to_string(), "bravo".to_string()], |entry| PickerOption::new(entry));
 
     for character in "älp".chars() {
         list.push_query_char(character);
@@ -91,21 +96,19 @@ fn caches_normalized_search_keys_and_edits_its_own_query() {
 
 #[test]
 fn selectable_policy_normalizes_initial_and_explicit_selection() {
-    let mut list =
-        FilterableList::new(vec!["disabled", "allowed"], ToString::to_string).selectable(|entry| *entry == "allowed");
+    let mut list = FilterableList::new(vec!["disabled", "allowed"], only_allowed);
     assert_eq!(list.selected_entry(), Some(&"allowed"));
 
     list.select_index(0);
     assert_eq!(list.selected_entry(), Some(&"allowed"));
 
-    let list = FilterableList::new(vec!["disabled"], ToString::to_string).selectable(|_| false);
+    let list = FilterableList::new(vec!["disabled"], only_allowed);
     assert_eq!(list.selected_entry(), None);
 }
 
 #[test]
 fn filtering_only_disabled_entries_clears_selection_and_recovers() {
-    let mut list =
-        FilterableList::new(vec!["allowed", "disabled"], ToString::to_string).selectable(|entry| *entry == "allowed");
+    let mut list = FilterableList::new(vec!["allowed", "disabled"], only_allowed);
 
     list.set_query("disabled");
     assert_eq!(list.filtered_len(), 1);
@@ -122,4 +125,8 @@ fn filtering_only_disabled_entries_clears_selection_and_recovers() {
 
     list.set_query("");
     assert_eq!(list.selected_entry(), Some(&"allowed"));
+}
+
+fn only_allowed(entry: &&str) -> PickerOption {
+    PickerOption::new(*entry).disabled(*entry != "allowed")
 }

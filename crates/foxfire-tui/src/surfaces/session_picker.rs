@@ -2,12 +2,13 @@ use crate::renderer::DrawContext;
 use crate::surfaces::input::{UiOutput, one};
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::Nav;
+use crate::view::selection::Nav;
 use crate::view::wrap::truncate_to_width;
 use agent_client_protocol::v2::schema::{self as acp, SessionId};
+use clankerdiff_ui_core::PickerOption;
 use crossterm::event::Event;
 use foxfire_acp::client::AcpClientError;
-use foxfire_core::aether::SessionPreviewResponse;
+use foxfire_core::aether::{SessionPreviewResponse, SessionPreviewRole};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::Style;
@@ -35,7 +36,7 @@ impl SessionPicker {
     pub fn new(sessions: Vec<acp::SessionInfo>, preview_enabled: bool) -> Self {
         Self {
             sessions: FilterableList::new(sessions, |session| {
-                format!("{} {}", session.title.as_deref().unwrap_or(""), session.cwd.0.display())
+                PickerOption::new(format!("{} {}", session.title.as_deref().unwrap_or(""), session.cwd.0.display()))
             }),
             preview_enabled,
             previews: HashMap::new(),
@@ -128,8 +129,8 @@ impl SessionPicker {
                 lines.push(Line::raw(""));
                 for turn in &preview.transcript {
                     let role = match turn.role {
-                        foxfire_core::aether::SessionPreviewRole::User => "user",
-                        foxfire_core::aether::SessionPreviewRole::Assistant => "assistant",
+                        SessionPreviewRole::User => "user",
+                        SessionPreviewRole::Assistant => "assistant",
                     };
                     lines.push(Line::from(vec![
                         Span::styled(format!(" {role}: "), theme.accent),

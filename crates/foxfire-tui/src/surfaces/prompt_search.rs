@@ -1,13 +1,12 @@
 use crate::theme::Theme;
-use crate::view::input::Nav;
 use crate::view::list_view::ListView;
-use crate::view::selection::SelectionState;
+use crate::view::selection::{Nav, SelectionState};
 use crate::view::wrap::truncate_spans;
 use crossterm::event::Event;
 use foxfire_core::aether::PromptSearchResult;
 use foxfire_core::composer::prompt_search::{PromptSearchState, PromptSearchStatus};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, StatefulWidget, Widget};
@@ -53,11 +52,7 @@ impl PromptSearchPicker {
         if area.is_empty() {
             return;
         }
-        let [header_area, results_area] = ratatui::layout::Layout::vertical([
-            ratatui::layout::Constraint::Length(1),
-            ratatui::layout::Constraint::Min(0),
-        ])
-        .areas(area);
+        let [header_area, results_area] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
         Paragraph::new(Line::styled(format!("history search: {}", search.query()), theme.info))
             .render(header_area, buf);
 

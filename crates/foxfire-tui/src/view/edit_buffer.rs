@@ -1,4 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::mem;
+use std::ops::{Deref, Range};
 
 /// A text buffer addressed by byte cursor, shared by every text input in the UI
 /// (composer, commit message, review drafts, form fields).
@@ -99,7 +101,7 @@ impl EditBuffer {
         self.cursor = self.line_end();
     }
 
-    pub(crate) fn replace_range(&mut self, range: std::ops::Range<usize>, replacement: &str) {
+    pub(crate) fn replace_range(&mut self, range: Range<usize>, replacement: &str) {
         let cursor = range.start + replacement.len();
         self.text.replace_range(range, replacement);
         self.set_cursor(cursor);
@@ -108,7 +110,7 @@ impl EditBuffer {
     /// Empties the buffer, returning what it held.
     pub(crate) fn take(&mut self) -> String {
         self.cursor = 0;
-        std::mem::take(&mut self.text)
+        mem::take(&mut self.text)
     }
 
     pub(crate) fn line_start(&self) -> usize {
@@ -182,7 +184,7 @@ impl From<&str> for EditBuffer {
     }
 }
 
-impl std::ops::Deref for EditBuffer {
+impl Deref for EditBuffer {
     type Target = str;
 
     fn deref(&self) -> &Self::Target {

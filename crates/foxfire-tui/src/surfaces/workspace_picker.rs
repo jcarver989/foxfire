@@ -3,9 +3,10 @@ use crate::surfaces::input::UiOutput;
 use crate::theme::Theme;
 use crate::view::edit_buffer::{EditBuffer, apply_edit_key};
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::Nav;
+use crate::view::selection::Nav;
 use crate::view::widgets::visible_window;
 use crate::view::wrap::as_u16;
+use clankerdiff_ui_core::PickerOption;
 use crossterm::event::{Event, KeyCode, KeyEvent};
 use foxfire_core::aether::{WorkspaceEntry, WorkspaceMoveTarget};
 use ratatui::buffer::Buffer;
@@ -42,8 +43,8 @@ impl WorkspacePicker {
         rows.push(WorkspaceRow::CreateNew);
         Self {
             rows: FilterableList::new(rows, |row| match row {
-                WorkspaceRow::Existing(entry) => entry.path.display().to_string(),
-                WorkspaceRow::CreateNew => CREATE_NEW_LABEL.to_string(),
+                WorkspaceRow::Existing(entry) => PickerOption::new(entry.path.display().to_string()),
+                WorkspaceRow::CreateNew => PickerOption::new(CREATE_NEW_LABEL),
             }),
             parent_dir,
             mode: Mode::List,

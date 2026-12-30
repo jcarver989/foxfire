@@ -1,12 +1,11 @@
-use super::{KeyHint, SettingsChange, value_match_key};
+use super::{KeyHint, SettingsChange, value_option};
 use crate::surfaces::input::UiOutput;
-use crate::surfaces::modal::frame::MODAL_HORIZONTAL_PADDING;
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
-use crate::view::input::Nav;
 use crate::view::reasoning_bar::{reasoning_bar, reasoning_column_width, reasoning_label_width};
-use crate::view::selection::Direction;
+use crate::view::selection::{Direction, Nav};
 use crate::view::wrap::truncate_to_width;
+use clankerdiff_ui_core::PickerOption;
 use crossterm::event::{Event, KeyCode};
 use foxfire_acp::ReasoningEffort;
 use foxfire_core::session_config_view::{LocalConfigSelect, LocalConfigValue};
@@ -23,7 +22,7 @@ pub(super) struct ModelSelector {
     config_id: String,
     /// Where reasoning effort changes go, when the agent offers a thought level.
     thought_level_id: Option<String>,
-    items: FilterableList<ModelSelectorRow>,
+    models: FilterableList<Model>,
     selected_models: BTreeSet<String>,
     original_models: BTreeSet<String>,
     reasoning_effort: Option<ReasoningEffort>,
@@ -31,32 +30,10 @@ pub(super) struct ModelSelector {
     validation_error: Option<String>,
 }
 
-#[derive(Clone, Debug)]
-pub(super) enum ModelSelectorRow {
-    Provider { label: String, match_key: String },
-    Spacer { match_key: String },
-    Model { value: LocalConfigValue, match_key: String },
-}
-
-impl ModelSelectorRow {
-    fn model(&self) -> Option<&LocalConfigValue> {
-        match self {
-            Self::Model { value, .. } => Some(value),
-            _ => None,
-        }
-    }
-
-    fn is_selectable(&self) -> bool {
-        self.model().is_some_and(|value| !value.is_disabled)
-    }
-
-    fn match_key(&self) -> String {
-        match self {
-            Self::Provider { match_key, .. } | Self::Spacer { match_key } | Self::Model { match_key, .. } => {
-                match_key.clone()
-            }
-        }
-    }
+struct Model {
+    value: LocalConfigValue,
+    /// The heading naming its provider, set in one column like the rows below it.
+    heading: String,
 }
 
 /// Header rows above the model list: search, current selection, and a blank
@@ -76,23 +53,21 @@ impl ModelSelector {
         let selected_models: BTreeSet<String> = select.current_values().map(str::to_owned).collect();
         let reasoning = current_reasoning_effort.and_then(|effort| effort.parse().ok());
 
-        let rows = build_rows(select.values.clone());
-        let mut items = FilterableList::new(rows, ModelSelectorRow::match_key)
-            .selectable(ModelSelectorRow::is_selectable)
-            .preserve_order()
-            .clamped();
-        if let Some(index) = items
-            .entries()
-            .iter()
-            .position(|row| row.model().is_some_and(|value| selected_models.contains(&value.value)))
-        {
-            items.select_index(index);
+        let mut models = FilterableList::new(by_provider(&select.values), |model| {
+            let option = value_option(&model.value);
+            PickerOption { text: format!("{} {}", model.heading, option.text), ..option.group(&model.heading) }
+        })
+        .preserve_order()
+        .clamped();
+        let selected = models.entries().position(|model| selected_models.contains(&model.value.value));
+        if let Some(index) = selected {
+            models.select_index(index);
         }
 
         Self {
             config_id,
             thought_level_id,
-            items,
+            models,
             original_models: selected_models.clone(),
             selected_models,
             reasoning_effort: reasoning,
@@ -101,11 +76,18 @@ impl ModelSelector {
         }
     }
 
+    fn values(&self) -> impl Iterator<Item = &LocalConfigValue> {
+        self.models.entries().map(|model| &model.value)
+    }
+
+    fn focused(&self) -> Option<&LocalConfigValue> {
+        self.models.selected_entry().map(|model| &model.value)
+    }
+
     fn toggle_focused(&mut self) {
-        let Some(value) = self.items.selected_entry().and_then(ModelSelectorRow::model) else {
+        let Some(value) = self.focused().map(|value| value.value.clone()) else {
             return;
         };
-        let value = value.value.clone();
         if !self.selected_models.remove(&value) {
             self.selected_models.insert(value);
         }
@@ -136,9 +118,7 @@ impl ModelSelector {
     }
 
     fn focused_reasoning_levels(&self) -> Option<Vec<ReasoningEffort>> {
-        self.items
-            .selected_entry()
-            .and_then(ModelSelectorRow::model)
+        self.focused()
             .filter(|value| !value.meta.reasoning_levels.is_empty())
             .map(|value| value.meta.reasoning_levels.clone())
     }
@@ -163,7 +143,7 @@ impl ModelSelector {
                 _ => {}
             }
         }
-        match self.items.on_nav_event(event) {
+        match self.models.on_nav_event(event) {
             Nav::Clicked => {
                 self.clamp_reasoning_to_focused();
                 self.toggle_focused();
@@ -216,87 +196,68 @@ impl ModelSelector {
     pub(super) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
         let [header_area, list_area] =
             Layout::vertical([Constraint::Length(HEADER_ROWS), Constraint::Min(0)]).areas(area);
-        let reasoning_width = self
-            .items
-            .entries()
-            .iter()
-            .filter_map(ModelSelectorRow::model)
-            .map(|value| reasoning_column_width(&value.meta.reasoning_levels))
-            .max()
-            .unwrap_or(0);
+        let reasoning_width =
+            self.values().map(|value| reasoning_column_width(&value.meta.reasoning_levels)).max().unwrap_or(0);
         let name_width = usize::from(list_area.width)
             .saturating_sub(CHECKBOX_WIDTH + CAPABILITY_WIDTH + STATUS_WIDTH + reasoning_width + 1)
             .max(12);
         let selected = &self.selected_models;
         let selected_names = self
-            .items
-            .entries()
-            .iter()
-            .filter_map(ModelSelectorRow::model)
-            .filter(|item| selected.contains(&item.value))
+            .values()
+            .filter(|value| selected.contains(&value.value))
             .map(model_label)
             .collect::<Vec<_>>()
             .join(", ");
         let header = vec![
-            labeled("Model search", self.items.query(), theme),
+            labeled("Model search", self.models.query(), theme),
             labeled("Selected", &selected_names, theme),
             Line::default(),
         ];
         Paragraph::new(header).render(header_area, buf);
 
-        let focused_value =
-            self.items.selected_entry().and_then(ModelSelectorRow::model).map(|value| value.value.clone());
+        let focused_value = self.focused().map(|value| value.value.clone());
         let reasoning_effort = self.reasoning_effort;
-        let (view, selection) = self.items.view(theme, |row| match row {
-            ModelSelectorRow::Spacer { .. } => Line::default(),
-            ModelSelectorRow::Provider { label, .. } => Line::styled(format!(" {label}"), theme.heading),
-            ModelSelectorRow::Model { value, .. } => {
-                let is_selected = selected.contains(&value.value);
-                let is_focused = focused_value.as_deref() == Some(value.value.as_str());
-                let status = if value.is_disabled {
-                    value
-                        .description
-                        .as_deref()
-                        .and_then(|description| description.strip_prefix("Unavailable: "))
-                        .unwrap_or("unavailable")
-                } else if is_selected {
-                    "selected"
+        let (view, selection) = self.models.view(theme, |Model { value, .. }| {
+            let is_selected = selected.contains(&value.value);
+            let is_focused = focused_value.as_deref() == Some(value.value.as_str());
+            let status = if value.is_disabled {
+                value
+                    .description
+                    .as_deref()
+                    .and_then(|description| description.strip_prefix("Unavailable: "))
+                    .unwrap_or("unavailable")
+            } else if is_selected {
+                "selected"
+            } else {
+                ""
+            };
+            let checkbox = if is_selected { "[x] " } else { "[ ] " };
+            let label = truncate_to_width(model_label(value), name_width.saturating_sub(1));
+            let reasoning = if is_focused && !value.meta.reasoning_levels.is_empty() {
+                let levels = &value.meta.reasoning_levels;
+                reasoning_bar(reasoning_effort, levels, reasoning_label_width(levels))
+            } else {
+                String::new()
+            };
+            let capabilities = match (value.meta.supports_image == Some(true), value.meta.supports_audio == Some(true)) {
+                (true, true) => "img  audio",
+                (true, false) => "img",
+                (false, true) => "audio",
+                (false, false) => "",
+            };
+            let status = truncate_to_width(status, STATUS_WIDTH);
+            Line::styled(
+                format!(
+                    "  {checkbox}{label:name_width$}{reasoning:reasoning_width$}{capabilities:CAPABILITY_WIDTH$}{status}"
+                ),
+                if value.is_disabled {
+                    Style::from(theme.text_secondary)
                 } else {
-                    ""
-                };
-                let checkbox = if is_selected { "[x] " } else { "[ ] " };
-                let label = truncate_to_width(model_label(value), name_width.saturating_sub(1));
-                let reasoning = if is_focused && !value.meta.reasoning_levels.is_empty() {
-                    let levels = &value.meta.reasoning_levels;
-                    reasoning_bar(reasoning_effort, levels, reasoning_label_width(levels))
-                } else {
-                    String::new()
-                };
-                let capabilities = match (value.meta.supports_image == Some(true), value.meta.supports_audio == Some(true)) {
-                    (true, true) => "img  audio",
-                    (true, false) => "img",
-                    (false, true) => "audio",
-                    (false, false) => "",
-                };
-                let status = truncate_to_width(status, STATUS_WIDTH);
-                Line::styled(
-                    format!(
-                        "  {checkbox}{label:name_width$}{reasoning:reasoning_width$}{capabilities:CAPABILITY_WIDTH$}{status}"
-                    ),
-                    if value.is_disabled {
-                        Style::from(theme.text_secondary)
-                    } else {
-                        Style::from(theme.text_primary)
-                    },
-                )
-            }
+                    Style::from(theme.text_primary)
+                },
+            )
         });
-        StatefulWidget::render(
-            view.pane(" (no matches found)").scrollbar().highlight_horizontal_padding(MODAL_HORIZONTAL_PADDING),
-            list_area,
-            buf,
-            selection,
-        );
+        StatefulWidget::render(view.pane(" (no matches found)").scrollbar(), list_area, buf, selection);
         if let Some(error) = &self.validation_error {
             Paragraph::new(error.as_str())
                 .style(theme.warning)
@@ -306,7 +267,7 @@ impl ModelSelector {
 
     pub(crate) fn take_changes(&mut self) -> Option<Vec<UiOutput>> {
         let invalid = self.reasoning_effort == Some(ReasoningEffort::Disabled)
-            && self.items.entries().iter().filter_map(ModelSelectorRow::model).any(|value| {
+            && self.values().any(|value| {
                 self.selected_models.contains(&value.value)
                     && !value.meta.reasoning_levels.contains(&ReasoningEffort::Disabled)
             });
@@ -326,33 +287,19 @@ impl ModelSelector {
     }
 }
 
-fn build_rows(items: Vec<LocalConfigValue>) -> Vec<ModelSelectorRow> {
-    let mut groups: Vec<(String, String, Vec<LocalConfigValue>)> = Vec::new();
-    for item in items {
-        let (key, label) = provider(&item);
-        if let Some((_, _, models)) = groups.iter_mut().find(|(existing, _, _)| *existing == key) {
-            models.push(item);
+/// `values` grouped by provider, each provider placed where its first model was.
+fn by_provider(values: &[LocalConfigValue]) -> Vec<Model> {
+    let mut providers: Vec<(String, Vec<Model>)> = Vec::new();
+    for value in values.iter().cloned() {
+        let (key, label) = provider(&value);
+        if let Some((_, models)) = providers.iter_mut().find(|(existing, _)| *existing == key) {
+            let heading = models[0].heading.clone();
+            models.push(Model { value, heading });
         } else {
-            groups.push((key, label, vec![item]));
+            providers.push((key, vec![Model { value, heading: format!(" {label}") }]));
         }
     }
-
-    let mut rows = Vec::new();
-    for (position, (_, label, models)) in groups.into_iter().enumerate() {
-        let models_match_key = models.iter().map(value_match_key).collect::<Vec<_>>().join(" ");
-        let match_key = format!("{label} {models_match_key}");
-        if position > 0 {
-            rows.push(ModelSelectorRow::Spacer { match_key: match_key.clone() });
-        }
-        rows.push(ModelSelectorRow::Provider { label: label.clone(), match_key });
-        rows.extend(
-            models.into_iter().map(|value| ModelSelectorRow::Model {
-                match_key: format!("{label} {}", value_match_key(&value)),
-                value,
-            }),
-        );
-    }
-    rows
+    providers.into_iter().flat_map(|(_, models)| models).collect()
 }
 
 /// Fully-unavailable providers arrive from the agent collapsed into one row
