@@ -8,12 +8,13 @@ use agent_client_protocol::v2::schema::{
     SessionInfo,
 };
 use agent_client_protocol::{
-    Agent, ByteStreams, Client, ConnectTo, ConnectionDriver, RawJsonRpcError, RawJsonRpcId, RawJsonRpcMessage,
-    RawJsonRpcRequest, RawJsonRpcResponse, Role, TransportFrame,
+    Agent, Client, ConnectTo, ConnectionDriver, RawJsonRpcError, RawJsonRpcId, RawJsonRpcMessage, RawJsonRpcRequest,
+    RawJsonRpcResponse, Role, TransportFrame,
 };
 use chrono::{DateTime, FixedOffset};
 use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::client::{AcpClientError, connect_acp_client, initialize_request};
+use foxfire_acp::process::AgentProcess;
 use foxfire_acp::websocket::{ConnectError, Endpoint, WebSocketTransport, connect};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_artifacts::store::{StoreError, TmpDir};
@@ -25,16 +26,15 @@ use serde_json::Value;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::{ExitStatus, Stdio};
+use std::process::ExitStatus;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::accept_async;
-use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use tokio_util::task::TaskTracker;
 
 #[derive(Debug, Error)]
@@ -55,8 +55,6 @@ pub enum RelayError {
     Validation(#[from] AcpClientError),
     #[error("the relay returned no session ID")]
     MissingSessionId,
-    #[error("the spawned agent has no {0} pipe")]
-    MissingAgentPipe(&'static str),
     #[error("the agent refused to initialize: {0}")]
     Initialize(String),
     #[error("the agent exited")]
@@ -116,13 +114,15 @@ impl Relay {
         .await?
     }
 
-    pub async fn run(self, address: SocketAddr, agent: Command) -> Result<(), RelayError> {
-        let AgentProcess { mut child, stdin, stdout } = AgentProcess::spawn(agent, &self.cwd)?;
+    pub async fn run(self, address: SocketAddr, mut command: Command) -> Result<(), RelayError> {
+        let (agent, exit) = AgentProcess::spawn(command.current_dir(&self.cwd))
+            .map_err(|source| RelayError::Io { context: "start the agent".to_owned(), source })?
+            .with_exit_status();
         let listener = TcpListener::bind(address)
             .await
             .map_err(|source| RelayError::Io { context: format!("listen on {address}"), source })?;
-        let served = self.serve(listener, ByteStreams::new(stdin.compat_write(), stdout.compat())).await;
-        match (served, child.wait().await) {
+        let served = self.serve(listener, agent).await;
+        match (served, exit.await) {
             (Err(RelayError::AgentExited), Ok(status)) if !status.success() => Err(RelayError::AgentFailed(status)),
             (served, _) => served,
         }
@@ -159,28 +159,6 @@ impl Relay {
             let _ = timeout(LAST_EVENT_GRACE, written).await;
         }
         Err(RelayError::AgentExited)
-    }
-}
-
-struct AgentProcess {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: ChildStdout,
-}
-
-impl AgentProcess {
-    fn spawn(mut command: Command, cwd: &Path) -> Result<Self, RelayError> {
-        let mut child = command
-            .current_dir(cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|source| RelayError::Io { context: "start the agent".to_owned(), source })?;
-        let stdin = child.stdin.take().ok_or(RelayError::MissingAgentPipe("stdin"))?;
-        let stdout = child.stdout.take().ok_or(RelayError::MissingAgentPipe("stdout"))?;
-        Ok(Self { child, stdin, stdout })
     }
 }
 

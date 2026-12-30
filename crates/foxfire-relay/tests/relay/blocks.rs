@@ -53,8 +53,8 @@ async fn native_connection_opens_a_workspace_runtime() -> Result<(), TestError> 
     let connection = connect_websocket(&url).await?;
     let remote = Remote::connect(connection, None).await?;
     let catalog: Catalog = serde_json::from_value(remote.request("runtime.describe", json!({})).await?)?;
-    assert_eq!(catalog.blocks.len(), 3);
-    for name in ["foxfire.workspace", "foxfire.file_tree", "foxfire.diff"] {
+    assert_eq!(catalog.blocks.len(), 4);
+    for name in ["foxfire.workspace", "foxfire.file_tree", "foxfire.diff", "foxfire.review"] {
         assert!(catalog.blocks.iter().any(|block| block.name == name));
     }
     Ok(())

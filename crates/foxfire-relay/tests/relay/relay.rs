@@ -4,7 +4,8 @@ use agent_client_protocol::v2::schema::{NewSessionRequest, NewSessionResponse, P
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::enqueue_prompt::EnqueuePromptParams;
 use foxfire_acp::testing::{FakeAgent, run_local};
-use foxfire_relay::RelayError;
+use foxfire_relay::{Relay, RelayError};
+use std::env::current_dir;
 use tokio::process::{Child, Command};
 
 #[test]
@@ -21,6 +22,18 @@ fn the_relay_disconnects_every_client_and_stops_when_the_agent_exits() -> Result
             until(client, |event| matches!(event, AcpEvent::ConnectionClosed).then_some(())).await?;
         }
         assert!(matches!(relay.stopped().await, Err(RelayError::AgentExited)));
+        Ok(())
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn reports_the_agent_exit_status_even_when_a_descendant_keeps_stdout_open() -> Result<(), TestError> {
+    run_local(async {
+        let mut agent = Command::new("sh");
+        agent.args(["-c", "exec 3<&0; cat <&3 & exit 23"]);
+        let result = Relay::new(current_dir()?).run("127.0.0.1:0".parse().expect("loopback"), agent).await;
+        assert!(matches!(result, Err(RelayError::AgentFailed(status)) if status.code() == Some(23)));
         Ok(())
     })
 }

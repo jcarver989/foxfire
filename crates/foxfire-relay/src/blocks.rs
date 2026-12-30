@@ -1,5 +1,6 @@
+use foxfire_blocks::agent::{Agent, AgentHost};
 use foxfire_blocks::workspace;
-use foxfire_runtime::{FrameTransport, Grants, RpcServer, RuntimeError};
+use foxfire_runtime::{Access, Block, FrameTransport, Grants, RpcServer, RuntimeError};
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -27,15 +28,22 @@ pub enum BlocksError {
 /// All connections admitted by the deployment share one workspace principal.
 pub struct BlocksRelay {
     origin: Option<String>,
+    agent: Option<Vec<String>>,
 }
 
 impl BlocksRelay {
     /// Deny browser connections unless an exact origin is configured.
     pub fn new(origin: Option<String>) -> Self {
-        Self { origin }
+        Self { origin, agent: None }
     }
 
-    /// Bind a blocks-only endpoint. The deployment must restrict network access.
+    /// Host the given agent command at `agent/default` alongside the workspace blocks.
+    pub fn with_agent(mut self, command: Vec<String>) -> Self {
+        self.agent = Some(command);
+        self
+    }
+
+    /// Bind the blocks endpoint. The deployment must restrict network access.
     pub async fn run(self, address: SocketAddr, root: &Path) -> Result<(), BlocksError> {
         self.serve(TcpListener::bind(address).await?, root).await
     }
@@ -43,9 +51,21 @@ impl BlocksRelay {
     /// Serve an already-bound listener under the same policy as [`Self::run`].
     pub async fn serve(self, listener: TcpListener, root: &Path) -> Result<(), BlocksError> {
         let address = listener.local_addr()?;
-        let runtime = workspace::builder(root).await?.build()?;
+        let builder = workspace::builder(root).await?;
+        let runtime = if let Some(command) = self.agent {
+            let host = AgentHost::new(root.to_owned(), command);
+            let runtime = host.register(builder).build()?;
+            AgentHost::ensure(&runtime).await?;
+            runtime
+        } else {
+            builder.build()?
+        };
         let server = RpcServer::new(&runtime, Duration::from_secs(30));
-        let (_authority, grants) = watch::channel(Grants::all());
+        let (_authority, grants) = watch::channel(Grants::new(|access| match access {
+            Access::Create { kind, .. } => kind != Agent::NAME,
+            Access::Close(info) => info.kind != Agent::NAME,
+            _ => true,
+        }));
         let mut connections = JoinSet::new();
         tracing::info!("serving workspace blocks at ws://{address}/blocks/v1");
         loop {

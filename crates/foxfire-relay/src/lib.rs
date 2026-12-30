@@ -7,5 +7,5 @@ mod wire;
 mod workspace;
 
 pub use blocks::{BlocksError, BlocksRelay};
-pub use cli::{Cli, Command, EventOutput};
+pub use cli::{Cli, Command, EventOutput, Options};
 pub use relay::{Relay, RelayError};

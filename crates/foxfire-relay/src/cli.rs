@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -8,26 +8,15 @@ use std::path::PathBuf;
     version,
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
+    group(ArgGroup::new("mode").args(["blocks_only", "agent"]).required(true)),
     about = "Serve workspace blocks or a stdio ACP agent over WebSocket"
 )]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    #[arg(
-        long,
-        env = "FOXFIRE_RELAY_LISTEN",
-        default_value = "127.0.0.1:7777",
-        help = "The address to accept clients on"
-    )]
-    pub listen: SocketAddr,
-
-    #[arg(
-        long,
-        env = "FOXFIRE_RELAY_CWD",
-        help = "The workspace the agent works in. Defaults to the current directory"
-    )]
-    pub cwd: Option<PathBuf>,
+    #[command(flatten)]
+    pub options: Options,
 
     #[arg(
         long,
@@ -48,14 +37,24 @@ pub struct Cli {
     pub events_message_meta: Vec<String>,
 
     /// Serve only workspace blocks at /blocks/v1. Restrict network access externally.
-    #[arg(long, conflicts_with_all = ["agent", "events"])]
+    #[arg(long, conflicts_with = "events")]
     pub blocks_only: bool,
 
     /// Exact browser origin allowed for blocks connections. Defaults to denying browsers.
-    #[arg(long, requires = "blocks_only")]
+    #[arg(long, requires = "blocks_only", conflicts_with = "agent")]
     pub allow_origin: Option<String>,
+}
 
-    #[arg(required_unless_present = "blocks_only", last = true, help = "The agent's command line, after `--`")]
+#[derive(Debug, Args)]
+pub struct Options {
+    /// The address to accept clients on.
+    #[arg(long, env = "FOXFIRE_RELAY_LISTEN", default_value = "127.0.0.1:7777")]
+    pub listen: SocketAddr,
+    /// Workspace directory. Defaults to the current directory.
+    #[arg(long, env = "FOXFIRE_RELAY_CWD")]
+    pub cwd: Option<PathBuf>,
+    /// The agent's command line, after `--`.
+    #[arg(last = true)]
     pub agent: Vec<String>,
 }
 
@@ -67,6 +66,15 @@ pub enum EventOutput {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Serve workspace blocks and agent/default at /blocks/v1. Restrict network access externally.
+    #[command(group(ArgGroup::new("mode").arg("agent").required(true)))]
+    Serve {
+        #[command(flatten)]
+        options: Options,
+        /// Exact browser origin allowed for blocks connections. Defaults to denying browsers.
+        #[arg(long)]
+        allow_origin: Option<String>,
+    },
     /// Connect to a running relay and open a session without sending a prompt
     Validate {
         #[arg(default_value = "ws://127.0.0.1:7777/")]

@@ -8,7 +8,30 @@ foxfire-relay --listen 0.0.0.0:7777 --cwd /workspace -- my-agent acp
 
 Clients use ACP v2. The relay also adapts agents that negotiate ACP v1.
 
-The relay does not authenticate clients in either mode. Run it only on a network that restricts access, such as a sandbox behind an authenticated proxy.
+The relay does not authenticate clients in any mode. Run it only on a network that restricts access, such as a sandbox behind an authenticated proxy.
+
+## Shared agent and workspace blocks
+
+```sh
+foxfire-relay serve --cwd . -- aether acp
+```
+
+This starts a JSON-RPC listener at `ws://127.0.0.1:7777/blocks/v1` with one runtime-owned `foxfire.agent` named `agent/default`. Only the host chooses the command. Clients share control of the conversation, including permission responses. If the agent exits, its block disappears but the workspace blocks and listener remain available. The ACP invocation above is a separate host for existing applications, not another route into this conversation.
+
+```sh
+export FOXFIRE_RUNTIME=ws://127.0.0.1:7777/blocks/v1
+agent=$(foxfire block list --json | jq -r '.[] | select(.key == "agent/default") | .id')
+foxfire block call "$agent" prompt '{"text":"Describe this workspace"}'
+foxfire block state "$agent"
+foxfire block call "$agent" history '{}'
+```
+
+Run `foxfire block watch "$agent"` in another terminal for current activity and pending requests, or add `--event foxfire.agent.transcript_delta` for live edits. To select a permission, use the actual request and choice IDs from `pending`, for example `foxfire block call "$agent" answer '{"requestId":1,"answer":{"choose":"allow"}}'`. Use `foxfire block call "$agent" cancel '{}'` to stop a turn. Disconnecting a client does not cancel it.
+
+Artifact bytes are separate from agent state. Open a `foxfire.artifact` for each
+transcript and digest and page through it with `read`. Clients choose how to render
+that content. `foxfire.review` retains a submitted review until acknowledged;
+the application decides which reviews to forward, not the relay.
 
 ## Workspace blocks without an agent
 
@@ -16,9 +39,9 @@ The relay does not authenticate clients in either mode. Run it only on a network
 foxfire-relay --blocks-only --cwd .
 ```
 
-This serves `foxfire.workspace`, `foxfire.file_tree` and `foxfire.diff` at `ws://127.0.0.1:7777/blocks/v1`. Send one JSON-RPC request per text message, starting with `runtime.info`. There is no ACP listener or agent in this mode. Sessions have a 30-second reconnect grace period by default. Set `resumable: false` in `runtime.info` to release the session on disconnect.
+This serves `foxfire.workspace`, `foxfire.file_tree`, `foxfire.diff` and `foxfire.review` at `ws://127.0.0.1:7777/blocks/v1`. Send one JSON-RPC request per text message, starting with `runtime.info`. There is no ACP listener or agent in this mode. Sessions have a 30-second reconnect grace period by default. Set `resumable: false` in `runtime.info` to release the session on disconnect.
 
-The listener defaults to loopback. All admitted clients share full workspace access. If you bind to a non-loopback address, restrict direct access to the listener and put authentication and TLS at the proxy. Use `wss://` for remote connections. The proxy must handle any deployment-specific headers or WebSocket subprotocol negotiation; the relay does not inspect credentials or select a subprotocol.
+Both blocks modes default to loopback. All admitted clients share full workspace access. If you bind to a non-loopback address, restrict direct access to the listener and put authentication and TLS at the proxy. Use `wss://` for remote connections. The proxy must handle any deployment-specific headers or WebSocket subprotocol negotiation; the relay does not inspect credentials or select a subprotocol.
 
 Browser connections are denied by default. To allow a browser application, set `--allow-origin https://app.example.com` (exact origin, no trailing slash) and preserve the `Origin` header at the proxy. This check is not authentication: native clients can omit `Origin`.
 
