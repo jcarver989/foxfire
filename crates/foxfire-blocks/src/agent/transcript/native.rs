@@ -1,37 +1,37 @@
-use foxfire_acp::conversation::{Conversation, ConversationItem, ConversationPatch};
+use foxfire_acp::conversation::{Conversation, ConversationId, ConversationItem, ConversationPatch, Revision};
 use std::mem;
 
-use super::super::{AgentError, AgentState};
+use super::super::AgentError;
 use super::{HistoryPage, PageCursor, TranscriptDelta};
 
-#[derive(Default)]
 pub(in crate::agent) struct History {
     private: bool,
+    published: (ConversationId, Revision),
     pin: Option<(ConversationPatch, Vec<ConversationItem>)>,
 }
 
 impl History {
+    pub(in crate::agent) fn new(conversation: &Conversation) -> Self {
+        Self { private: false, published: (conversation.id(), conversation.revision()), pin: None }
+    }
+
     /// Only the in-process, single-view runtime retains host tool details and local media.
-    pub(in crate::agent) fn private() -> Self {
-        Self { private: true, pin: None }
+    pub(in crate::agent) fn private(conversation: &Conversation) -> Self {
+        Self { private: true, ..Self::new(conversation) }
     }
 
     fn visible(&self, patch: ConversationPatch) -> ConversationPatch {
         if self.private { patch } else { patch.for_sharing() }
     }
 
-    pub(in crate::agent) fn update(
-        &mut self,
-        conversation: &Conversation,
-        state: &AgentState,
-    ) -> Option<TranscriptDelta> {
+    pub(in crate::agent) fn update(&mut self, conversation: &Conversation) -> Option<TranscriptDelta> {
         let current = (conversation.id(), conversation.revision());
-        let previous = (state.transcript, state.revision);
+        let previous = mem::replace(&mut self.published, current);
         if previous == current {
             return None;
         }
         // A generation change invalidates cursors; don't broadcast the entire new history.
-        let base = if state.transcript == conversation.id() {
+        let base = if previous.0 == conversation.id() {
             previous
         } else {
             self.pin = None;

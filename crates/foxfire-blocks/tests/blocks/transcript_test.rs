@@ -72,6 +72,7 @@ async fn long_turn_appends_without_refetching_and_lagged_reader_recovers() -> Te
     let local = fixture.host.client().attach(*agent.id()).await?;
     let mut slow = TranscriptSync::attach(&local).await?;
     let mut edits = agent.events::<TranscriptDelta>().await?;
+    let published = agent.state().await?.revision;
     for _ in 0..1000 {
         fixture.requests.turns.reply("λ");
         let delta = edits.try_next().await?.ok_or(TestError::Ended)?.data;
@@ -82,6 +83,7 @@ async fn long_turn_appends_without_refetching_and_lagged_reader_recovers() -> Te
         live.changed().await?;
         assert_eq!(live.conversation().revision(), delta.patch.revision());
     }
+    assert_eq!(agent.state().await?.revision, published, "streamed text does not republish the agent's state");
     assert_eq!(live.history_reads(), 1);
     slow.changed().await?;
     assert_eq!(slow.history_reads(), 2);

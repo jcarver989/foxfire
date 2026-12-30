@@ -5,7 +5,7 @@ use super::{
 use crate::artifact::{Publication, Sources};
 use crate::session::{Extension, Publisher};
 use agent_client_protocol::v2::schema::{
-    SessionConfigOptionCategory, SessionConfigOptionValue, SessionUpdate, SetSessionConfigOptionRequest,
+    IdempotencyKey, SessionConfigOptionCategory, SessionConfigOptionValue, SessionUpdate, SetSessionConfigOptionRequest,
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
@@ -21,6 +21,7 @@ use foxfire_core::session_model::SessionSetting;
 use foxfire_runtime::{
     BlockHandle, BlockKey, Completion, Context, Factory, Instance, Runtime, RuntimeBuilder, RuntimeError, block_impl,
 };
+use serde_json::{Map, Value};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
@@ -79,7 +80,7 @@ impl AgentHost {
             }
             view.effects = actor.session.dispatch();
             actor.publication.update(actor.session.core.conversation());
-            actor.history = History::private();
+            actor.history = History::private(actor.session.core.conversation());
             actor.view = Some(view);
             actor.publish_view();
             request.send(actor).map_err(|_| RuntimeError::Closed)?;
@@ -112,7 +113,6 @@ impl Instance for AgentActor {
             queued: self.session.core.queued_prompts().len(),
             completed_turns: 0,
             transcript: self.session.core.conversation().id(),
-            revision: self.session.core.conversation().revision(),
             pending: self.pending(),
             settings: self.session.core.session().config_options().to_vec(),
             listing_sessions: false,
@@ -159,7 +159,8 @@ impl AgentActor {
         let (config, runtime) = session.into_core();
         let session = LiveSession { core: AgentSession::new(config.clone()), runtime };
         let publication = sources.publish(session.core.conversation().id(), handle);
-        (Self { session, history: History::default(), publication, view: None }, config)
+        let history = History::new(session.core.conversation());
+        (Self { session, history, publication, view: None }, config)
     }
 
     fn publish_view(&mut self) {
@@ -256,37 +257,43 @@ impl AgentActor {
             self.publish_view();
         }
         let conversation = self.session.core.conversation();
-        if let Some(delta) = self.history.update(conversation, cx.state()) {
+        if let Some(delta) = self.history.update(conversation) {
             let switched = delta.patch.id() != cx.state().transcript;
             if switched {
-                cx.state_mut().sessions.clear();
+                let state = cx.state_mut();
+                state.sessions.clear();
+                state.transcript = delta.patch.id();
             }
             if switched
                 || delta.patch.items.iter().any(|item| matches!(item.content(), ConversationContent::Artifact(_)))
             {
                 self.publication.update(conversation);
             }
-            cx.state_mut().transcript = delta.patch.id();
-            cx.state_mut().revision = delta.patch.revision();
             cx.emit(delta);
         }
-        let state = cx.state_mut();
-        if !self.session.core.questions().map(|(id, _, _)| id.0).eq(state.pending.iter().map(|q| q.id)) {
-            state.pending = self.pending();
+        let core = &self.session.core;
+        if !core.questions().map(|(id, _, _)| id.0).eq(cx.state().pending.iter().map(|q| q.id)) {
+            cx.state_mut().pending = self.pending();
         }
-        state.session_id = self.session.core.session_id().to_string();
-        state.queued = self.session.core.queued_prompts().len();
-        state.activity = self.activity();
+        let (session_id, queued, activity) = (&*core.session_id().0, core.queued_prompts().len(), self.activity());
+        let state = cx.state();
+        // Streamed text changes none of these; borrowing the state mutably would copy all of it per token.
+        if (state.session_id.as_str(), state.queued, state.activity) != (session_id, queued, activity) {
+            let state = cx.state_mut();
+            state.session_id = session_id.to_string();
+            state.queued = queued;
+            state.activity = activity;
+        }
     }
 
-    fn enqueue(&mut self, text: String, cx: &mut Context<Self>) -> Result<(), AgentError> {
-        if text.trim().is_empty() {
+    fn enqueue(&mut self, submission: Submission, cx: &mut Context<Self>) -> Result<(), AgentError> {
+        if submission.text.trim().is_empty() {
             return Err(AgentError::InvalidInput);
         }
         if !self.session.core.foreground().is_idle() || self.session.core.queued_prompts().len() >= 64 {
             return Err(AgentError::Busy);
         }
-        self.session.core.submit(None, Submission { text, ..Submission::default() });
+        self.session.core.submit(None, submission);
         self.commit(cx);
         Ok(())
     }
@@ -307,22 +314,27 @@ impl AgentActor {
 impl AgentActor {
     fn prompt(&mut self, text: String, cx: &mut Context<Self>) -> Result<(), AgentError> {
         self.require_idle()?;
-        self.enqueue(text, cx)
+        self.enqueue(Submission { text, ..Submission::default() }, cx)
     }
 
     async fn submit(
         &mut self,
         text: String,
         attachments: Vec<super::Attachment>,
+        meta: Option<Map<String, Value>>,
+        idempotency_key: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<(), AgentError> {
+        let idempotency_key =
+            idempotency_key.map(IdempotencyKey::new).transpose().map_err(|_| AgentError::InvalidInput)?;
+        let submission = Submission { text, meta, idempotency_key, ..Submission::default() };
         if attachments.is_empty() {
-            return self.enqueue(text, cx);
+            return self.enqueue(submission, cx);
         }
         if !self.session.core.foreground().is_idle() || self.session.core.queued_prompts().len() >= 64 {
             return Err(AgentError::Busy);
         }
-        let prepared = super::attachment::prepare(self.session.core.session(), text, attachments).await?;
+        let prepared = super::attachment::prepare(self.session.core.session(), submission, attachments).await?;
         let result = prepared.submit(&mut self.session.core);
         self.commit(cx);
         result
