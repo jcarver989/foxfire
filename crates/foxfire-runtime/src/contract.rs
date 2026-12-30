@@ -59,7 +59,7 @@ pub struct Api<T: Block> {
     methods: Vec<(TypeId, MethodDescriptor)>,
     events: Vec<(TypeId, EventDescriptor)>,
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    wire: Adapters,
+    install: Vec<fn(&mut Adapters)>,
     block: PhantomData<T>,
 }
 
@@ -70,14 +70,14 @@ impl<T: Block> Api<T> {
             methods: Vec::new(),
             events: Vec::new(),
             #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-            wire: Adapters::new::<T>(),
+            install: Vec::new(),
             block: PhantomData,
         }
     }
 
     pub fn method<U: Method<Block = T>>(mut self, description: impl Into<String>) -> Self {
         #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-        self.wire.method::<U>();
+        self.install.push(Adapters::method::<U>);
         self.methods.push((
             TypeId::of::<U>(),
             MethodDescriptor {
@@ -96,7 +96,7 @@ impl<T: Block> Api<T> {
         T: Emits<U>,
     {
         #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-        self.wire.event::<T, U>();
+        self.install.push(Adapters::event::<T, U>);
         self.events.push((
             TypeId::of::<U>(),
             EventDescriptor { name: U::NAME.into(), description: U::DESCRIPTION.into(), payload: output_schema::<U>() },
@@ -122,7 +122,11 @@ impl<T: Block> Api<T> {
             return Err(RuntimeError::InvalidDefinition(T::NAME.into()));
         }
         let ids = self.events.iter().map(|(id, _)| *id).collect();
-        Ok((Self::descriptor(self.description, self.methods, self.events), self.wire, ids))
+        let mut wire = Adapters::new::<T>();
+        for install in self.install {
+            install(&mut wire);
+        }
+        Ok((Self::descriptor(self.description, self.methods, self.events), wire, ids))
     }
 
     /// Exports the contract in stable wire-name order without Rust type identities.
