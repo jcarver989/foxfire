@@ -4,7 +4,7 @@ use foxfire_acp::testing::{FakeAgent, SessionTools, pricing_comment};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_artifacts::store::InMemory;
 use foxfire_core::connection::ConnectionError;
-use foxfire_ui::ChatPane;
+use foxfire_ui::conversation::ChatPane;
 use foxfire_ui::ui::{ActiveReviewTheme, ActivityMotion};
 use rouge::core::inspect::{Missing, Stage};
 use rouge::core::testing::{TestError as UiError, TestUi};
@@ -422,12 +422,12 @@ fn draft_pairs(told: &Value) -> Vec<(u64, String)> {
 fn lay_out(pane: &ChatPane, sidebar: bool) -> impl View + use<> {
     let conversation = view! {
         <div flex_1 min_w=0.0 h_full flex col anchor={pane.stage}>
-            <div relative flex_1 min_h=0.0>{pane.transcript()}</div>
+            <div relative flex_1 min_h=0.0>{pane.transcript.view()}</div>
             <div flex_none flex col anchor={pane.dock}>
                 {pane.reconnect_banner()}
-                {pane.elicitation()}
+                {pane.elicitation.view()}
                 <div anchor={pane.composer_bounds}>{pane.composer.view()}</div>
-                <div flex items_center>{pane.options()}{pane.status()}</div>
+                <div flex items_center>{pane.options.view()}{pane.status.view()}</div>
             </div>
         </div>
     };

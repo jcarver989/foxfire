@@ -1,4 +1,4 @@
-use foxfire_shell::relay;
+use foxfire_ui::relay;
 use rouge::{App, WindowOptions};
 use rouge_widgets::bundled_fonts;
 use wasm_bindgen::prelude::{JsValue, wasm_bindgen};

@@ -1,5 +1,7 @@
 #![allow(dead_code, reason = "Each test binary uses only some of these helpers.")]
 
+pub(crate) mod browser;
+
 use agent_client_protocol::v2::schema::{Implementation, SessionId};
 use agent_client_protocol::{Client, ConnectTo};
 use foxfire_core::connection::{Connection, ConnectionError, Session};

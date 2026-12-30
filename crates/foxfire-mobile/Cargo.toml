@@ -18,7 +18,7 @@ crate-type = ["cdylib"]
 workspace = true
 
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
-foxfire-shell = { workspace = true }
+foxfire-ui = { workspace = true }
 rouge = { workspace = true, features = ["tokio-rt"] }
 rouge-widgets = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

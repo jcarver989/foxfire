@@ -1,20 +1,21 @@
 //! A window onto the one session a `foxfire-relay` serves.
 
+use crate::UNTITLED;
+use crate::driver::{OpenedSession, drive};
+use crate::platform::ChatPlatform;
+use crate::thread::{Thread, ThreadStatus};
+use crate::ui::tokens::{BASE_SIZE, Space};
+use crate::ui::{
+    ActiveReviewTheme, ActivityMotion, FontRole, IconName, InterfaceSize, PanelWidth, Slotted, ThemePreference, Toasts,
+    UiStyles, appearance, breadcrumb, list_row, themes, thread_header,
+};
 use crate::ui::{
     SettingsField, SettingsModel, ThreadShell, cloud_section, settings, settings_button, sidebar_group,
     sidebar_thread_row, thread_status_icon,
 };
 use crate::workspace::{Header, ThreadTab, Workspace};
-use crate::{UNTITLED, install};
 use foxfire_acp::websocket::Endpoint;
-use foxfire_ui::driver::{RuntimeLease, drive, open_runtime};
-use foxfire_ui::platform::ChatPlatform;
-use foxfire_ui::thread::{Thread, ThreadStatus};
-use foxfire_ui::ui::tokens::{BASE_SIZE, Space};
-use foxfire_ui::ui::{
-    ActiveReviewTheme, ActivityMotion, FontRole, IconName, InterfaceSize, PanelWidth, Slotted, ThemePreference, Toasts,
-    UiStyles, appearance, breadcrumb, list_row, themes, thread_header,
-};
+use foxfire_blocks::session::RuntimeLease;
 use rouge::core::{
     AnyView, Div, Ground, Ink, Scrollable, Styled, View, div, dynamic, input, keyboard_inset, scroll, scroll_handle,
     show, text, view, window_focused, window_handle,
@@ -32,7 +33,6 @@ pub fn connect(url: &str) -> impl View + use<> {
 
 /// Opens the relay's existing session when its row is selected.
 pub fn relay_view(endpoint: Endpoint, platform: Rc<dyn ChatPlatform>, storage: Rc<dyn Storage>) -> impl View {
-    install();
     let toasts = Toasts::install();
     let preference = signal(ThemePreference::default());
     let initial =
@@ -91,8 +91,9 @@ impl RelaySession {
         }
         let (endpoint, lease, platform) = self.source.get();
         let opened = self.scope.run(|| {
-            let thread =
-                Thread::connect(0, None, None, move |_| drive(|_| open_runtime(endpoint.clone(), lease.clone())));
+            let thread = Thread::connect(0, None, None, move |_| {
+                drive(|_| OpenedSession::connect(endpoint.clone(), lease.clone()))
+            });
             let focused = window_focused();
             thread.keep_connected(move || focused.get());
             (thread, Workspace::new(thread, platform))
@@ -218,7 +219,7 @@ impl RelayApp {
     fn conversation(self) -> Div {
         let session = self.session;
         let (thread, workspace) = session.open();
-        let gutter = workspace.chat().gutter();
+        let gutter = workspace.chat().transcript.gutter();
         let header = thread_header(
             move || if workspace.tab() == ThreadTab::Chat { gutter.get() } else { 0.0 },
             self.shell.reopen(),

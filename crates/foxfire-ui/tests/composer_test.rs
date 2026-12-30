@@ -1,4 +1,4 @@
-use foxfire_ui::ChatPane;
+use foxfire_ui::conversation::ChatPane;
 use foxfire_ui::driver::drive;
 use foxfire_ui::thread::Thread;
 use rouge::core::inspect::Missing;

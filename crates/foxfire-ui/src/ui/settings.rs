@@ -1,10 +1,10 @@
-use clankerdiff_ui_core::{Appearance, AppearanceMode, ThemeChoice, ThemePreference};
-use foxfire_ui::ui::tokens::{Space, UNIT};
-use foxfire_ui::ui::{
+use crate::ui::tokens::{Space, UNIT};
+use crate::ui::{
     ActiveReviewTheme, ButtonVariant, IconButton, IconName, InterfaceSize, Material, ModalSize, ThemePickerEvent,
     UiStyles, button, icon_button, key_hints, modal, number_field, search_picker, segment, segmented_control,
     theme_picker, themes, toggle,
 };
+use clankerdiff_ui_core::{Appearance, AppearanceMode, ThemeChoice, ThemePreference};
 use rouge::core::{AnyView, Div, Placement, Styled, View, div, dynamic, input, pct, scroll, text, view};
 use rouge::reactive::{Callback, Memo, Signal, effect, memo, signal, untrack};
 use rouge::widgets::{Slotted, list_group, popover};

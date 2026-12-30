@@ -1,5 +1,5 @@
-use foxfire_ui::ui::tokens::Radius;
-use foxfire_ui::ui::{ActivityMotion, Theme, may_animate};
+use crate::ui::tokens::Radius;
+use crate::ui::{ActivityMotion, Theme, may_animate};
 use rouge::core::{
     Div, Ease, Ground, Inputs, Motion, Rect, ShaderEffect, Styled, Tween, anchor, div, switch, window_focused,
 };

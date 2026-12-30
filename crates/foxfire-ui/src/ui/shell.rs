@@ -1,8 +1,6 @@
-use foxfire_ui::thread::ThreadStatus;
-use foxfire_ui::ui::tokens::{
-    HEADER_HEIGHT, ICON_SIZE, PANEL_GUTTER, Pace, ROW_HEIGHT, Space, TWO_LINE_ROW_HEIGHT, UNIT,
-};
-use foxfire_ui::ui::{
+use crate::thread::ThreadStatus;
+use crate::ui::tokens::{HEADER_HEIGHT, ICON_SIZE, PANEL_GUTTER, Pace, ROW_HEIGHT, Space, TWO_LINE_ROW_HEIGHT, UNIT};
+use crate::ui::{
     ActivityState, FontRole, Icon, IconName, ListRow, PanelWidth, Side, Slotted, StyledExt, UiStyles, activity, chord,
     empty_state, hint, icon_button, icon_slot, list_row, section_header, selection, tree_row,
 };
@@ -219,7 +217,7 @@ pub fn thread_status_icon(row: &str, status: ThreadStatus) -> AnyView {
         ThreadStatus::Disconnected => {
             ("disconnected", "Disconnected", "warning-triangle", Some(IconName::TriangleAlert), Ink::Destructive)
         }
-        ThreadStatus::Idle | ThreadStatus::Dormant => {
+        ThreadStatus::Idle => {
             return tagged(format!("{row}-conversation-icon"), Icon::new(IconName::MessageSquareText, Ink::Muted));
         }
     };

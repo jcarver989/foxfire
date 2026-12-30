@@ -1,4 +1,3 @@
-pub use foxfire_shell::ui::*;
 pub use foxfire_ui::ui::*;
 
 use crate::ui::tokens::{MODAL_WIDTH, PICKER_LIST_HEIGHT};

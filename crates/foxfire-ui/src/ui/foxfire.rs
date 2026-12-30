@@ -1,16 +1,15 @@
-use foxfire_ui::ui::tokens::Pace;
-use foxfire_ui::ui::{Activity, ActivityState, may_animate};
-use rouge::core::{Corners, Div, Fill, Keyframes, Pose, Styled, View, anchor, div, each, switch, view};
-use rouge::reactive::{memo, stored};
+use crate::ui::tokens::Pace;
+use crate::ui::{ActivityState, may_animate};
+use rouge::core::{Corners, Div, Fill, Keyframes, Pose, Prop, Styled, View, anchor, div, each, switch, view};
+use rouge::reactive::{Memo, memo, stored};
 use std::f32::consts::TAU;
 
 /// A quiet activity mark: a 3×3 matrix of cells, lit in a different pattern for each state.
 /// Cells move on compositor keyframes, so a running mark never relays out or repaints; each new state fades in.
 /// Waiting is always still; reduced motion, loss of focus, and clipping also stop the clock.
-pub fn foxfire(activity: Activity) -> Div {
-    let Activity { size, tint, state } = activity;
+pub(super) fn foxfire(size: f32, tint: Prop<Fill>, state: Memo<ActivityState>) -> Div {
     let tint = stored(tint);
-    let fill = move || tint.with(|tint| tint());
+    let fill = move || tint.with(Prop::get);
     let frame = anchor();
     let allowed = may_animate(frame);
     let animated = memo(move || state.get() != ActivityState::Waiting && allowed.get());

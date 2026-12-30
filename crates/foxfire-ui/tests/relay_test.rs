@@ -4,7 +4,7 @@ use foxfire_acp::testing::{FakeAgent, Question};
 use foxfire_core::testing::TestWorkspace;
 use rouge::core::inspect::Stage;
 use rouge::core::{Point, Size};
-use support::{BrowserBuilder, TestError};
+use support::browser::{BrowserBuilder, TestError};
 
 mod support;
 

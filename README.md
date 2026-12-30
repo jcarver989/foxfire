@@ -90,8 +90,7 @@ This is also an internal preview. On a real device, verify keyboard composition,
 - `foxfire`: the terminal client binary (`cargo install foxfire`).
 - `foxfire-tui`: embeddable terminal UI.
 - `foxfire-desktop`: native desktop client.
-- `foxfire-ui`: brand-neutral Rouge views and headless controllers for a host to build an agent app from, and the session backend contract.
-- `foxfire-shell`: Foxfire's shell, workspace, and relay connection shared by its apps.
+- `foxfire-ui`: Foxfire's Rouge views, workspace and relay connection shared by its graphical apps, and the session backend contract.
 - `foxfire-web`: browser host for a relay's live session with `?runtime=ws://…`.
 - `foxfire-mobile`: iOS and Android hosts for a live relay session.
 - `foxfire-relay`: hosts workspace blocks with a shared agent, or a [workspace without an agent](crates/foxfire-relay/README.md#workspace-blocks-without-an-agent) for the [`foxfire api` and `foxfire block` commands](crates/foxfire/README.md#remote-blocks).

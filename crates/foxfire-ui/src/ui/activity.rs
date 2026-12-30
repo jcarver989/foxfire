@@ -1,8 +1,8 @@
-use rouge::core::{Anchor, AnyView, Div, Fill, IntoProp, Prop, Styled, View, div, view, window_focused};
-use rouge::reactive::{Memo, Signal, expect_context, memo, provide_context, signal, stored, use_context};
-use std::rc::Rc;
+use super::foxfire::foxfire;
+use rouge::core::{Anchor, Div, Fill, IntoProp, window_focused};
+use rouge::reactive::{Memo, Signal, expect_context, memo, provide_context, signal, use_context};
 
-/// What an agent is doing, for a host's mark to show.
+/// What an agent is doing, for its mark to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActivityState {
     Connecting,
@@ -17,23 +17,9 @@ pub enum ActivityState {
 #[derive(Clone, Copy)]
 pub struct ActivityMotion(Signal<bool>);
 
-/// Draws a host's mark wherever an agent's activity is shown.
-#[derive(Clone)]
-pub struct ActivityMark(Rc<dyn Fn(Activity) -> AnyView>);
-
-/// One place an agent's activity is shown.
-pub struct Activity {
-    pub size: f32,
-    pub tint: Rc<dyn Fn() -> Fill>,
-    pub state: Memo<ActivityState>,
-}
-
-/// An agent's activity, drawn with the host's mark. Pair it with a label rather than relying on its color or motion.
+/// An agent's activity. Pair it with a label rather than relying on its color or motion.
 pub fn activity<T>(size: f32, tint: impl IntoProp<Fill, T>, state: impl Fn() -> ActivityState + 'static) -> Div {
-    let tint = stored(tint.into_prop());
-    let activity = Activity { size, tint: Rc::new(move || tint.with(Prop::get)), state: memo(state) };
-    let mark = use_context::<ActivityMark>().map(|ActivityMark(draw)| draw(activity));
-    view! { <div flex_none relative size=size pass_through>{mark}</div> }
+    foxfire(size, tint.into_prop(), memo(state))
 }
 
 /// Whether something that moves should: its window has focus, it is in view and motion is not reduced.
@@ -79,12 +65,5 @@ impl ActivityMotion {
     #[must_use]
     pub fn reduced(self) -> bool {
         self.0.get()
-    }
-}
-
-impl ActivityMark {
-    /// Draws every activity in this scope with `mark`.
-    pub fn provide<T: View>(mark: impl Fn(Activity) -> T + 'static) {
-        provide_context(Self(Rc::new(move |activity| mark(activity).into_any())));
     }
 }

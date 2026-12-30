@@ -1,16 +1,17 @@
-use crate::conversation::{dock, fire};
-use agent_client_protocol::v2::schema as acp;
-use clankerdiff_core::RepoPath;
-use foxfire_ui::platform::ChatPlatform;
-use foxfire_ui::thread::{Thread, ThreadEvent, ThreadStatus};
-use foxfire_ui::ui::tokens::{GROUP_HEIGHT, HEADER_HEIGHT, Radius, Space, UNREAD_DOT_SIZE};
-use foxfire_ui::ui::{
+use crate::conversation::ChatPane;
+use crate::platform::ChatPlatform;
+use crate::thread::{Thread, ThreadEvent, ThreadStatus};
+use crate::ui::tokens::{GROUP_HEIGHT, HEADER_HEIGHT, Radius, Space, UNREAD_DOT_SIZE};
+use crate::ui::{
     ButtonVariant, ControlSize, IconName, Material, MaterialExt, NoticeTone, Slotted, Toasts, UiStyles, button,
     popping, segment, segmented_control, toast,
 };
-use foxfire_ui::{ArtifactReview, ChatPane, Files};
+use crate::{ArtifactReview, Files};
+use agent_client_protocol::v2::schema as acp;
+use clankerdiff_core::RepoPath;
 use rouge::core::{AnyView, Color, Div, Ground, Motion, Styled, View, div, dynamic, motion, show, text, view};
 use rouge::reactive::{Callback, Signal, effect, memo, signal, untrack};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 
 /// A thread's conversation, files and artifact review, and which of them is shown.
@@ -102,8 +103,8 @@ impl Workspace {
         let fresh = memo(move || chat.get() && thread.is_fresh());
         let shown = memo(move || self.tab.get());
         let content = dynamic(move || match (shown.get(), header) {
-            (ThreadTab::Chat, Header::Floating) => untrack(|| self.chat.transcript()).into_any(),
-            (ThreadTab::Chat, Header::Above) => untrack(|| self.chat.transcript_below_header()).into_any(),
+            (ThreadTab::Chat, Header::Floating) => untrack(|| self.chat.transcript.view()).into_any(),
+            (ThreadTab::Chat, Header::Above) => untrack(|| self.chat.transcript.below_header().view()).into_any(),
             (ThreadTab::Files, _) => below(header, untrack(|| self.files.view())),
             (ThreadTab::Review, _) => below(header, untrack(|| self.review.view())),
         });
@@ -111,7 +112,7 @@ impl Workspace {
             <div test_id="conversation-surface" relative size_full min_h=0.0 anchor={self.chat.stage}>
                 {content}
                 {self.review_pill()}
-                <show when={move || fresh.get()}>{fire(&self.chat, reveal)}</show>
+                <show when={move || fresh.get()}>{self.chat.fire(reveal)}</show>
                 <show when={move || chat.get()}>{dock(reveal)}</show>
             </div>
         }
@@ -119,7 +120,7 @@ impl Workspace {
 
     /// The dock without any host-specific controls.
     pub fn dock(self, reveal: Motion) -> Div {
-        dock(&self.chat, reveal, None::<AnyView>, None::<AnyView>)
+        self.chat.dock(reveal, None::<AnyView>, None::<AnyView>)
     }
 
     /// Chooses what is shown, and marks what happened out of sight.
@@ -210,7 +211,7 @@ fn open_location(
         return thread.report_error(&message);
     };
     show_tab(thread, tab, seen, ThreadTab::Files);
-    files.open(file, location.line.map(std::num::NonZeroU32::get));
+    files.open(file, location.line.map(NonZeroU32::get));
 }
 
 fn below(header: Header, content: impl View) -> AnyView {

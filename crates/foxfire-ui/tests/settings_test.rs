@@ -2,7 +2,7 @@ use rouge::core::inspect::{Missing, Stage};
 use rouge::core::testing::TestError as UiError;
 use rouge::core::{Appearance, Point};
 use rouge::persist::MemoryStorage;
-use support::{BrowserBuilder, TestError};
+use support::browser::{BrowserBuilder, TestError};
 
 mod support;
 

@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "Each test binary uses only some of these helpers.")]
-
 use agent_client_protocol::v2::schema::Implementation;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_acp::websocket::Endpoint;
@@ -8,8 +6,8 @@ use foxfire_core::connection::Connection;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::testing::websocket;
 use foxfire_runtime::{RpcServer, Runtime as BlockRuntime, RuntimeError};
-use foxfire_shell::relay::relay_view;
 use foxfire_ui::platform::ChatPlatform;
+use foxfire_ui::relay::relay_view;
 use foxfire_ui::ui::ActiveReviewTheme;
 use rouge::core::testing::{TestError as UiError, TestUi};
 use rouge::core::{InputKind, inspect::Stage};

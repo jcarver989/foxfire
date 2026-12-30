@@ -1,6 +1,6 @@
 use crate::preferences::Preferences;
 use crate::ui::{InterfaceSize, SettingsField, SettingsModel};
-use foxfire_shell::ui::settings as settings_view;
+use foxfire_ui::ui::settings as settings_view;
 use rouge::core::View;
 use rouge::reactive::{Callback, memo};
 

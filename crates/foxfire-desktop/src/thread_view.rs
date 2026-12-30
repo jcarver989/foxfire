@@ -7,9 +7,8 @@ use crate::threads::Thread;
 use crate::ui::tokens::TINT_ALPHA;
 use crate::ui::{Theme, ThreadShell, breadcrumb, grid_overlay, presence, thread_header};
 use clankerdiff_core::RepoPath;
-use foxfire_shell::conversation::dock;
-use foxfire_shell::workspace::{Header, ThreadTab, Workspace};
 use foxfire_ui::Files;
+use foxfire_ui::workspace::{Header, ThreadTab, Workspace};
 use rouge::core::{Color, FileDropEvent, FileDropPhase, Motion, Styled, View, div, dynamic, px, show, view};
 use rouge::reactive::{Signal, Stored, memo, signal, stored};
 use std::rc::Rc;
@@ -80,7 +79,7 @@ impl ThreadView {
             };
             crumbs.current(title.get())
         });
-        let gutter = workspace.chat().gutter();
+        let gutter = workspace.chat().transcript.gutter();
         thread_header(
             move || if workspace.tab() == ThreadTab::Chat { gutter.get() } else { 0.0 },
             shell.reopen(),
@@ -109,7 +108,7 @@ impl ThreadView {
                 }
             }
         };
-        let (grid_shown, gutter) = (self.grid_shown, workspace.chat().gutter());
+        let (grid_shown, gutter) = (self.grid_shown, workspace.chat().transcript.gutter());
         let scrollbar = move || px(if chat.get() { gutter.get() } else { 0.0 });
         let grid = view! {
             <div absolute top=0.0 bottom=0.0 left=0.0 right=scrollbar pass_through>
@@ -132,7 +131,7 @@ impl ThreadView {
         let open = memo(move || past.is_open());
         let actions = show(move || offered.get(), move || past.toggle_view());
         let tray = presence(move || open.get(), move || past.tray_view(move || composer.focus()));
-        dock(&chat, reveal, actions, tray)
+        chat.dock(reveal, actions, tray)
             .bind_key(chord(PAST_SESSIONS_KEYS), TogglePastSessions)
             .on_action(move |_: &TogglePastSessions| self.past.toggle())
     }

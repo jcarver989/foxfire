@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-foxfire-shell = { workspace = true }
+foxfire-ui = { workspace = true }
 rouge = { workspace = true }
 rouge-widgets = { workspace = true }
 wasm-bindgen = "0.2"

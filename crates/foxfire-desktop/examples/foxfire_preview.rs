@@ -5,7 +5,6 @@ use foxfire_desktop::ui::{
     ActiveReviewTheme, ActivityMotion, ActivityState, ButtonVariant, ControlSize, Icon, IconName, UI_FONT, UiStyles,
     activity, button, tokens::Space,
 };
-use foxfire_shell::install;
 use rouge::core::{Color, Styled, View, div, scroll, text, view};
 use rouge::reactive::{Runtime, signal, sleep, spawn};
 use rouge::{App, WindowOptions};
@@ -83,7 +82,6 @@ fn main() {
 
 fn preview(reduced: bool) -> impl View {
     let _ = ActiveReviewTheme::install(ReviewTheme::default());
-    install();
     let motion = ActivityMotion::install(reduced);
     let selected = signal(ActivityState::Thinking);
     let cycling = signal(false);

@@ -1,4 +1,4 @@
-use foxfire_shell::relay;
+use foxfire_ui::relay;
 use rouge::{App, AppError, WindowOptions};
 use rouge_widgets::bundled_fonts;
 use rustls::crypto::ring;
