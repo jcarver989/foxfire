@@ -25,6 +25,10 @@ fn portable_client_and_descriptor() -> TestResult {
     assert_eq!(serde_json::from_str::<Catalog>(&serde_json::to_string(&catalog)?)?, catalog);
     let expected = serde_json::from_str::<Catalog>(include_str!("reference/catalog.json"))?;
     assert_eq!(catalog, expected);
+    assert_eq!(catalog.lookup(Counter::NAME), Some(json!(Counter::descriptor())));
+    assert_eq!(catalog.lookup("test.counter.read"), Some(json!(expected.blocks[0].methods[0])));
+    assert_eq!(catalog.lookup("test.counter.changed"), Some(json!(expected.blocks[0].events[0])));
+    assert_eq!(catalog.lookup("read"), None);
     Ok(())
 }
 

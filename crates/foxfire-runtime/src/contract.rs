@@ -8,10 +8,14 @@ use std::str::FromStr;
 use derive_more::Display;
 use schemars::{JsonSchema, Schema, SchemaGenerator, generate::SchemaSettings};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value as Json, to_value};
 use thiserror::Error;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 use uuid::Uuid;
 use uuid::fmt::Simple;
+
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+use crate::host::Adapters;
 
 /// A value that can cross the runtime boundary or travel directly between local tasks.
 pub trait Payload: Serialize + DeserializeOwned + JsonSchema + Send + Sync + 'static {}
@@ -54,15 +58,26 @@ pub struct Api<T: Block> {
     description: String,
     methods: Vec<(TypeId, MethodDescriptor)>,
     events: Vec<(TypeId, EventDescriptor)>,
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+    wire: Adapters,
     block: PhantomData<T>,
 }
 
 impl<T: Block> Api<T> {
     pub fn new(description: impl Into<String>) -> Self {
-        Self { description: description.into(), methods: Vec::new(), events: Vec::new(), block: PhantomData }
+        Self {
+            description: description.into(),
+            methods: Vec::new(),
+            events: Vec::new(),
+            #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+            wire: Adapters::new::<T>(),
+            block: PhantomData,
+        }
     }
 
     pub fn method<U: Method<Block = T>>(mut self, description: impl Into<String>) -> Self {
+        #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+        self.wire.method::<U>();
         self.methods.push((
             TypeId::of::<U>(),
             MethodDescriptor {
@@ -80,6 +95,8 @@ impl<T: Block> Api<T> {
     where
         T: Emits<U>,
     {
+        #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+        self.wire.event::<T, U>();
         self.events.push((
             TypeId::of::<U>(),
             EventDescriptor { name: U::NAME.into(), description: U::DESCRIPTION.into(), payload: output_schema::<U>() },
@@ -88,7 +105,10 @@ impl<T: Block> Api<T> {
     }
 
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    pub(crate) fn validate<U>(&self, bindings: &HashMap<TypeId, U>) -> Result<Vec<TypeId>, RuntimeError> {
+    pub(crate) fn bind<U>(
+        self,
+        bindings: &HashMap<TypeId, U>,
+    ) -> Result<(BlockDescriptor, Adapters, Vec<TypeId>), RuntimeError> {
         let mut names = HashSet::new();
         let mut ids = HashSet::new();
         let methods = self.methods.iter().map(|(id, m)| (id, &m.name));
@@ -101,19 +121,28 @@ impl<T: Block> Api<T> {
         {
             return Err(RuntimeError::InvalidDefinition(T::NAME.into()));
         }
-        Ok(self.events.iter().map(|(id, _)| *id).collect())
+        let ids = self.events.iter().map(|(id, _)| *id).collect();
+        Ok((Self::descriptor(self.description, self.methods, self.events), self.wire, ids))
     }
 
     /// Exports the contract in stable wire-name order without Rust type identities.
     pub fn into_descriptor(self) -> BlockDescriptor {
-        let mut methods: Vec<_> = self.methods.into_iter().map(|(_, method)| method).collect();
-        let mut events: Vec<_> = self.events.into_iter().map(|(_, event)| event).collect();
+        Self::descriptor(self.description, self.methods, self.events)
+    }
+
+    fn descriptor(
+        description: String,
+        methods: Vec<(TypeId, MethodDescriptor)>,
+        events: Vec<(TypeId, EventDescriptor)>,
+    ) -> BlockDescriptor {
+        let mut methods: Vec<_> = methods.into_iter().map(|(_, method)| method).collect();
+        let mut events: Vec<_> = events.into_iter().map(|(_, event)| event).collect();
         methods.sort_by(|a, b| a.name.cmp(&b.name));
         events.sort_by(|a, b| a.name.cmp(&b.name));
         BlockDescriptor {
             name: T::NAME.into(),
             version: T::VERSION,
-            description: self.description,
+            description,
             config: input_schema::<T::Config>(),
             state: output_schema::<T::State>(),
             methods,
@@ -134,6 +163,31 @@ fn output_schema<T: Payload>() -> Schema {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Catalog {
     pub blocks: Vec<BlockDescriptor>,
+}
+
+impl Catalog {
+    /// Find a contract by its exact wire name.
+    pub fn block(&self, name: &str) -> Option<&BlockDescriptor> {
+        self.blocks.iter().find(|b| b.name == name)
+    }
+
+    /// Resolve an exact block name, qualified method or event for dynamic clients.
+    pub fn lookup(&self, name: &str) -> Option<Json> {
+        if let Some(block) = self.block(name) {
+            return to_value(block).ok();
+        }
+        for block in &self.blocks {
+            if let Some(short) = name.strip_prefix(&block.name).and_then(|s| s.strip_prefix('.'))
+                && let Some(method) = block.methods.iter().find(|m| m.name == short)
+            {
+                return to_value(method).ok();
+            }
+            if let Some(event) = block.events.iter().find(|e| e.name == name) {
+                return to_value(event).ok();
+            }
+        }
+        None
+    }
 }
 
 /// A portable block definition with standalone JSON schemas.
@@ -304,7 +358,8 @@ pub struct Event<T> {
 }
 
 /// A runtime failure distinct from a method's declared domain error.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RuntimeError {
     #[error("block not found")]
     NotFound,
@@ -328,15 +383,22 @@ pub enum RuntimeError {
     Cancelled,
     #[error("block closed")]
     Closed,
+    #[error("transport lost; request outcome unknown")]
+    #[serde(skip)]
+    TransportLost,
     #[error("runtime unavailable")]
     Unavailable,
     #[error("invalid block ID")]
+    #[serde(skip)]
     InvalidId,
     #[error("invalid block key")]
+    #[serde(skip)]
     InvalidKey,
     #[error("invalid block definition: {0}")]
+    #[serde(skip)]
     InvalidDefinition(String),
     #[error("block factory failed: {0}")]
+    #[serde(skip)]
     Factory(String),
 }
 
