@@ -1,6 +1,9 @@
+use foxfire_blocks::agent::{Agent, AgentConfig};
+use foxfire_blocks::artifact::Artifact;
 use foxfire_blocks::diff::DiffTarget;
 use foxfire_blocks::file_tree::{FileTree, file_tree_api};
 use foxfire_blocks::files::{FileSelected, InvalidPath, RepoPath};
+use foxfire_blocks::review::Review;
 use foxfire_runtime::Block;
 use serde_json::json;
 
@@ -22,6 +25,12 @@ fn local_and_wire_paths_share_validation() -> Result<(), serde_json::Error> {
 
 #[test]
 fn catalog_is_portable() {
+    assert_eq!(Artifact::descriptor().name, "foxfire.artifact");
+    assert_eq!(Review::descriptor().events[0].name, "foxfire.review.review_submitted");
+    let agent = Agent::descriptor();
+    assert_eq!(agent.name, "foxfire.agent");
+    assert_eq!(agent.events[0].name, "foxfire.agent.transcript_delta");
+    assert!(serde_json::from_value::<AgentConfig>(json!({"command":["agent"]})).is_err());
     let descriptor = FileTree::descriptor();
     assert_eq!(descriptor.name, "foxfire.file_tree");
     assert_eq!(descriptor.version, 1);
@@ -35,9 +44,9 @@ fn catalog_is_portable() {
 #[test]
 fn portable_handles_implement_generated_client_traits() {
     use foxfire_blocks::diff::Diff;
-    use foxfire_blocks::prelude::{DiffExt, FileTreeExt, WorkspaceExt};
+    use foxfire_blocks::prelude::{AgentExt, DiffExt, FileTreeExt, WorkspaceExt};
     use foxfire_blocks::workspace::Workspace;
     use foxfire_runtime::BlockHandle;
-    fn check<T: FileTreeExt, U: DiffExt, V: WorkspaceExt>() {}
-    check::<BlockHandle<FileTree>, BlockHandle<Diff>, BlockHandle<Workspace>>();
+    fn check<T: FileTreeExt, U: DiffExt, V: WorkspaceExt, W: AgentExt>() {}
+    check::<BlockHandle<FileTree>, BlockHandle<Diff>, BlockHandle<Workspace>, BlockHandle<Agent>>();
 }

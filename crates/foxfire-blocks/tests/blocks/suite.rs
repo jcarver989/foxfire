@@ -1,19 +1,28 @@
+#[path = "agent_test.rs"]
+mod agent_test;
 #[path = "code_review_test.rs"]
 mod code_review_test;
 #[path = "diff_test.rs"]
 mod diff_test;
 #[path = "file_tree_test.rs"]
 mod file_tree_test;
+#[path = "review_test.rs"]
+mod review_test;
+#[path = "transcript_test.rs"]
+mod transcript_test;
 #[path = "workspace_test.rs"]
 mod workspace_test;
 
+use foxfire_blocks::agent::{AgentError, TranscriptSyncError};
 use foxfire_blocks::diff::{Diff, DiffConfig, DiffError, DiffView, DocumentRevision, Side};
 use foxfire_blocks::file_tree::{FileTree, TreeConfig, TreeError};
 use foxfire_blocks::files::{InvalidPath, RepoPath};
 use foxfire_blocks::prelude::*;
+use foxfire_blocks::review::{DeliveryError, ReviewError};
 use foxfire_blocks::workspace::WorkspaceError;
 use foxfire_blocks::{CodeReview, wait_for_document, workspace};
 use foxfire_core::testing::TestWorkspace;
+use foxfire_runtime::WatchError;
 use foxfire_runtime::{BlockHandle, CallError, Client, RpcError, Runtime, RuntimeError, StreamError};
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
@@ -42,7 +51,21 @@ pub(crate) enum TestError {
     Rpc(#[from] RpcError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    #[error("selection stream ended")]
+    #[error(transparent)]
+    Agent(#[from] CallError<AgentError>),
+    #[error(transparent)]
+    Review(#[from] CallError<ReviewError>),
+    #[error(transparent)]
+    Delivery(#[from] DeliveryError),
+    #[error(transparent)]
+    Transcript(#[from] TranscriptSyncError),
+    #[error(transparent)]
+    Watch(#[from] WatchError),
+    #[error(transparent)]
+    Upstream(#[from] agent_client_protocol::Error),
+    #[error(transparent)]
+    Receiver(#[from] tokio::sync::oneshot::error::RecvError),
+    #[error("stream ended")]
     Ended,
 }
 

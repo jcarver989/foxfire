@@ -1,12 +1,19 @@
 use super::*;
+use foxfire_blocks::review::Review;
 use foxfire_core::native::local_status;
 use foxfire_runtime::{Block, BlockKey, Catalog, Lifetime};
 
 #[tokio::test]
 async fn catalog_matches_portable_contracts() -> TestResult {
     let fixture = Fixture::open(TestWorkspace::new()).await?;
-    let expected =
-        Catalog { blocks: vec![Diff::descriptor(), FileTree::descriptor(), workspace::Workspace::descriptor()] };
+    let expected = Catalog {
+        blocks: vec![
+            Diff::descriptor(),
+            FileTree::descriptor(),
+            Review::descriptor(),
+            workspace::Workspace::descriptor(),
+        ],
+    };
     assert_eq!(fixture.client.describe().await?, expected);
     fixture.shutdown().await
 }
