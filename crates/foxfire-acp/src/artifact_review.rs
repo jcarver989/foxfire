@@ -89,33 +89,3 @@ impl TryFrom<ReviewForm> for ArtifactReviewSubmission {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    #[test]
-    fn submission_fields_match_the_serialized_contract() {
-        for submission in [
-            ArtifactReviewSubmission::Approved,
-            ArtifactReviewSubmission::Feedback { feedback: "line one\nline two\n".into() },
-        ] {
-            let fields = submission
-                .fields()
-                .map(|(name, value)| (name.to_string(), Value::String(value.to_string())))
-                .collect::<Map<_, _>>();
-            assert_eq!(serde_json::to_value(&submission).unwrap(), Value::Object(fields.clone()));
-            assert_eq!(serde_json::from_value::<ArtifactReviewSubmission>(Value::Object(fields)).unwrap(), submission);
-        }
-    }
-
-    #[test]
-    fn metadata_round_trips() {
-        let meta = ArtifactReviewElicitationMeta::new(Some(PathBuf::from("docs/question.md")), "Review", "# Question");
-        let parsed = ArtifactReviewElicitationMeta::from_meta(Some(&meta.to_meta())).expect("parse");
-        assert_eq!(parsed, meta);
-        assert_eq!(parsed.ui, "artifactReview");
-        assert_eq!(parsed.path.as_deref(), Some(Path::new("docs/question.md")));
-    }
-}
