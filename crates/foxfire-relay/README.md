@@ -8,7 +8,11 @@ Host one Foxfire runtime at `ws://127.0.0.1:7777/blocks/v1`. Both modes start a 
 foxfire-relay serve --cwd . -- aether acp
 ```
 
-This starts a JSON-RPC listener at `ws://127.0.0.1:7777/blocks/v1` with one runtime-owned `foxfire.agent` named `agent/default`. Only the host chooses the command. Clients share control of the conversation, including permission responses. If the agent exits, its block disappears but the workspace blocks and listener remain available.
+This starts the agent and, once it is ready, a JSON-RPC listener at `ws://127.0.0.1:7777/blocks/v1` with one runtime-owned `foxfire.agent` named `agent/default`. Until then connections are refused, so clients can simply retry. Only the host chooses the command. Clients share control of the conversation, including permission responses. If the agent exits, the relay exits with an error, so that a supervisor can restart both.
+
+A restarted relay resumes the workspace's most recently updated session with its full history. It starts a new session only if there is none, or if the agent cannot list or replay sessions. If the agent refuses to resume the session, the relay stops with an error instead of presenting a blank conversation.
+
+By default, clients see a redacted conversation, without tool inputs and outputs, embedded files or private metadata such as a prompt's author. Set `--transcripts full` (or `FOXFIRE_RELAY_TRANSCRIPTS=full`) to share everything the agent sent, but only if every client that can connect may see it. Items too large for one message are visibly shortened.
 
 ```sh
 export FOXFIRE_RUNTIME=ws://127.0.0.1:7777/blocks/v1
@@ -35,7 +39,7 @@ This serves `foxfire.workspace`, `foxfire.file_tree`, `foxfire.diff` and `foxfir
 
 Both blocks modes default to loopback. Admitted clients share workspace access. The relay denies direct Git repository actions such as staging via `foxfire.diff`; this does not limit what the upstream agent can do. If you bind to a non-loopback address, restrict direct access to the listener and put authentication and TLS at the proxy. Use `wss://` for remote connections. The proxy must handle any deployment-specific headers or WebSocket subprotocol negotiation; the relay does not inspect credentials or select a subprotocol.
 
-Browser connections are denied by default. To allow a browser application, set `--allow-origin https://app.example.com` (exact origin, no trailing slash) and preserve the `Origin` header at the proxy. This check is not authentication: native clients can omit `Origin`.
+Browser connections are denied by default. To allow a browser application, set `--allow-origin https://app.example.com` (exact origin, no trailing slash; repeat the option to allow several) and preserve the `Origin` header at the proxy. This check is not authentication: native clients can omit `Origin`.
 
 ## Validating startup
 
@@ -44,7 +48,7 @@ foxfire-relay validate ws://127.0.0.1:7777/blocks/v1
 foxfire-relay validate ws://127.0.0.1:7777/blocks/v1 --require-agent
 ```
 
-The first command checks the runtime handshake and reads the runtime-owned `workspace`. The second also reads `agent/default`. Neither creates blocks, retains a session lease, nor sends prompts. A busy agent is ready. After agent exit only the workspace check succeeds. The URL defaults to the local endpoint above. `--timeout` bounds the whole check in seconds (default 30); only connection setup is retried.
+The first command checks the runtime handshake and reads the runtime-owned `workspace`. The second also reads `agent/default`. Neither creates blocks, retains a session lease, nor sends prompts. A busy agent is ready. The URL defaults to the local endpoint above. `--timeout` bounds the whole check in seconds (default 30); only connection setup is retried.
 
 ## Activity events
 
@@ -56,12 +60,12 @@ The relay watches the shared agent block even when no clients are connected. It 
 
 ```jsonl
 {"seq":1,"sessionId":"s1","activity":"idle","queued":0,"pendingRequests":0,"completedTurns":0}
-{"seq":2,"sessionId":"s1","activity":"working","queued":0,"pendingRequests":0,"completedTurns":0}
-{"seq":3,"sessionId":"s1","activity":"requires_action","queued":0,"pendingRequests":1,"completedTurns":0}
-{"seq":4,"sessionId":"s1","activity":"idle","queued":0,"pendingRequests":0,"completedTurns":1}
+{"seq":2,"sessionId":"s1","activity":"working","queued":0,"pendingRequests":0,"completedTurns":0,"prompt":{"messageId":"m1","meta":null}}
+{"seq":3,"sessionId":"s1","activity":"requires_action","queued":0,"pendingRequests":1,"completedTurns":0,"prompt":{"messageId":"m1","meta":null}}
+{"seq":4,"sessionId":"s1","activity":"idle","queued":0,"pendingRequests":0,"completedTurns":1,"prompt":{"messageId":"m1","meta":null},"lastTurn":{"number":1,"outcome":"completed","prompt":{"messageId":"m1","meta":null}}}
 ```
 
-`pendingRequests` counts outstanding permissions and other questions, including those from child sessions. `completedTurns` counts finished (not cancelled) turns for the lifetime of the agent block, including fast turns between snapshots. `seq` counts output lines, not turns. This is a current-state watch, not a lossless turn log: rapid intermediate changes can coalesce. No prompt content, permission details, message metadata or ACP stop reasons are included. A slow reader does not block the runtime; a broken output stream stops reporting, not serving.
+`pendingRequests` counts outstanding permissions and other questions, including those from child sessions. `completedTurns` counts finished (not cancelled) turns for the lifetime of the agent block, including fast turns between snapshots. `prompt` identifies the latest prompt to reach this session. `lastTurn` describes the latest turn to end: its `outcome` is `completed`, `cancelled` or `failed`, and its `number` counts all of them, so a gap means that a turn went unreported. Neither includes turns replayed from a resumed session. `seq` counts output lines, not turns. This is a current-state watch, not a lossless turn log: rapid intermediate changes can coalesce. No prompt content or permission details are included. The `meta` a prompt was submitted with appears only with `--transcripts full`. A slow reader does not block the runtime; a broken output stream stops reporting, not serving.
 
 ## Configuration
 

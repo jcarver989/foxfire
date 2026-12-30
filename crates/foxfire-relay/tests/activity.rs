@@ -50,7 +50,7 @@ async fn serve_agent() -> Result<(), TestError> {
 async fn exercise() -> Result<(), TestError> {
     let root = tempdir()?;
     let mut relay = Command::new(RELAY)
-        .args(["serve", "--listen", "127.0.0.1:0", "--events", "-", "--"])
+        .args(["serve", "--listen", "127.0.0.1:0", "--events", "-", "--transcripts", "full", "--"])
         .arg(env::current_exe()?)
         .arg(AGENT)
         .current_dir(root.path())
@@ -82,7 +82,8 @@ async fn exercise() -> Result<(), TestError> {
         .ok_or(TestError::Closed)?;
     assert_eq!(info.lifetime, Lifetime::Runtime);
     let agent = client.attach::<Agent>(info.id).await?;
-    agent.prompt("private prompt".into()).await?;
+    let meta = json!({"authorId":"ada"});
+    agent.submit("private prompt".into(), Vec::new(), meta.as_object().cloned(), None).await?;
     drop((client, agent));
     let mut seq = 1;
     let mut answered = false;
@@ -102,17 +103,18 @@ async fn exercise() -> Result<(), TestError> {
         } else if answered && event["completedTurns"] == 1 {
             assert_eq!(event["activity"], "idle");
             assert_eq!(event["pendingRequests"], 0);
+            let prompt = json!({"messageId":"user-message-1","meta":meta});
+            assert_eq!(event["prompt"], prompt);
+            assert_eq!(event["lastTurn"], json!({"number":1,"outcome":"completed","prompt":prompt}));
             break;
         }
     }
     let client = Remote::connect_once(connect_websocket(&url).await?).await?.client();
-    let agent = client.attach::<Agent>(info.id).await?;
-    let mut state = agent.watch().await?;
-    agent.prompt("exit".into()).await?;
-    while state.changed().await.is_ok() {}
-    assert!(!Command::new(RELAY).args(["validate", &url, "--require-agent"]).output().await?.status.success());
-    assert!(Command::new(RELAY).args(["validate", &url]).status().await?.success());
-    relay.kill().await?;
+    // The relay can exit before it answers.
+    let _ = client.attach::<Agent>(info.id).await?.prompt("exit".into()).await;
+    while events.next_line().await?.is_some() {}
+    assert!(!relay.wait().await?.success(), "a supervisor restarts a relay whose agent exited");
+    assert!(connect_websocket(&url).await.is_err());
     Ok(())
 }
 

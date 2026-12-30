@@ -1,4 +1,5 @@
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use foxfire_blocks::agent::TranscriptDetail;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -28,15 +29,34 @@ pub struct Options {
     /// Workspace directory. Defaults to the current directory.
     #[arg(long, env = "FOXFIRE_RELAY_CWD")]
     pub cwd: Option<PathBuf>,
-    /// Exact browser origin allowed for connections. Defaults to denying browsers.
-    #[arg(long)]
-    pub allow_origin: Option<String>,
+    /// Exact browser origin allowed for connections. Repeat to allow several. Defaults to denying browsers.
+    #[arg(long, value_name = "ORIGIN")]
+    pub allow_origin: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum EventOutput {
     #[value(name = "-")]
     Stdout,
+}
+
+/// What clients see of the conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum Transcripts {
+    /// Omit tool inputs and outputs, embedded files and private metadata.
+    #[default]
+    Redacted,
+    /// Include everything the agent sent.
+    Full,
+}
+
+impl From<Transcripts> for TranscriptDetail {
+    fn from(transcripts: Transcripts) -> Self {
+        match transcripts {
+            Transcripts::Redacted => Self::Redacted,
+            Transcripts::Full => Self::Full,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -48,6 +68,9 @@ pub enum Command {
         /// Report agent activity as JSON Lines on stdout (-).
         #[arg(long, env = "FOXFIRE_RELAY_EVENTS", value_name = "OUTPUT")]
         events: Option<EventOutput>,
+        /// How much of the conversation to show clients. Use `full` only if all of them may see everything.
+        #[arg(long, env = "FOXFIRE_RELAY_TRANSCRIPTS", value_enum, default_value_t)]
+        transcripts: Transcripts,
         /// The agent's command line, after `--`.
         #[arg(last = true, required = true)]
         agent: Vec<String>,

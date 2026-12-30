@@ -1,5 +1,5 @@
 use clap::Parser;
-use foxfire_relay::{BlocksError, BlocksRelay, Cli, Command, EventOutput, Options, validate};
+use foxfire_relay::{BlocksError, BlocksRelay, Cli, Command, EventOutput, Options, Transcripts, validate};
 use std::env::current_dir;
 use std::io::stderr;
 use std::io::stdout;
@@ -30,15 +30,15 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<(), BlocksError> {
     let runtime = Runtime::new()?;
-    let (Options { listen, cwd, allow_origin }, agent, events) = match cli.command {
+    let (Options { listen, cwd, allow_origin }, agent, events, transcripts) = match cli.command {
         Some(Command::Validate { url, require_agent, timeout }) => {
             return runtime.block_on(validate(&url, require_agent, Duration::from_secs(timeout)));
         }
-        Some(Command::Serve { options, agent, events }) => (options, Some(agent), events),
-        None => (cli.options, None, None),
+        Some(Command::Serve { options, agent, events, transcripts }) => (options, Some(agent), events, transcripts),
+        None => (cli.options, None, None, Transcripts::default()),
     };
     let root = cwd.map_or_else(current_dir, absolute)?;
-    let mut relay = BlocksRelay::new(allow_origin);
+    let mut relay = BlocksRelay::new(allow_origin).transcripts(transcripts.into());
     if let Some(command) = agent {
         relay = relay.with_agent(command);
     }
