@@ -9,8 +9,6 @@ use thiserror::Error;
 #[cfg(feature = "client")]
 mod client;
 #[cfg(feature = "client")]
-pub(crate) use client::forward;
-#[cfg(feature = "client")]
 pub use client::{DeliveryError, deliver};
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod native;

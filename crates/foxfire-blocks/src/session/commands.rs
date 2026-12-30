@@ -1,12 +1,9 @@
-use super::{
-    Outcome, failed,
-    resources::{read, submit_review},
-};
+use super::{Outcome, failed, resources::read};
 use crate::agent::{Agent, AgentError, AgentExt, Attachment, SettingValue};
 use crate::files::{InvalidPath, RepoPath};
-use crate::review::DeliveryError;
 use agent_client_protocol::v2::schema::SessionConfigOptionValue;
 use foxfire_acp::artifact::ArtifactId;
+use foxfire_acp::conversation::ConversationId;
 use foxfire_artifacts::client::LoadError;
 use foxfire_core::command::{AgentCommand, Command, CommandResult, Reply};
 use foxfire_core::composer::attachment::AttachmentOrigin;
@@ -24,8 +21,6 @@ enum CommandError {
     #[error(transparent)]
     Agent(#[from] CallError<AgentError>),
     #[error(transparent)]
-    Review(#[from] DeliveryError),
-    #[error(transparent)]
     Path(#[from] InvalidPath),
     #[error("{0}")]
     Unsupported(&'static str),
@@ -34,15 +29,15 @@ enum CommandError {
     Upload(String),
 }
 
-pub(super) async fn artifact(client: Client, agent: Option<BlockHandle<Agent>>, id: ArtifactId) -> Option<Input> {
-    let result = match agent {
-        Some(agent) => read(&client, &agent, id).await,
+pub(super) async fn artifact(client: Client, transcript: Option<ConversationId>, id: ArtifactId) -> Option<Input> {
+    let result = match transcript {
+        Some(transcript) => read(&client, transcript, id).await,
         None => Err(LoadError::Unavailable(CommandError::Unavailable.to_string())),
     };
     Some(Input::Result(CommandResult::ArtifactLoaded { id, result }))
 }
 
-pub(super) async fn execute(client: Client, agent: Option<BlockHandle<Agent>>, command: Command) -> Outcome {
+pub(super) async fn execute(agent: Option<BlockHandle<Agent>>, command: Command) -> Outcome {
     match command {
         Command::View(ViewAction::Submit(origin, draft)) => {
             Outcome::Inputs(match submit(agent.as_ref(), &draft).await {
@@ -52,9 +47,7 @@ pub(super) async fn execute(client: Client, agent: Option<BlockHandle<Agent>>, c
                 }
             })
         }
-        command => {
-            run(&client, agent.as_ref(), command).await.unwrap_or_else(|error| Outcome::Inputs(vec![failed(&error)]))
-        }
+        command => run(agent.as_ref(), command).await.unwrap_or_else(|error| Outcome::Inputs(vec![failed(&error)])),
     }
 }
 
@@ -87,11 +80,11 @@ async fn submit(agent: Option<&BlockHandle<Agent>>, draft: &Submission) -> Resul
     Ok(())
 }
 
-async fn run(client: &Client, agent: Option<&BlockHandle<Agent>>, command: Command) -> Result<Outcome, CommandError> {
+async fn run(agent: Option<&BlockHandle<Agent>>, command: Command) -> Result<Outcome, CommandError> {
     let agent = agent.ok_or(CommandError::Unavailable)?;
     match command {
         Command::View(ViewAction::Review(origin, submission)) => {
-            submit_review(client, agent, submission).await?;
+            agent.submit(submission.formatted, Vec::new()).await?;
             return Ok(Outcome::Inputs(vec![Input::Result(CommandResult::Reply(origin, Reply::ReviewSubmitted))]));
         }
         Command::View(ViewAction::Answer(id, answer)) => agent.answer(id.0, answer).await,
