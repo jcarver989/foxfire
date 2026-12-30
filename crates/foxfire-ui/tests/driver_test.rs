@@ -16,8 +16,6 @@ use foxfire_core::session_core::SessionCore;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::{Block, BlockId, Client, FrameTransport, Grants, RpcServer, RuntimeError};
 use foxfire_ui::backend::{ConnectFailure, SessionEvent, SessionLink};
-#[cfg(not(target_arch = "wasm32"))]
-use foxfire_ui::driver::drive_embedded;
 use foxfire_ui::driver::{OpenedSession, drive};
 use foxfire_ui::driver::{RuntimeLease, open_runtime};
 use rouge::reactive::{Runtime, set_tokio};
@@ -39,14 +37,14 @@ fn an_embedded_link_replays_its_initial_projection_before_opening_review() -> Re
     driven(async {
         let cwd = std::env::current_dir()?;
         let (client, agent) = fake_agent(FakeAgent::new(SESSION).replay_message(SESSION, "before reconnect"));
-        let mut link = drive_embedded(async move {
+        let mut link = drive(|_| async move {
             let connection = Connection::connect_to(Implementation::new("foxfire-test", "1"), client).await?;
-            Ok(connection.open(Some(SESSION.into()), cwd).await?.into())
+            OpenedSession::embed(connection.open(Some(SESSION.into()), cwd).await?).await
         });
         let SessionEvent::Connected(config, replay) = next(&mut link).await? else {
             return Err(TestError::NotConnected);
         };
-        assert_eq!(config.session_response.session_id, SessionId::new(SESSION));
+        assert_eq!(config.session_id, SessionId::new(SESSION));
         assert!(matches!(replay.first(), Some(Input::Projection(_))));
         let mut core = SessionCore::new(*config);
         for input in replay {
@@ -68,10 +66,18 @@ fn a_session_is_handed_over_before_its_review_is_found() -> Result<(), TestError
         let (mut link, _agent) = LinkBuilder::default().review(review).open();
 
         assert_eq!(connected(&mut link).await?, SessionId::new(SESSION));
-        assert!(link.events.is_empty());
+        while let Ok(event) = link.events.try_recv() {
+            assert!(matches!(event, SessionEvent::Input(_)));
+        }
 
         let _ = found.send(());
-        assert!(matches!(next(&mut link).await?, SessionEvent::OpenReview));
+        loop {
+            match next(&mut link).await? {
+                SessionEvent::OpenReview => break,
+                SessionEvent::Input(_) => (),
+                _ => return Err(TestError::NotConnected),
+            }
+        }
         Ok(())
     })
 }
@@ -245,7 +251,7 @@ impl LinkBuilder {
             if let Some(failure) = failure {
                 return Err(failure);
             }
-            let opened = OpenedSession::from(open(client_end, None).await?);
+            let opened = OpenedSession::embed(open(client_end, None).await?).await?;
             Ok(match review {
                 Some(found) => opened.reviewed_at(async move {
                     let _: Result<(), RecvError> = found.await;
@@ -272,7 +278,7 @@ async fn next(link: &mut SessionLink) -> Result<SessionEvent, TestError> {
 
 async fn connected(link: &mut SessionLink) -> Result<SessionId, TestError> {
     match next(link).await? {
-        SessionEvent::Connected(config, _) => Ok(config.session_response.session_id),
+        SessionEvent::Connected(config, _) => Ok(config.session_id),
         _ => Err(TestError::NotConnected),
     }
 }

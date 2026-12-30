@@ -369,7 +369,7 @@ impl Session {
             workspace_access: WorkspaceAccess::Remote,
         };
         let replay = self.history.iter().map(|update| Input::Event(update.clone().into())).collect();
-        let _ = sender.send(SessionEvent::Connected(Box::new(config), replay));
+        let _ = sender.send(SessionEvent::Connected(Box::new(config.into()), replay));
         let client = self.next_client;
         self.next_client += 1;
         self.clients.insert(client, sender.clone());

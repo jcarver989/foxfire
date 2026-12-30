@@ -4,16 +4,19 @@ use clankerdiff_client::MaybeSend;
 use foxfire_acp::client::AcpEvent;
 use foxfire_blocks::session::BlockSession;
 use foxfire_core::command::Command;
+#[cfg(not(target_arch = "wasm32"))]
 use foxfire_core::connection::Session;
-use foxfire_core::runtime::{ReviewOverride, SessionDriver};
-use foxfire_core::session_core::{Input, SessionCoreConfig};
+use foxfire_core::runtime::ReviewOverride;
+use foxfire_core::session_core::{Input, SessionViewConfig};
 use foxfire_runtime::ClientId;
 #[cfg(target_arch = "wasm32")]
 use rouge::reactive::spawn;
 #[cfg(not(target_arch = "wasm32"))]
 use rouge::reactive::spawn_tokio;
 pub use runtime::{RuntimeLease, open_runtime};
-use std::future::{Future, ready};
+use std::future::Future;
+#[cfg(not(target_arch = "wasm32"))]
+use std::future::ready;
 use std::pin::Pin;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::Instrument;
@@ -21,13 +24,9 @@ use web_time::Instant;
 
 /// A session a host has opened, and where its changes are reviewed.
 pub struct OpenedSession {
-    session: Source,
+    session: Box<(SessionViewConfig, BlockSession)>,
+    reconnect: Option<(ClientId, RuntimeLease)>,
     review: Review,
-}
-
-enum Source {
-    Agent(Box<Session>),
-    Blocks(Box<(SessionCoreConfig, BlockSession)>, Option<(ClientId, RuntimeLease)>),
 }
 
 /// Tells a thread which instance was launched for it, even if its session then fails to open.
@@ -49,21 +48,6 @@ where
     })
 }
 
-/// Opens a local agent and runs its workspace blocks for the lifetime of the link.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn drive_embedded(
-    opening: impl Future<Output = Result<OpenedSession, ConnectFailure>> + Send + 'static,
-) -> SessionLink {
-    drive(|_| async move {
-        let mut opened = opening.await?;
-        if let Source::Agent(session) = opened.session {
-            let blocks = BlockSession::embed(*session).await.map_err(|e| ConnectFailure::Other(e.to_string()))?;
-            opened.session = Source::Blocks(Box::new(blocks), None);
-        }
-        Ok(opened)
-    })
-}
-
 fn start_link<T>(run: impl FnOnce(UnboundedSender<SessionEvent>, UnboundedReceiver<Command>) -> T) -> SessionLink
 where
     T: Future<Output = ()> + MaybeSend + 'static,
@@ -75,17 +59,18 @@ where
 }
 
 impl OpenedSession {
+    /// Embed an ACP session, mounting only workspaces the session can access locally.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn embed(session: Session) -> Result<Self, ConnectFailure> {
+        let opened = BlockSession::embed(session).await.map_err(|error| ConnectFailure::Other(error.to_string()))?;
+        Ok(Self { session: Box::new(opened), reconnect: None, review: Box::pin(ready(None)) })
+    }
+
     /// Reviews the session's changes where `review` says, instead of through its agent.
     #[must_use]
     pub fn reviewed_at(mut self, review: impl Future<Output = Option<ReviewOverride>> + MaybeSend + 'static) -> Self {
         self.review = Box::pin(review);
         self
-    }
-}
-
-impl From<Session> for OpenedSession {
-    fn from(session: Session) -> Self {
-        Self { session: Source::Agent(Box::new(session)), review: Box::pin(ready(None)) }
     }
 }
 
@@ -107,7 +92,7 @@ fn start(session: impl Future<Output = ()> + 'static) {
 
 fn hand_off(
     messages: &UnboundedSender<SessionEvent>,
-    config: SessionCoreConfig,
+    config: SessionViewConfig,
     replay: Vec<Input>,
     started: Instant,
 ) -> bool {
@@ -142,38 +127,14 @@ async fn connect<T>(
 
 async fn run(
     opening: impl Future<Output = Result<OpenedSession, ConnectFailure>>,
-    commands: UnboundedReceiver<Command>,
+    mut commands: UnboundedReceiver<Command>,
     messages: UnboundedSender<SessionEvent>,
 ) {
     let started = Instant::now();
-    let Some(OpenedSession { session, review }) = connect(opening, &messages).await else {
+    let Some(OpenedSession { session, reconnect, mut review }) = connect(opening, &messages).await else {
         return;
     };
-    match session {
-        Source::Blocks(opened, reconnect) => {
-            let (config, session) = *opened;
-            let session = forward(config, session, review, commands, &messages, started).await;
-            if let Some((id, lease)) = reconnect {
-                lease.remember(id, session.detach());
-            } else {
-                session.shutdown().await;
-            }
-        }
-        Source::Agent(session) => {
-            let (config, runtime) = session.into_core();
-            SessionDriver::shutdown(forward(config, runtime, review, commands, &messages, started).await).await;
-        }
-    }
-}
-
-async fn forward<T: SessionDriver>(
-    config: SessionCoreConfig,
-    mut runtime: T,
-    mut review: Review,
-    mut commands: UnboundedReceiver<Command>,
-    messages: &UnboundedSender<SessionEvent>,
-    started: Instant,
-) -> T {
+    let (config, mut runtime) = *session;
     let mut replay = Vec::new();
     while let Some(input) = runtime.try_next() {
         let closed = is_closed(&input);
@@ -183,7 +144,7 @@ async fn forward<T: SessionDriver>(
         }
     }
     let mut review_pending = true;
-    if hand_off(messages, config, replay, started) {
+    if hand_off(&messages, config, replay, started) {
         loop {
             let message = tokio::select! {
                 () = messages.closed() => break,
@@ -207,5 +168,9 @@ async fn forward<T: SessionDriver>(
             }
         }
     }
-    runtime
+    if let Some((id, lease)) = reconnect {
+        lease.remember(id, runtime.detach());
+    } else {
+        runtime.shutdown().await;
+    }
 }

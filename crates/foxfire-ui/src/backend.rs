@@ -5,7 +5,7 @@ use foxfire_acp::websocket;
 use foxfire_core::command::Command;
 use foxfire_core::connection::ConnectionError;
 use foxfire_core::session_core::Input;
-use foxfire_core::session_core::SessionCoreConfig;
+use foxfire_core::session_core::SessionViewConfig;
 use std::future::Future;
 use std::pin::Pin;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -30,7 +30,7 @@ pub struct Opening {
 pub enum SessionEvent {
     Launched(String),
     /// A session is open, with whatever its agent replayed while it opened.
-    Connected(Box<SessionCoreConfig>, Vec<Input>),
+    Connected(Box<SessionViewConfig>, Vec<Input>),
     OpenReview,
     ConnectFailed(ConnectFailure),
     Input(Input),

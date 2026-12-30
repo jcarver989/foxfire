@@ -36,7 +36,7 @@ pub struct WebSocketTransport<T> {
 }
 
 pub async fn connect(endpoint: &Endpoint) -> Result<WebSocketTransport<MaybeTlsStream<TcpStream>>, ConnectError> {
-    let handshake = timeout(HANDSHAKE_TIMEOUT, connect_async(request(endpoint)?)).await;
+    let handshake = timeout(HANDSHAKE_TIMEOUT, connect_async(endpoint.request()?)).await;
     match handshake.map_err(|_| ConnectError::Timeout)? {
         Ok((socket, _)) => Ok(WebSocketTransport::new(socket)),
         Err(tungstenite::Error::Http(response)) if response.status() == StatusCode::CONFLICT => {
@@ -166,17 +166,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin> WebSocketTransport<T> {
     }
 }
 
-fn request(endpoint: &Endpoint) -> Result<Request<()>, ConnectError> {
-    let invalid_url = |_| ConnectError::InvalidUrl { url: endpoint.url.clone() };
-    let mut request = endpoint.url.as_str().into_client_request().map_err(invalid_url)?;
-    for (name, value) in &endpoint.headers {
-        let invalid_header = || ConnectError::InvalidHeader { name: name.clone() };
-        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_header())?;
-        let mut value = HeaderValue::from_str(value).map_err(|_| invalid_header())?;
-        value.set_sensitive(true);
-        request.headers_mut().append(name, value);
+impl Endpoint {
+    /// Build a native handshake with sensitive credential headers, without browser subprotocols.
+    pub fn request(&self) -> Result<Request<()>, ConnectError> {
+        let invalid_url = |_| ConnectError::InvalidUrl { url: self.url.clone() };
+        let mut request = self.url.as_str().into_client_request().map_err(invalid_url)?;
+        for (name, value) in &self.headers {
+            let invalid_header = || ConnectError::InvalidHeader { name: name.clone() };
+            let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid_header())?;
+            let mut value = HeaderValue::from_str(value).map_err(|_| invalid_header())?;
+            value.set_sensitive(true);
+            request.headers_mut().append(name, value);
+        }
+        Ok(request)
     }
-    Ok(request)
 }
 
 pub(super) fn is_retryable(error: &HandshakeError) -> bool {

@@ -1,4 +1,6 @@
 use crate::support::{Edges, choose, replying};
+use clankerdiff_client::ConnectionState;
+use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::remotes::{InstanceState, RemoteSpec};
 use foxfire_desktop::target::SessionTarget;
 use foxfire_desktop::testing::{DesktopHarnessBuilder, launching_remote, static_remote};
@@ -86,6 +88,24 @@ fn a_remotes_plus_launches_an_instance_and_lists_its_thread_under_the_remote() {
     assert!(harness.bounds("instance-row-instance-0").is_none(), "the thread stands in for its instance");
     assert!(harness.shows("thread-row-0-subtitle", "ce-0 · Running"));
     assert_eq!(harness.projects(), [PathBuf::from("/alpha")], "the remote's checkout is not added as a project");
+}
+
+#[test]
+fn a_remote_agent_cannot_review_a_local_checkout_at_the_same_path() -> Result<(), rouge::core::testing::TestError> {
+    let repo = TestWorkspace::new().git_init().file("local.rs", "fn local() {}\n");
+    let mut harness = DesktopHarnessBuilder::default()
+        .script(repo.root(), replying("cloud-session", "hi"))
+        .remote(static_remote("devbox", repo.root()))
+        .build();
+
+    harness.hover_and_click("remote-devbox-new-thread")?;
+    let thread = harness.connected_thread();
+    harness
+        .run_until(|_| thread.review().is_some_and(|review| !matches!(review.connection, ConnectionState::Connecting)));
+
+    let status = thread.review().and_then(|review| review.status());
+    assert!(status.is_some_and(|status| status.contains("no review endpoint configured for this remote workspace")));
+    Ok(())
 }
 
 #[test]

@@ -1,11 +1,15 @@
-use super::{OpenedSession, Source};
+use super::OpenedSession;
 use crate::backend::ConnectFailure;
+#[cfg(not(target_arch = "wasm32"))]
+use foxfire_acp::websocket::ConnectError;
 use foxfire_acp::websocket::Endpoint;
 use foxfire_blocks::session::{BlockSession, SessionLease};
 use foxfire_runtime::{ClientId, FrameTransport, Remote, RuntimeError, RuntimeId};
 use std::future::ready;
 use std::time::Duration;
 use tokio::sync::watch;
+#[cfg(not(target_arch = "wasm32"))]
+use tokio_tungstenite::{connect_async_with_config, tungstenite::Error};
 
 /// One thread's rotating credential. Never persist it alongside the public thread ID.
 #[derive(Clone)]
@@ -88,29 +92,18 @@ pub async fn open_runtime(endpoint: Endpoint, lease: RuntimeLease) -> Result<Ope
         _ => ConnectFailure::Other(error.to_string()),
     })?;
     Ok(OpenedSession {
-        session: Source::Blocks(Box::new(opened), Some((info.session_id, lease))),
+        session: Box::new(opened),
+        reconnect: Some((info.session_id, lease)),
         review: Box::pin(ready(None)),
     })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn transport(endpoint: &Endpoint) -> Result<FrameTransport, ConnectFailure> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
-    use tokio_tungstenite::{connect_async_with_config, tungstenite::Error};
-
-    let mut request = endpoint
-        .url
-        .as_str()
-        .into_client_request()
-        .map_err(|_| ConnectFailure::Other("Invalid runtime WebSocket URL".into()))?;
-    for (name, value) in &endpoint.headers {
-        let invalid = || ConnectFailure::Other("Invalid runtime WebSocket header".into());
-        let name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
-        let mut value = HeaderValue::from_str(value).map_err(|_| invalid())?;
-        value.set_sensitive(true);
-        request.headers_mut().append(name, value);
-    }
+    let request = endpoint.request().map_err(|error| match error {
+        ConnectError::InvalidHeader { .. } => ConnectFailure::Other("Invalid runtime WebSocket header".into()),
+        _ => ConnectFailure::Other("Invalid runtime WebSocket URL".into()),
+    })?;
     let (socket, _) = connect_async_with_config(request, Some(FrameTransport::websocket_config()), true)
         .await
         .map_err(|error| match error {

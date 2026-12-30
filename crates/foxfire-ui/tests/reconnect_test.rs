@@ -164,7 +164,7 @@ impl SceneBuilder {
             let client_end = agent.serve();
             drive(|_| async move {
                 attempt?;
-                Ok(OpenedSession::from(open(client_end, resume.or(Some(SESSION.into()))).await?))
+                OpenedSession::embed(open(client_end, resume.or(Some(SESSION.into()))).await?).await
             })
         });
         let focused = signal(false);

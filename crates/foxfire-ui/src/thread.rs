@@ -331,7 +331,7 @@ impl Thread {
         self.mutate(|state| match message {
             SessionEvent::Launched(_) => unreachable!(),
             SessionEvent::Connected(config, replay) => {
-                state.session_id = Some(config.session_response.session_id.clone());
+                state.session_id = Some(config.session_id.clone());
                 let core = state.core.insert(SessionCore::new(*config));
                 for input in replay {
                     core.on_input(input);
@@ -414,6 +414,7 @@ impl Thread {
             | Effect::ElicitationDismissed
             | Effect::SessionChanged
             | Effect::SessionSettingsChanged(_)
+            | Effect::WorkspaceFilesChanged
             | Effect::GitReviewChanged
             | Effect::WorkspacesListed(_)
             | Effect::Reply(_, _) => return,
