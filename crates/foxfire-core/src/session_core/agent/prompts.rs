@@ -108,11 +108,30 @@ impl AgentSession {
         (names, rest.unwrap_or(text))
     }
 
-    fn send_prompt(&mut self, origin: Option<RequestId>, submission: Submission, content: Vec<acp::ContentBlock>) {
+    fn send_prompt(&mut self, origin: Option<RequestId>, submission: Submission, mut content: Vec<acp::ContentBlock>) {
+        if let Some(meta) = &submission.meta
+            && let Some(slot) = content.iter_mut().find_map(meta_mut)
+        {
+            for (key, value) in meta {
+                slot.get_or_insert_default().entry(key).or_insert_with(|| value.clone());
+            }
+        }
+        let key = submission.idempotency_key.clone().unwrap_or_else(acp::IdempotencyKey::generate);
         let request_id = RequestId::next();
-        let request = acp::PromptRequest::new(self.session_id().clone(), content)
-            .idempotency_key(acp::IdempotencyKey::generate());
+        let request = acp::PromptRequest::new(self.session_id().clone(), content).idempotency_key(key);
         self.dispatch(AgentCommand::Prompt { request_id, request });
         self.state.queued_prompts.push(QueuedPrompt { request_id, origin, submission });
+    }
+}
+
+fn meta_mut(block: &mut acp::ContentBlock) -> Option<&mut Option<acp::Meta>> {
+    match block {
+        acp::ContentBlock::Text(block) => Some(&mut block.meta),
+        acp::ContentBlock::Image(block) => Some(&mut block.meta),
+        acp::ContentBlock::Audio(block) => Some(&mut block.meta),
+        acp::ContentBlock::ResourceLink(block) => Some(&mut block.meta),
+        acp::ContentBlock::Resource(block) => Some(&mut block.meta),
+        acp::ContentBlock::Skill(block) => Some(&mut block.meta),
+        _ => None,
     }
 }

@@ -11,6 +11,12 @@ pub struct Submission {
     /// Comments on artifacts, each sent as a block of its own after the text.
     pub comments: Vec<ArtifactComment>,
     pub links: Vec<acp::ResourceLink>,
+    /// Passed to the agent on the first block that takes metadata.
+    #[serde(default)]
+    pub meta: Option<acp::Meta>,
+    /// Repeated by a client retrying this submission. A new key is generated without one.
+    #[serde(default)]
+    pub idempotency_key: Option<acp::IdempotencyKey>,
 }
 
 impl Submission {
