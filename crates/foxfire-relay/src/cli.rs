@@ -8,7 +8,7 @@ use std::path::PathBuf;
     version,
     args_conflicts_with_subcommands = true,
     subcommand_negates_reqs = true,
-    about = "Serves a stdio ACP agent, and review of the workspace it works in, to Foxfire clients over WebSocket"
+    about = "Serve workspace blocks or a stdio ACP agent over WebSocket"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -47,7 +47,15 @@ pub struct Cli {
     )]
     pub events_message_meta: Vec<String>,
 
-    #[arg(required = true, last = true, help = "The agent's command line, after `--`")]
+    /// Serve only workspace blocks at /blocks/v1. Restrict network access externally.
+    #[arg(long, conflicts_with_all = ["agent", "events"])]
+    pub blocks_only: bool,
+
+    /// Exact browser origin allowed for blocks connections. Defaults to denying browsers.
+    #[arg(long, requires = "blocks_only")]
+    pub allow_origin: Option<String>,
+
+    #[arg(required_unless_present = "blocks_only", last = true, help = "The agent's command line, after `--`")]
     pub agent: Vec<String>,
 }
 

@@ -1,3 +1,4 @@
+mod blocks;
 mod cli;
 mod events;
 mod hub;

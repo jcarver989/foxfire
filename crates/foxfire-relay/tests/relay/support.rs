@@ -9,7 +9,8 @@ use foxfire_acp::aether::{RemoteServerInfo, SessionPreviewParams};
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpEvent, connect_acp_client};
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, Question, initialize_request};
 use foxfire_acp::websocket::WebSocketTransport;
-use foxfire_relay::{Relay, RelayError};
+use foxfire_relay::{BlocksError, Relay, RelayError};
+use foxfire_runtime::{RpcError, TransportError};
 use serde_json::Value;
 use std::any::Any;
 use std::io::{self, Write};
@@ -35,7 +36,13 @@ pub(crate) enum TestError {
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
-    #[error("the fake agent's recorder closed")]
+    #[error(transparent)]
+    Blocks(#[from] BlocksError),
+    #[error(transparent)]
+    Transport(#[from] TransportError),
+    #[error(transparent)]
+    Rpc(#[from] RpcError),
+    #[error("the connection or recorder closed")]
     Closed,
 }
 

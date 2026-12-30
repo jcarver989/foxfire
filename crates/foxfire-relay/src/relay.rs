@@ -39,6 +39,8 @@ use tokio_util::task::TaskTracker;
 
 #[derive(Debug, Error)]
 pub enum RelayError {
+    #[error(transparent)]
+    Blocks(#[from] crate::BlocksError),
     #[error("failed to {context}: {source}")]
     Io {
         context: String,

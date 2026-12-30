@@ -8,7 +8,21 @@ foxfire-relay --listen 0.0.0.0:7777 --cwd /workspace -- my-agent acp
 
 Clients use ACP v2. The relay also adapts agents that negotiate ACP v1.
 
-The relay does not authenticate clients. Run it only on a network that restricts access, such as a sandbox behind an authenticated proxy.
+The relay does not authenticate clients in either mode. Run it only on a network that restricts access, such as a sandbox behind an authenticated proxy.
+
+## Workspace blocks without an agent
+
+```sh
+foxfire-relay --blocks-only --cwd .
+```
+
+This serves `foxfire.workspace`, `foxfire.file_tree` and `foxfire.diff` at `ws://127.0.0.1:7777/blocks/v1`. Send one JSON-RPC request per text message, starting with `runtime.info`. There is no ACP listener or agent in this mode. Sessions have a 30-second reconnect grace period by default. Set `resumable: false` in `runtime.info` to release the session on disconnect.
+
+The listener defaults to loopback. All admitted clients share full workspace access. If you bind to a non-loopback address, restrict direct access to the listener and put authentication and TLS at the proxy. Use `wss://` for remote connections. The proxy must handle any deployment-specific headers or WebSocket subprotocol negotiation; the relay does not inspect credentials or select a subprotocol.
+
+Browser connections are denied by default. To allow a browser application, set `--allow-origin https://app.example.com` (exact origin, no trailing slash) and preserve the `Origin` header at the proxy. This check is not authentication: native clients can omit `Origin`.
+
+The following sections apply to ACP mode.
 
 ## Validating startup
 
