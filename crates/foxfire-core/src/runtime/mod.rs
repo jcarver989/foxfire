@@ -17,6 +17,7 @@ use crate::connection::Session;
 use crate::session_core::{Effect, Input, SessionCore};
 use agent::Requests;
 use agent_client_protocol::{RawJsonRpcId, RequestCancellation};
+use clankerdiff_client::MaybeSend;
 use foxfire_acp::client::{AcpClientHandle, AcpEvent};
 use foxfire_artifacts::client::ArtifactLoader;
 use futures::StreamExt;
@@ -78,8 +79,39 @@ impl LiveSession {
             .collect()
     }
 
-    pub async fn shutdown(mut self) {
+    pub async fn shutdown(self) {
         self.runtime.shutdown().await;
+    }
+}
+
+/// The application event loop drives its session without owning its execution resources.
+pub trait SessionDriver: MaybeSend {
+    fn dispatch(&mut self, command: Command);
+    fn next(&mut self) -> impl Future<Output = Input> + MaybeSend;
+    fn try_next(&mut self) -> Option<Input>;
+    fn set_review_override(&mut self, source: Option<ReviewOverride>);
+    fn shutdown(self) -> impl Future<Output = ()> + MaybeSend;
+}
+
+impl SessionDriver for SessionRuntime {
+    fn set_review_override(&mut self, source: Option<ReviewOverride>) {
+        SessionRuntime::set_review_override(self, source);
+    }
+
+    fn dispatch(&mut self, command: Command) {
+        SessionRuntime::dispatch(self, command);
+    }
+
+    async fn next(&mut self) -> Input {
+        SessionRuntime::next(self).await
+    }
+
+    fn try_next(&mut self) -> Option<Input> {
+        self.try_next_event().map(Input::Event)
+    }
+
+    async fn shutdown(mut self) {
+        SessionRuntime::shutdown(&mut self).await;
     }
 }
 
@@ -99,7 +131,7 @@ pub struct SessionRuntime {
 impl SessionRuntime {
     pub fn new(handle: AcpClientHandle, events: UnboundedReceiver<AcpEvent>) -> Self {
         Self {
-            git_review: GitReviewRuntime::new(handle.clone()),
+            git_review: GitReviewRuntime::new(),
             artifacts: ArtifactLoader::new(handle.clone()),
             handle,
             events,
@@ -119,6 +151,7 @@ impl SessionRuntime {
 
     pub fn dispatch(&mut self, command: Command) {
         let result = match command {
+            Command::View(_) => unreachable!("view intents are routed to the session owner"),
             Command::Agent(command) => agent::execute(&self.handle, command, &mut self.requests),
             Command::GitReview(command) => self.git_review.dispatch(command, &mut self.requests),
             Command::PrepareSubmission { attachments, access } => {
@@ -148,9 +181,7 @@ impl SessionRuntime {
                         self.events_closed = true;
                         return Input::Event(AcpEvent::ConnectionClosed);
                     };
-                    if let Some(event) = self.route(event) {
-                        return Input::Event(event);
-                    }
+                    return Input::Event(self.route(event));
                 }
                 state = self.git_review.changed() => match state {
                     Some(state) => return Input::Result(CommandResult::GitReview(state)),
@@ -172,12 +203,8 @@ impl SessionRuntime {
     }
 
     pub fn try_next_event(&mut self) -> Option<AcpEvent> {
-        while let Ok(event) = self.events.try_recv() {
-            if let Some(event) = self.route(event) {
-                return Some(event);
-            }
-        }
-        None
+        let event = self.events.try_recv().ok()?;
+        Some(self.route(event))
     }
 
     pub async fn shutdown(&mut self) {
@@ -187,12 +214,8 @@ impl SessionRuntime {
         self.tasks.clear();
     }
 
-    fn route(&mut self, event: AcpEvent) -> Option<AcpEvent> {
+    fn route(&mut self, event: AcpEvent) -> AcpEvent {
         match event {
-            AcpEvent::GitDiffEvent(params) => {
-                self.git_review.forward(&params.session_id, params.event);
-                return None;
-            }
             AcpEvent::PermissionRequest { ref responder, .. } => {
                 self.watch(responder.cancellation(), responder.raw_id());
             }
@@ -201,7 +224,7 @@ impl SessionRuntime {
             }
             _ => {}
         }
-        Some(event)
+        event
     }
 
     fn watch(&mut self, cancellation: RequestCancellation, id: &RawJsonRpcId) {

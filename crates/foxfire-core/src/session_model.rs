@@ -4,8 +4,14 @@ use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::aether::{AetherCapabilities, McpServerStatus, McpServerStatusEntry};
 use std::path::{Path, PathBuf};
 
-pub use foxfire_acp::aether::WorkspaceStatusResponse as WorkspaceStatus;
+/// Workspace presentation supplied by the host, independently of ACP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceStatus {
+    pub display_dir: String,
+    pub git_ref: Option<String>,
+}
 
+#[derive(Clone)]
 pub struct SessionModel {
     agent_name: String,
     working_dir: PathBuf,
@@ -81,10 +87,6 @@ impl SessionModel {
 
     pub fn unhealthy_server_count(&self) -> usize {
         self.server_statuses.iter().filter(|server| !matches!(server.status, McpServerStatus::Connected { .. })).count()
-    }
-
-    pub(crate) fn retries_prompts(&self) -> bool {
-        self.session_capabilities.is_some()
     }
 
     pub(crate) fn takes_initial_config_options(&self) -> bool {

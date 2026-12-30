@@ -55,6 +55,46 @@ pub struct ConversationPatch {
 }
 
 impl ConversationPatch {
+    /// Start a fresh generation for a display-only transcript.
+    pub fn new(session: impl Into<acp::SessionId>) -> Self {
+        Conversation::new(session).into()
+    }
+
+    /// Move out changed items, retaining the generation and revision for the next delivery.
+    pub fn take_changes(&mut self) -> Self {
+        let items = std::mem::take(&mut self.items);
+        Self { items, ..self.clone() }
+    }
+
+    /// Set the reported activity without inferring transitions from message content.
+    pub fn set_activity(&mut self, activity: Activity) {
+        let work = if activity == Activity::Idle { WorkState::Idle(ToolStatus::Success) } else { WorkState::Running };
+        if self.activity != activity || self.work != work {
+            self.activity = activity;
+            self.work = work;
+            self.revision.advance();
+        }
+    }
+
+    /// Append a display item, or replace a slot returned by this generation.
+    pub fn set_item(
+        &mut self,
+        slot: Option<ConversationItemId>,
+        message_id: Option<acp::MessageId>,
+        state: ItemState,
+        content: ConversationContent,
+    ) -> ConversationItemId {
+        let id = slot.unwrap_or_else(|| {
+            let id = ConversationItemId(self.next_item_id);
+            self.next_item_id += 1;
+            id
+        });
+        let mut item = ConversationItem::new(id, self.revision.advance(), state, content);
+        item.message_id = message_id;
+        self.items.push(item);
+        id
+    }
+
     pub fn items(&self) -> &[ConversationItem] {
         &self.items
     }
@@ -141,6 +181,12 @@ impl Conversation {
                 Ok(index) => {
                     let previous = &self.items[index];
                     self.revisions.remove(&(previous.revision(), previous.id()));
+                    if let Some(id) = previous.message_id() {
+                        self.message_index.remove(id);
+                    }
+                    if let ConversationContent::Tool(tool) = previous.content() {
+                        self.tool_index.remove(tool.id());
+                    }
                     self.items[index] = item;
                     index
                 }
@@ -182,7 +228,6 @@ impl Conversation {
             AcpEvent::Artifact(payload) => self.show_artifact(&payload.set),
             AcpEvent::AuthStatusUpdated(_)
             | AcpEvent::McpNotification(_)
-            | AcpEvent::GitDiffEvent(_)
             | AcpEvent::ElicitationRequest { .. }
             | AcpEvent::PermissionRequest { .. } => {}
         }

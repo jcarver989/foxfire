@@ -1,20 +1,18 @@
-use super::{Effect, ForegroundOperation, SessionCore, TurnEnd};
+use super::{Effect, ForegroundOperation, SessionCore, TurnEnd, ViewAction};
 use crate::command::RequestId;
 use crate::command::{AgentCommand, Command, PromptRejection, Reply};
 use crate::composer::attachment::AttachmentOutcome;
 use crate::composer::submission::Submission;
 use agent_client_protocol::v2::schema as acp;
+use clankerdiff_core::ReviewSubmission;
 use foxfire_acp::aether::PromptSearchParams;
 use foxfire_acp::artifact::comment::ArtifactComment;
-use std::mem::take;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedPrompt {
     pub request_id: RequestId,
     pub origin: Option<RequestId>,
     pub submission: Submission,
-    pub content: Vec<acp::ContentBlock>,
-    pub idempotency_key: acp::IdempotencyKey,
 }
 
 impl SessionCore {
@@ -22,6 +20,9 @@ impl SessionCore {
         if !self.foreground.is_idle() {
             self.reply(origin, Reply::SubmissionRestored(submission));
             return;
+        }
+        if self.projected {
+            return self.intent(ViewAction::Submit(origin, submission));
         }
         let attachments = submission.attachments();
         self.foreground = ForegroundOperation::PreparingPrompt(origin, submission);
@@ -33,20 +34,36 @@ impl SessionCore {
         }
     }
 
+    /// Queue content the host has already read under its workspace grant. Never reopen its paths.
+    pub fn submit_prepared(&mut self, submission: Submission, blocks: Vec<acp::ContentBlock>) -> bool {
+        if self.projected || !self.foreground.is_idle() || self.session.media_support_error(&blocks).is_some() {
+            return false;
+        }
+        self.start_prompt(None, submission, blocks);
+        true
+    }
+
     pub fn send_suggestion(&mut self, origin: Option<RequestId>, index: usize) {
+        if self.projected {
+            return self.intent(ViewAction::Suggestion(origin, index));
+        }
         let Some(suggestion) = self.prompt_suggestions.get(index).filter(|_| self.foreground.is_idle()) else {
             return;
         };
         let (submission, content) =
             (Submission::from(prompt_suggestion_text(suggestion).as_str()), suggestion.prompt.clone());
-        self.send_prompt(origin, submission, content, acp::IdempotencyKey::generate());
+        self.send_prompt(origin, submission, content);
     }
 
-    pub fn submit_review(&mut self, origin: Option<RequestId>, prompt: &str) {
+    pub fn submit_review(&mut self, origin: Option<RequestId>, submission: ReviewSubmission) {
         if !self.foreground.is_idle() {
             self.notify("Cannot submit review while a prompt or session transition is in progress");
             return;
         }
+        if self.projected {
+            return self.intent(ViewAction::Review(origin, submission));
+        }
+        let prompt = submission.formatted.as_str();
         self.notify(&format!("Submitted review of working tree diff.\n{prompt}"));
         self.start_prompt(origin, Submission::from(prompt), Vec::new());
         self.reply(origin, Reply::ReviewSubmitted);
@@ -78,24 +95,10 @@ impl SessionCore {
         }
     }
 
-    pub fn retry_prompts(&mut self, prompts: Vec<QueuedPrompt>) {
-        for prompt in prompts {
-            self.send_prompt(prompt.origin, prompt.submission, prompt.content, prompt.idempotency_key);
-        }
-    }
-
-    /// The prompts a lost connection left unanswered, for the session that replaces this one to retry.
-    pub fn take_interrupted_prompts(&mut self) -> Vec<QueuedPrompt> {
-        if self.session.retries_prompts() { take(&mut self.queued_prompts) } else { Vec::new() }
-    }
-
     pub(super) fn finish_prompt(&mut self, request_id: RequestId, result: Result<(), PromptRejection>) {
         let Some(index) = self.queued_prompts.iter().position(|prompt| prompt.request_id == request_id) else {
             return;
         };
-        if matches!(result, Err(PromptRejection::Interrupted)) && self.session.retries_prompts() {
-            return;
-        }
         let prompt = self.queued_prompts.remove(index);
         if let Err(rejection) = result {
             self.reply(prompt.origin, Reply::SubmissionRestored(prompt.submission));
@@ -117,7 +120,7 @@ impl SessionCore {
         let comments = submission.comments.iter().map(ArtifactComment::to_block);
         let links = submission.links.iter().cloned().map(acp::ContentBlock::ResourceLink);
         let content = skills.chain(text).chain(comments).chain(attachments).chain(links).collect();
-        self.send_prompt(origin, submission, content, acp::IdempotencyKey::generate());
+        self.send_prompt(origin, submission, content);
     }
 
     fn invoked_skills<'a>(&self, text: &'a str) -> (Vec<&'a str>, &'a str) {
@@ -140,18 +143,12 @@ impl SessionCore {
         (names, rest.unwrap_or(text))
     }
 
-    fn send_prompt(
-        &mut self,
-        origin: Option<RequestId>,
-        submission: Submission,
-        content: Vec<acp::ContentBlock>,
-        idempotency_key: acp::IdempotencyKey,
-    ) {
+    fn send_prompt(&mut self, origin: Option<RequestId>, submission: Submission, content: Vec<acp::ContentBlock>) {
         let request_id = RequestId::next();
-        let request = acp::PromptRequest::new(self.session_id().clone(), content.clone())
-            .idempotency_key(idempotency_key.clone());
+        let request = acp::PromptRequest::new(self.session_id().clone(), content)
+            .idempotency_key(acp::IdempotencyKey::generate());
         self.dispatch(AgentCommand::Prompt { request_id, request });
-        self.queued_prompts.push(QueuedPrompt { request_id, origin, submission, content, idempotency_key });
+        self.queued_prompts.push(QueuedPrompt { request_id, origin, submission });
     }
 }
 

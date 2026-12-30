@@ -1,6 +1,9 @@
 mod acp_reducer;
+mod projection;
 mod prompts;
 mod transitions;
+
+pub use projection::{Projection, ProjectionCursor, ViewAction};
 
 pub use prompts::{QueuedPrompt, prompt_suggestion_text};
 
@@ -11,8 +14,7 @@ use crate::composer::submission::Submission;
 use crate::elicitation::{Elicitation, ElicitationAnswer, ElicitationId, PendingElicitation};
 use crate::session_model::{SessionModel, SessionSetting, WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::v2::schema as acp;
-use clankerdiff_client::{ClientState, ConnectionState, DiffReviewEvent};
-use clankerdiff_core::{BaseHealth, BaseSelection};
+use clankerdiff_client::{ClientState, DiffReviewEvent};
 use foxfire_acp::aether::WorkspaceEntry;
 use foxfire_acp::artifact::ArtifactId;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
@@ -23,12 +25,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub enum Input {
+    Projection(Box<Projection>),
     Event(AcpEvent),
     Elicitation(PendingElicitation),
     Result(CommandResult),
 }
 
 pub struct SessionCore {
+    projected: bool,
     session: SessionModel,
     conversation: Conversation,
     available_commands: Vec<CommandEntry>,
@@ -44,6 +48,7 @@ pub struct SessionCore {
     effects: Vec<Effect>,
 }
 
+#[derive(Clone)]
 pub struct SessionCoreConfig {
     pub initialize_response: acp::InitializeResponse,
     pub session_response: acp::NewSessionResponse,
@@ -76,7 +81,7 @@ pub enum Effect {
     Reply(Option<RequestId>, Reply),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub enum ForegroundOperation {
     #[default]
     Idle,
@@ -98,6 +103,7 @@ impl SessionCore {
     pub fn new(config: SessionCoreConfig) -> Self {
         let conversation = Conversation::new(config.session_response.session_id.clone());
         Self {
+            projected: false,
             session: SessionModel::from_config(config),
             conversation,
             available_commands: Vec::new(),
@@ -180,6 +186,7 @@ impl SessionCore {
 
     pub fn on_input(&mut self, input: Input) {
         match input {
+            Input::Projection(update) => self.apply_projection(*update),
             Input::Elicitation(pending) => self.ask(pending),
             Input::Event(event) => self.on_acp_event(event),
             Input::Result(result) => self.on_command_result(result),
@@ -198,7 +205,15 @@ impl SessionCore {
 
     pub fn answer_elicitation(&mut self, id: ElicitationId, answer: ElicitationAnswer) {
         if let Some(index) = self.questions.iter().position(|p| p.id == id) {
-            self.questions.remove(index).answer(answer);
+            let question = self.questions.remove(index);
+            if self.projected {
+                self.intent(ViewAction::Answer(id, answer));
+                if !self.questions.is_empty() {
+                    self.effects.push(Effect::ElicitationRequested);
+                }
+            } else {
+                question.answer(answer);
+            }
         }
     }
 
@@ -229,18 +244,19 @@ impl SessionCore {
     }
 
     pub fn open_git_review(&mut self) {
-        let source = if self.session.capabilities().git_diff {
-            ReviewSource::Agent { session_id: self.session_id().clone() }
-        } else if self.session.workspace_access() == WorkspaceAccess::Local {
+        let source = if self.session.workspace_access() == WorkspaceAccess::Local {
             ReviewSource::Local(self.session.working_dir().to_path_buf())
         } else {
-            ReviewSource::Unavailable("the agent serves no diff of its remote workspace".to_owned())
+            ReviewSource::Unavailable("no review endpoint configured for this remote workspace".to_owned())
         };
         self.git_review = GitReview::Opening;
         self.effects.push(Effect::Dispatch(Command::GitReview(GitReviewCommand::Open(source))));
     }
 
     pub fn send_review_event(&mut self, origin: Option<RequestId>, event: DiffReviewEvent) {
+        if let DiffReviewEvent::SubmitReview(submission) = event {
+            return self.submit_review(origin, submission);
+        }
         if self.git_review != GitReview::Closed {
             self.effects.push(Effect::Dispatch(Command::GitReview(GitReviewCommand::Event(origin, event))));
         }
@@ -276,11 +292,19 @@ impl SessionCore {
     }
 
     pub fn notify(&mut self, message: &str) {
-        self.conversation.append_notice(NoticeLevel::Info, message);
+        if self.projected {
+            self.intent(ViewAction::Notice(NoticeLevel::Info, message.into()));
+        } else {
+            self.conversation.append_notice(NoticeLevel::Info, message);
+        }
     }
 
     pub fn report_error(&mut self, message: &str) {
-        self.conversation.append_notice(NoticeLevel::Error, message);
+        if self.projected {
+            self.intent(ViewAction::Notice(NoticeLevel::Error, message.into()));
+        } else {
+            self.conversation.append_notice(NoticeLevel::Error, message);
+        }
     }
 
     fn on_command_result(&mut self, result: CommandResult) {
@@ -289,6 +313,7 @@ impl SessionCore {
                 self.finish_prompt(request_id, result);
             }
             CommandResult::Notified(Err(error)) => self.report_error(&error.to_string()),
+            CommandResult::BackgroundFailed(error) if self.projected => self.report_error(&error),
             CommandResult::BackgroundFailed(error) => {
                 if let Some((origin, submission)) = self.foreground.take_prepared_prompt() {
                     self.reply(origin, Reply::SubmissionRestored(submission));
@@ -350,12 +375,6 @@ impl SessionCore {
             }
             CommandResult::GitReview(state) => {
                 if self.git_review != GitReview::Closed {
-                    if self.session.capabilities().git_diff
-                        && stale_remote_base(&state)
-                        && !self.git_review().is_some_and(|previous| stale_remote_base(previous))
-                    {
-                        self.send_review_event(None, DiffReviewEvent::SetBase(BaseSelection::Auto));
-                    }
                     self.git_review = GitReview::Open(state);
                     self.effects.push(Effect::GitReviewChanged);
                 }
@@ -392,6 +411,10 @@ impl SessionCore {
             _ => {}
         }
         self.effects.push(Effect::Reply(origin, reply));
+    }
+
+    fn intent(&mut self, action: ViewAction) {
+        self.effects.push(Effect::Dispatch(Command::View(action)));
     }
 
     fn dispatch(&mut self, command: AgentCommand) {
@@ -456,14 +479,6 @@ enum GitReview {
     Closed,
     Opening,
     Open(Arc<ClientState>),
-}
-
-fn stale_remote_base(state: &ClientState) -> bool {
-    state.connection == ConnectionState::Connected
-        && state.snapshot.as_ref().and_then(|doc| doc.commits.as_ref()).is_some_and(|stack| {
-            stack.base_health() == BaseHealth::Stale
-                && stack.candidates.iter().any(|base| base.default && base.name.starts_with("origin/"))
-        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

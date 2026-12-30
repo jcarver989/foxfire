@@ -1,4 +1,4 @@
-use super::{Effect, ForegroundOperation, SessionCore};
+use super::{Effect, ForegroundOperation, SessionCore, ViewAction};
 use crate::command::{AgentCommand, Command};
 use crate::session_model::{SessionSetting, WorkspaceAccess};
 use agent_client_protocol::v2::schema::{self as acp, SessionId};
@@ -11,6 +11,12 @@ impl SessionCore {
         if !self.can_start_foreground_operation() {
             self.notify("Cannot clear while a prompt or session transition is in progress");
             return;
+        }
+        if self.projected {
+            return self.dispatch(AgentCommand::NewSession {
+                cwd: self.session.working_dir().into(),
+                config_options: Vec::new(),
+            });
         }
         self.reset_conversation(self.session_id().clone());
         let previous_selections: Vec<_> = self
@@ -44,6 +50,9 @@ impl SessionCore {
             self.notify("Cannot resume while a prompt or session transition is in progress");
             return;
         }
+        if self.projected {
+            return self.dispatch(AgentCommand::ResumeSession { session_id: session_id.clone(), cwd: cwd.into() });
+        }
         self.reset_conversation(session_id.clone());
         self.set_config_options(Vec::new());
         self.foreground = ForegroundOperation::ResumingSession {
@@ -71,6 +80,9 @@ impl SessionCore {
 
     pub fn cancel_workspace_pick(&mut self) {
         if matches!(self.foreground, ForegroundOperation::PickingWorkspace) {
+            if self.projected {
+                self.intent(ViewAction::CancelWorkspacePick);
+            }
             self.foreground = ForegroundOperation::Idle;
         }
     }
@@ -138,9 +150,7 @@ impl SessionCore {
     }
 
     pub(super) fn resolve_workspace(&mut self, cwd: PathBuf) {
-        if self.session.capabilities().workspace_status {
-            self.dispatch(AgentCommand::FetchWorkspaceStatus { session_id: self.session_id().clone(), cwd });
-        } else if self.session.workspace_access() == WorkspaceAccess::Local {
+        if self.session.workspace_access() == WorkspaceAccess::Local {
             self.effects.push(Effect::Dispatch(Command::ReadWorkspaceStatus { cwd }));
         }
     }

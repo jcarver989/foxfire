@@ -4,8 +4,7 @@ use agent_client_protocol::v2::schema::{
     ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, ImageContent, NewSessionResponse,
     SessionConfigOption, SessionId, SessionUpdate, StopReason,
 };
-use clankerdiff_client::{ClientState, ConnectionState};
-use clankerdiff_core::{BaseSelection, DiffReviewEvent, RepoPath, testing::DocumentBuilder};
+use clankerdiff_core::RepoPath;
 use foxfire_acp::aether::{WorkspaceEntry, WorkspaceListResponse, WorkspaceMoveResponse, WorkspaceMoveTarget};
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{ConversationItem, NoticeLevel};
@@ -23,7 +22,7 @@ use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{Elicitation, ElicitationAnswer};
 use foxfire_core::session_config_view::LocalConfigOption;
 use foxfire_core::session_core::{Effect, ForegroundOperation, QueuedPrompt, SessionCore, prompt_suggestion_text};
-use foxfire_core::session_model::{SessionSetting, WorkspaceAccess, WorkspaceStatus};
+use foxfire_core::session_model::{SessionSetting, WorkspaceAccess};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 use std::path::{Path, PathBuf};
@@ -195,33 +194,17 @@ fn the_latest_prompt_suggestions_are_offered_and_one_is_sent_exactly_as_the_agen
 }
 
 #[test]
-fn a_prompt_the_connection_drops_is_kept_to_retry_only_by_an_agent_with_session_capabilities() {
-    for retries in [true, false] {
-        let config = SessionCoreConfigBuilder::new();
-        let mut core = SessionCore::new(if retries { config } else { config.without_session_capabilities() }.build());
-        let request_ids = [submit(&mut core, "first"), submit(&mut core, "second")];
-
-        for request_id in request_ids {
-            deliver(&mut core, answered(request_id, Err(PromptRejection::Interrupted)));
-        }
-
-        let case = format!("retries: {retries}");
-        let kept = core.take_interrupted_prompts();
-        assert_eq!(core.queued_prompts(), [], "{case}");
-        if retries {
-            assert_eq!(texts_of(&kept), ["first", "second"], "{case}");
-            assert_ne!(kept[0].idempotency_key, kept[1].idempotency_key, "each submission has its own key");
-            assert_eq!(restored(&mut core), None, "{case}");
-            assert_eq!(notices(&core, NoticeLevel::Error), Vec::<&str>::new(), "{case}");
-        } else {
-            assert_eq!(kept, [], "{case}");
-            assert_eq!(restored(&mut core), Some(Submission::from("first")), "{case}");
-            assert!(
-                notices(&core, NoticeLevel::Error)
-                    .contains(&"Failed to send prompt: the connection closed before the agent answered"),
-                "{case}"
-            );
-        }
+fn a_prompt_interrupted_by_disconnect_is_restored_not_requeued() {
+    for config in [SessionCoreConfigBuilder::new(), SessionCoreConfigBuilder::new().without_session_capabilities()] {
+        let mut core = SessionCore::new(config.build());
+        let id = submit(&mut core, "first");
+        deliver(&mut core, answered(id, Err(PromptRejection::Interrupted)));
+        assert_eq!(core.queued_prompts(), []);
+        assert_eq!(restored(&mut core), Some(Submission::from("first")));
+        assert!(
+            notices(&core, NoticeLevel::Error)
+                .contains(&"Failed to send prompt: the connection closed before the agent answered")
+        );
     }
 }
 
@@ -380,41 +363,12 @@ fn resuming_a_session_on_connecting_or_later_replays_its_history_into_an_empty_c
 }
 
 #[test]
-fn a_git_review_reads_the_diff_the_agent_serves_or_else_the_working_tree_it_shares() {
-    let served = review_source(&SessionCoreConfigBuilder::new().git_diff().remote_workspace());
+fn a_git_review_only_reads_a_shared_working_tree() {
     let shared = review_source(&SessionCoreConfigBuilder::new().working_dir("/repo"));
     let remote = review_source(&SessionCoreConfigBuilder::new().remote_workspace());
 
-    assert!(matches!(served, Some(ReviewSource::Agent { session_id }) if session_id == SessionId::new("test-session")));
     assert!(matches!(shared, Some(ReviewSource::Local(path)) if path == Path::new("/repo")));
     assert!(matches!(remote, Some(ReviewSource::Unavailable(_))));
-}
-
-#[test]
-fn an_agent_review_redetects_a_stale_remote_base_once_and_leaves_pins_alone() {
-    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().git_diff().remote_workspace().build());
-    core.open_git_review();
-    let mut refreshes = |document: DocumentBuilder| {
-        let state = ClientState {
-            snapshot: Some(document.build()),
-            connection: ConnectionState::Connected,
-            ..ClientState::default()
-        };
-        deliver(&mut core, CommandResult::GitReview(state.into()));
-        core.take_effects().into_iter().any(|effect| {
-            matches!(
-                effect,
-                Effect::Dispatch(Command::GitReview(GitReviewCommand::Event(
-                    None,
-                    DiffReviewEvent::SetBase(BaseSelection::Auto)
-                )))
-            )
-        })
-    };
-    assert!(refreshes(DocumentBuilder::stale_review()));
-    assert!(!refreshes(DocumentBuilder::stale_review()));
-    assert!(!refreshes(DocumentBuilder::stale_review().pinned_to("agent/old")));
-    assert!(refreshes(DocumentBuilder::stale_review()));
 }
 
 #[test]
@@ -719,7 +673,7 @@ fn a_question_the_agent_withdraws_stops_waiting_for_the_user() -> Result<(), Tes
 }
 
 #[test]
-fn an_agent_without_the_workspace_extension_has_its_branch_read_from_the_local_checkout() {
+fn workspace_status_reads_the_branch_from_the_local_checkout() {
     run_local(async {
         let repo = TestWorkspace::new().file("README.md", "hi").git_init();
         repo.commit("first");
@@ -736,19 +690,11 @@ fn an_agent_without_the_workspace_extension_has_its_branch_read_from_the_local_c
 }
 
 #[test]
-fn an_agent_with_the_workspace_extension_reports_the_status_itself() {
-    run_local(async {
-        let served = WorkspaceStatus { display_dir: "~/served".into(), git_ref: Some("served-branch".into()) };
-        let (agent, mut requests) = FakeAgent::new("aether").workspace_status("aether", served.clone()).capture();
-        let mut live = LiveSession::connect(agent, "/workspace", None).await.unwrap();
-
-        live.core.refresh_workspace_status();
-        live.run_until(|core| core.session().workspace_status().git_ref.is_some()).await;
-
-        assert_eq!(live.core.session().workspace_status(), &served);
-        assert_eq!(requests.extensions.try_recv().ok().as_deref(), Some("_aether/workspace_status"));
-        live.shutdown().await;
-    });
+fn remote_workspace_status_never_reads_a_local_checkout_or_queries_the_agent() {
+    let mut core = SessionCore::new(SessionCoreConfigBuilder::new().remote_workspace().build());
+    core.take_effects();
+    core.refresh_workspace_status();
+    assert!(core.take_effects().is_empty());
 }
 
 #[test]

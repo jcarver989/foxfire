@@ -1,4 +1,4 @@
-use super::{Conversation, ConversationContent, ConversationItem};
+use super::{Conversation, ConversationContent, ConversationItem, ConversationPatch, WorkState};
 use crate::client::AcpEvent;
 use crate::content::first_line;
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
@@ -26,6 +26,11 @@ pub struct ToolCall {
 pub use crate::ToolStatus;
 
 impl ToolCall {
+    /// Display metadata available to a remote client, without native tool input or output.
+    pub fn projected(id: String, title: String, status: ToolStatus, sub_agents: Vec<SubAgent>) -> Self {
+        Self { status, sub_agents, protocol: Box::new(acp::ToolCallUpdate::new(id).title(title)) }
+    }
+
     pub fn id(&self) -> &str {
         &self.protocol.tool_call_id.0
     }
@@ -192,6 +197,28 @@ pub fn diff_change_label(change: &acp::DiffChange) -> String {
 }
 
 impl SubAgent {
+    /// A child transcript supplied as a complete snapshot by its parent tool.
+    pub fn projected(title: Option<String>, status: Option<ToolStatus>, snapshot: ConversationPatch) -> Self {
+        let mut announcement = acp::SubagentUpdate::new(snapshot.session_id.clone());
+        if let Some(title) = title {
+            announcement = announcement.title(title);
+        }
+        Self::from_snapshot(announcement, Conversation::from(snapshot), status)
+    }
+
+    fn from_snapshot(
+        announcement: acp::SubagentUpdate,
+        mut conversation: Conversation,
+        status: Option<ToolStatus>,
+    ) -> Self {
+        conversation.work = match status {
+            None => WorkState::Unconfirmed,
+            Some(ToolStatus::Running) => WorkState::Running,
+            Some(status) => WorkState::Idle(status),
+        };
+        Self { announcement, conversation }
+    }
+
     pub fn session_id(&self) -> &acp::SessionId {
         &self.announcement.session_id
     }
@@ -294,12 +321,7 @@ impl<'de> Deserialize<'de> for SubAgent {
         let announcement = view.subagent.into_owned();
         let mut conversation = Conversation::new(announcement.session_id.clone());
         conversation.items = view.items.into_owned();
-        conversation.work = match view.status {
-            None => super::WorkState::Unconfirmed,
-            Some(ToolStatus::Running) => super::WorkState::Running,
-            Some(status) => super::WorkState::Idle(status),
-        };
-        Ok(Self { announcement, conversation })
+        Ok(Self::from_snapshot(announcement, conversation, view.status))
     }
 }
 

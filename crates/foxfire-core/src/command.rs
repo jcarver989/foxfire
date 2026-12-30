@@ -1,5 +1,6 @@
 use crate::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use crate::composer::submission::Submission;
+use crate::session_core::ViewAction;
 use crate::session_model::{WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::v2::schema::{
@@ -23,6 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone)]
 pub enum Command {
+    View(ViewAction),
     Agent(AgentCommand),
     GitReview(GitReviewCommand),
     PrepareSubmission {
@@ -54,7 +56,6 @@ pub enum AgentCommand {
     SessionPreview { session_id: SessionId },
     ListWorkspaces { session_id: SessionId },
     MoveWorkspace { session_id: SessionId, target: WorkspaceMoveTarget },
-    FetchWorkspaceStatus { session_id: SessionId, cwd: PathBuf },
     ResolveComment(ResolveCommentParams),
 }
 
@@ -68,7 +69,6 @@ pub enum GitReviewCommand {
 /// The session's default review source when the host has no configured override.
 #[derive(Debug, Clone)]
 pub enum ReviewSource {
-    Agent { session_id: SessionId },
     Local(PathBuf),
     Unavailable(String),
 }
