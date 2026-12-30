@@ -1,11 +1,12 @@
 use foxfire_remote::{CommandRemotes, InstanceState, Lifecycle, RemoteError, RemoteSpec, Remotes, short_id};
-use std::error::Error;
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
+use thiserror::Error;
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestResult = Result<(), TestError>;
 
 #[test]
 fn listing_reads_the_instances_that_have_not_ended() -> TestResult {
@@ -122,7 +123,7 @@ struct TestRemote {
 }
 
 impl TestRemote {
-    fn new() -> Result<Self, Box<dyn Error>> {
+    fn new() -> Result<Self, TestError> {
         let dir = tempfile::tempdir()?;
         let spec = RemoteSpec { dir: Some(dir.path().to_owned()), ..RemoteSpec::named("patchwave") };
         Ok(Self { dir, spec })
@@ -141,4 +142,20 @@ impl TestRemote {
 
 fn sh(script: &str, args: &[&str]) -> Vec<String> {
     ["sh", "-c", script, "sh"].into_iter().chain(args.iter().copied()).map(str::to_owned).collect()
+}
+
+#[derive(Debug, Error)]
+enum TestError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Remote(#[from] RemoteError),
+    #[error("missing: {0}")]
+    Missing(&'static str),
+}
+
+impl From<&'static str> for TestError {
+    fn from(expected: &'static str) -> Self {
+        Self::Missing(expected)
+    }
 }

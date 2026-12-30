@@ -1,11 +1,12 @@
 use foxfire_core::fs::JsonFileError;
 use foxfire_core::settings::{EMPTY_SETTINGS, ReplaceError, SettingsFile};
 use serde_json::{Value, json};
-use std::error::Error;
 use std::fs;
+use std::io;
 use tempfile::TempDir;
+use thiserror::Error;
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestResult = Result<(), TestError>;
 
 #[test]
 fn a_missing_file_reads_as_default_sections_and_empty_text() -> TestResult {
@@ -95,15 +96,35 @@ struct Home {
 }
 
 impl Home {
-    fn new() -> Result<Self, Box<dyn Error>> {
+    fn new() -> Result<Self, TestError> {
         let dir = tempfile::tempdir()?;
         let file = SettingsFile::new(dir.path().join("settings.json"));
         Ok(Self { _dir: dir, file })
     }
 
-    fn with(text: &str) -> Result<Self, Box<dyn Error>> {
+    fn with(text: &str) -> Result<Self, TestError> {
         let home = Self::new()?;
         fs::write(home.file.path(), text)?;
         Ok(home)
+    }
+}
+
+#[derive(Debug, Error)]
+enum TestError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    File(#[from] JsonFileError),
+    #[error(transparent)]
+    Replace(#[from] ReplaceError),
+    #[error("missing: {0}")]
+    Missing(&'static str),
+}
+
+impl From<&'static str> for TestError {
+    fn from(expected: &'static str) -> Self {
+        Self::Missing(expected)
     }
 }

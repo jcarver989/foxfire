@@ -1,9 +1,10 @@
 use foxfire_remote::{Acp, AcpTarget, Action, Channel, Lifecycle, RemoteError, RemoteSpec};
 use serde_json::{Value, json};
-use std::error::Error;
+use std::env::home_dir;
 use std::path::PathBuf;
+use thiserror::Error;
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestResult = Result<(), TestError>;
 
 #[test]
 fn a_remote_is_named_with_one_command_per_action() -> TestResult {
@@ -59,7 +60,7 @@ fn a_command_expands_its_variables_and_runs_in_the_remotes_directory() -> TestRe
 
 #[test]
 fn a_tilde_starts_the_home_directory_in_paths_and_programs() -> TestResult {
-    let home = std::env::home_dir().ok_or("a home directory")?;
+    let home = home_dir().ok_or("a home directory")?;
     let remote = RemoteSpec {
         dir: Some("~/clankers".into()),
         shell: Some(argv(&["~/bin/remote-shell", "~/not-a-path"])),
@@ -80,7 +81,7 @@ fn a_command_runs_in_the_home_directory_by_default() -> TestResult {
 
     let shell = remote.invocation(Action::Shell, None)?.ok_or("the remote has a shell")?;
 
-    assert_eq!(Some(shell.dir), std::env::home_dir());
+    assert_eq!(Some(shell.dir), home_dir());
     Ok(())
 }
 
@@ -200,4 +201,20 @@ fn parse(remotes: Value) -> Result<Vec<RemoteSpec>, serde_json::Error> {
 
 fn argv(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
+}
+
+#[derive(Debug, Error)]
+enum TestError {
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Remote(#[from] RemoteError),
+    #[error("missing: {0}")]
+    Missing(&'static str),
+}
+
+impl From<&'static str> for TestError {
+    fn from(expected: &'static str) -> Self {
+        Self::Missing(expected)
+    }
 }

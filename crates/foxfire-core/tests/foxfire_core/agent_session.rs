@@ -21,6 +21,7 @@ use foxfire_core::session_core::{
 };
 use foxfire_core::session_model::{SessionSetting, WorkspaceAccess, initial_workspace_status};
 use foxfire_core::testing::{SessionCoreConfigBuilder, TestWorkspace};
+use std::iter::from_fn;
 use std::path::{Path, PathBuf};
 use tokio::sync::oneshot;
 
@@ -307,28 +308,30 @@ fn a_new_session_that_rejoins_the_current_one_keeps_its_replay() {
 }
 
 #[test]
-fn resuming_a_session_on_connecting_or_later_replays_its_history_into_an_empty_conversation() {
+fn resuming_a_session_on_connecting_or_later_replays_its_history_into_an_empty_conversation() -> Result<(), TestError> {
     for on_connect in [true, false] {
         run_local(async {
             let (agent, mut requests) = FakeAgent::new("current").replay_message("saved", "replayed answer").capture();
             let (cwd, request) =
                 if on_connect { ("/saved", Some(SessionId::new("saved"))) } else { ("/workspace", None) };
-            let mut live = LiveSession::connect(agent, cwd, request).await.unwrap();
+            let mut live = LiveSession::connect(agent, cwd, request).await?;
             if !on_connect {
                 receive(&mut live.core, on_session("current", message_chunk("old", "from the old session")));
                 live.core.resume_session(&SessionId::new("saved"), Path::new("/saved"));
             }
             live.run_until(|core| core.foreground().is_idle() && !core.conversation().items().is_empty()).await;
 
-            let created = std::iter::from_fn(|| requests.received::<acp::NewSessionRequest>().try_recv().ok()).count();
+            let created = from_fn(|| requests.received::<acp::NewSessionRequest>().try_recv().ok()).count();
             assert_eq!(created, usize::from(!on_connect), "resuming never creates a session");
             assert_eq!(live.core.session_id(), &SessionId::new("saved"));
             assert_eq!(live.core.session().working_dir(), Path::new("/saved"));
             assert_eq!(texts(live.core.conversation()), ["replayed answer"]);
             assert!(live.core.conversation().turn().is_idle());
             live.shutdown().await;
-        });
+            Ok::<_, TestError>(())
+        })?;
     }
+    Ok(())
 }
 
 #[test]
@@ -413,37 +416,39 @@ fn an_auth_status_update_replaces_the_reported_status() {
 }
 
 #[test]
-fn an_agent_with_auth_status_reports_who_is_signed_in() {
+fn an_agent_with_auth_status_reports_who_is_signed_in() -> Result<(), TestError> {
     run_local(async {
         let status = acp::AuthStatusResponse::new(acp::AuthState::Authenticated)
             .accounts(vec![acp::AuthAccount::new("Anthropic API key")]);
         let agent = FakeAgent::new("signed-in").auth_status(status.clone());
-        let mut live = LiveSession::connect(agent, "/workspace", None).await.unwrap();
+        let mut live = LiveSession::connect(agent, "/workspace", None).await?;
 
         live.core.fetch_auth_status();
         live.run_until(|core| core.session().auth_status().is_some()).await;
 
         assert_eq!(live.core.session().auth_status(), Some(&status));
         live.shutdown().await;
-    });
+        Ok(())
+    })
 }
 
 #[test]
-fn answering_the_question_the_agent_waits_on_sends_the_answer() {
+fn answering_the_question_the_agent_waits_on_sends_the_answer() -> Result<(), TestError> {
     run_local(async {
         let mut core = core();
         let answer = ask(&mut core).await;
-        let (id, _) = core.elicitation().expect("the question waits");
+        let (id, _) = core.elicitation().ok_or("a waiting question")?;
 
         core.answer_elicitation(id, ElicitationAnswer::Decline);
 
         assert!(core.elicitation().is_none());
-        assert!(matches!(answer.await.unwrap().action, ElicitationAction::Decline));
-    });
+        assert!(matches!(answer.await?.action, ElicitationAction::Decline));
+        Ok(())
+    })
 }
 
 #[test]
-fn a_question_no_client_can_answer_is_declined_without_asking_the_user() {
+fn a_question_no_client_can_answer_is_declined_without_asking_the_user() -> Result<(), TestError> {
     run_local(async {
         let mut core = core();
         let params: CreateElicitationRequest = serde_json::from_value(serde_json::json!({
@@ -455,20 +460,20 @@ fn a_question_no_client_can_answer_is_declined_without_asking_the_user() {
                 "properties": { "name": { "type": "string" }, "future": { "type": "future_widget" } },
                 "required": ["future"]
             }
-        }))
-        .unwrap();
+        }))?;
         let (event, answer) = elicitation_event(params).await;
 
         receive(&mut core, event);
 
         assert!(core.elicitation().is_none());
         assert!(core.take_effects().is_empty());
-        assert!(matches!(answer.await.unwrap().action, ElicitationAction::Decline));
-    });
+        assert!(matches!(answer.await?.action, ElicitationAction::Decline));
+        Ok(())
+    })
 }
 
 #[test]
-fn cancelling_the_turn_withdraws_the_question() {
+fn cancelling_the_turn_withdraws_the_question() -> Result<(), TestError> {
     run_local(async {
         let mut core = core();
         let answer = ask(&mut core).await;
@@ -476,8 +481,9 @@ fn cancelling_the_turn_withdraws_the_question() {
         core.cancel();
 
         assert!(core.elicitation().is_none());
-        assert!(matches!(answer.await.unwrap().action, ElicitationAction::Cancel));
-    });
+        assert!(matches!(answer.await?.action, ElicitationAction::Cancel));
+        Ok(())
+    })
 }
 
 #[test]
@@ -500,17 +506,18 @@ fn a_permission_request_waits_for_the_user_and_sends_the_option_they_chose() {
 }
 
 #[test]
-fn a_dismissed_permission_request_is_cancelled() {
+fn a_dismissed_permission_request_is_cancelled() -> Result<(), TestError> {
     run_local(async {
         let mut live = asked_permission().await;
-        let (id, _) = live.core.elicitation().unwrap();
+        let (id, _) = live.core.elicitation().ok_or("a waiting question")?;
 
         live.core.answer_elicitation(id, ElicitationAnswer::Decline);
         let answer = turn_answer(&mut live).await;
 
         assert!(answer.contains("cancelled"), "{answer}");
         live.shutdown().await;
-    });
+        Ok(())
+    })
 }
 
 #[test]
@@ -539,12 +546,12 @@ fn a_question_the_agent_withdraws_stops_waiting_for_the_user() -> Result<(), Tes
 }
 
 #[test]
-fn views_learn_the_branch_of_the_local_checkout_the_session_works_in() {
+fn views_learn_the_branch_of_the_local_checkout_the_session_works_in() -> Result<(), TestError> {
     run_local(async {
         let repo = TestWorkspace::new().file("README.md", "hi").git_init();
         repo.commit("first");
         let (agent, mut requests) = FakeAgent::new("plain").capture();
-        let mut live = LiveSession::connect(agent, repo.root(), None).await.unwrap();
+        let mut live = LiveSession::connect(agent, repo.root(), None).await?;
         let unread = initial_workspace_status(repo.root());
         let mut view = SessionView::new(SessionCoreConfigBuilder::new().workspace_status(unread).build());
 
@@ -560,7 +567,8 @@ fn views_learn_the_branch_of_the_local_checkout_the_session_works_in() {
         assert_eq!(view.session().workspace_status().git_ref.as_deref(), Some("main"));
         assert!(requests.received::<ExtensionMethod>().try_recv().is_err(), "no Aether extension is asked for");
         live.shutdown().await;
-    });
+        Ok(())
+    })
 }
 
 #[test]

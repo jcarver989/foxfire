@@ -3,6 +3,7 @@ use clankerdiff_core::{FileStatus, RepoPath, RepositoryAction, StageState};
 use clankerdiff_git::GitRepository;
 use foxfire_core::testing::FakeGit;
 use foxfire_core::testing::TestWorkspace;
+use std::fs;
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -109,7 +110,7 @@ impl Twins {
     }
 
     fn remove(&self, path: &str) {
-        std::fs::remove_file(self.real.path(path)).unwrap();
+        fs::remove_file(self.real.path(path)).unwrap();
         self.fake.remove_file(path);
     }
 
@@ -119,7 +120,7 @@ impl Twins {
     }
 
     fn contents(&self, path: &str) -> (Option<String>, Option<String>) {
-        let real = std::fs::read_to_string(self.real.path(path)).ok();
+        let real = fs::read_to_string(self.real.path(path)).ok();
         let fake = self.fake.file(path).and_then(|file| file.contents).map(|bytes| String::from_utf8(bytes).unwrap());
         (real, fake)
     }

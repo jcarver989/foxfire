@@ -9,6 +9,7 @@ mod completion_token;
 mod connection;
 mod elicitation_form;
 mod format;
+mod fs;
 mod git_contract;
 mod prompt_history;
 mod prompt_search;
