@@ -22,6 +22,7 @@ workspace = true
 [dependencies]
 clankerdiff-lspd = { workspace = true, features = ["daemon"] }
 clap = { workspace = true }
+foxfire-blocks = { workspace = true, features = ["session"] }
 foxfire-runtime = { workspace = true, features = ["websocket"] }
 foxfire-tui = { workspace = true }
 serde_json.workspace = true
@@ -37,7 +38,6 @@ harness = false
 libtest-mimic = "0.8.2"
 agent-client-protocol = { workspace = true, features = ["stdio"] }
 foxfire-acp = { workspace = true, features = ["testing"] }
-foxfire-blocks = { workspace = true, features = ["host"] }
 foxfire-relay = { path = "../foxfire-relay" }
 futures.workspace = true
 serde.workspace = true

@@ -6,7 +6,7 @@ fn help_preserves_tui_options_and_separate_language_server_parser() -> io::Resul
     let output = foxfire().arg("--help").output()?;
     assert!(output.status.success());
     let help = String::from_utf8_lossy(&output.stdout);
-    for option in ["--agent", "aether acp", "--log-dir", "--runtime", "FOXFIRE_RUNTIME", "api", "block"] {
+    for option in ["--agent", "aether acp", "--log-dir", "--runtime", "FOXFIRE_RUNTIME", "api", "block", "attach"] {
         assert!(help.contains(option), "missing {option}: {help}");
     }
     let output = foxfire().args(["lspd", "--help"]).output()?;
@@ -24,6 +24,17 @@ fn runtime_commands_require_an_endpoint_and_prefer_flags_over_environment() -> i
     let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").args(["block", "list"]).output()?;
     assert_failure(&output, "block transport failed");
     let output = foxfire().env("FOXFIRE_RUNTIME", "").args(["api", "list", "--runtime", "not-a-url"]).output()?;
+    assert_failure(&output, "block transport failed");
+    Ok(())
+}
+
+#[test]
+fn attach_requires_a_runtime_and_never_falls_back_to_an_agent() -> io::Result<()> {
+    let output = foxfire().args(["--agent", "missing-agent", "attach"]).output()?;
+    assert_failure(&output, "--runtime URL or FOXFIRE_RUNTIME");
+    let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").arg("attach").output()?;
+    assert_failure(&output, "block transport failed");
+    let output = foxfire().env("FOXFIRE_RUNTIME", "").args(["attach", "--runtime", "not-a-url"]).output()?;
     assert_failure(&output, "block transport failed");
     Ok(())
 }

@@ -9,6 +9,8 @@ use tokio::signal::ctrl_c;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Open the TUI on an existing runtime without launching a local agent.
+    Attach,
     /// Discover the runtime's authorized block contracts.
     #[command(subcommand)]
     Api(Api),
@@ -89,11 +91,15 @@ fn parse_json(input: &str) -> Result<Value, Error> {
     if input == "-" { Ok(serde_json::from_reader(io::stdin().lock())?) } else { Ok(serde_json::from_str(input)?) }
 }
 
+pub(super) async fn connect(url: Option<&str>) -> Result<Remote, Error> {
+    let url = url.filter(|url| !url.is_empty()).ok_or(Error::MissingRuntime)?;
+    let transport = connect_websocket(url).await?;
+    Ok(Remote::connect_once(transport).await?)
+}
+
 impl Command {
     pub(super) async fn run(self, url: Option<&str>, compact: bool) -> Result<(), Error> {
-        let url = url.filter(|url| !url.is_empty()).ok_or(Error::MissingRuntime)?;
-        let transport = connect_websocket(url).await?;
-        let remote = Remote::connect_once(transport).await?;
+        let remote = connect(url).await?;
         if let Self::Block(Block::Watch { id, event }) = self {
             return watch(&remote, id, event.as_deref()).await;
         }
@@ -112,9 +118,10 @@ impl Command {
 
     async fn request(self, remote: &Remote) -> Result<Value, Error> {
         let request = match self {
+            Self::Attach => unreachable!("attach runs the TUI rather than a JSON command"),
             Self::Api(Api::List) => RpcRequest::Describe { kind: None },
             Self::Api(Api::Describe { name }) => {
-                return catalog(remote).await?.lookup(&name).ok_or(Error::UnknownName(name));
+                return catalog(remote, None).await?.lookup(&name).ok_or(Error::UnknownName(name));
             }
             Self::Block(Block::List) => RpcRequest::List {},
             Self::Block(Block::Create(creation)) => creation.request(remote, None).await?,
@@ -128,13 +135,13 @@ impl Command {
     }
 }
 
-async fn catalog(remote: &Remote) -> Result<Catalog, Error> {
-    Ok(serde_json::from_value(remote.execute(RpcRequest::Describe { kind: None }).await?)?)
+async fn catalog(remote: &Remote, kind: Option<String>) -> Result<Catalog, Error> {
+    Ok(serde_json::from_value(remote.execute(RpcRequest::Describe { kind }).await?)?)
 }
 
 impl Creation {
     async fn request(self, remote: &Remote, key: Option<BlockKey>) -> Result<RpcRequest, Error> {
-        let catalog = catalog(remote).await?;
+        let catalog = catalog(remote, Some(self.kind.clone())).await?;
         let Some(block) = catalog.block(&self.kind) else { return Err(Error::UnknownName(self.kind)) };
         Ok(RpcRequest::create(self.kind, block.version, self.config, key, Lifetime::Runtime))
     }

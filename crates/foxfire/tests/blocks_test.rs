@@ -27,7 +27,7 @@ use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::{
     net::TcpListener,
     process::{ChildStdout, Command},
-    sync::watch,
+    sync::{oneshot, watch},
 };
 use tokio_tungstenite::{accept_async, tungstenite::Error as SocketError};
 
@@ -41,11 +41,53 @@ fn main() -> Result<(), TestError> {
     libtest_mimic::run(
         &Arguments::from_args(),
         vec![
+            Trial::test("attach", || Ok(attach_opens_a_remote_workspace_view()?)),
             Trial::test("shared_tree", || Ok(separate_cli_processes_share_a_tree_with_a_rust_subscriber()?)),
             Trial::test("shared_agent", || Ok(cli_clients_share_agent_turns_and_keep_the_workspace_after_exit()?)),
         ],
     )
     .exit()
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn attach_opens_a_remote_workspace_view() -> Result<(), TestError> {
+    let root = tempdir()?;
+    let runtime = workspace::builder(root.path()).await?.build()?;
+    let server = RpcServer::new(&runtime, Duration::ZERO);
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_foxfire"))
+        .env("FOXFIRE_RUNTIME", "not-a-url")
+        .args(["--agent", "missing-agent", "attach", "--runtime", &url])
+        .kill_on_drop(true)
+        .spawn()?;
+    let (stream, _) = tokio::select! {
+        result = child.wait() => panic!("attach exited before connecting: {}", result?),
+        accepted = listener.accept() => accepted?,
+    };
+    let mut transport = FrameTransport::from_websocket(accept_async(stream).await?);
+    let (subscribed, observed) = oneshot::channel();
+    let mut subscribed = Some(subscribed);
+    transport.incoming = transport
+        .incoming
+        .inspect(move |frame| {
+            let Ok(frame) = frame else { return };
+            let Ok(request) = serde_json::from_str::<Value>(frame) else { return };
+            if request["method"] == "block.subscribe"
+                && let Some(sender) = subscribed.take()
+            {
+                let _ = sender.send(());
+            }
+        })
+        .boxed();
+    let (_, grants) = watch::channel(Grants::all());
+    tokio::select! {
+        result = child.wait() => panic!("attach exited before subscribing: {}", result?),
+        () = server.serve(transport, "test".into(), grants) => return Err(TestError::Closed),
+        result = observed => result.map_err(|_| TestError::Closed)?,
+    }
+    child.kill().await?;
+    Ok(runtime.shutdown().await?)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -60,6 +102,9 @@ async fn separate_cli_processes_share_a_tree_with_a_rust_subscriber() -> Result<
         let descriptor: Value = cli(&url, &["api", "describe", kind]).await?;
         assert_eq!(descriptor["name"], kind);
         assert_eq!(cli::<Value>(&url, &["api", "describe", "foxfire.file_tree.select"]).await?["name"], "select");
+        let created: BlockInfo = cli(&url, &["block", "create", kind, "{}"]).await?;
+        assert_eq!(created.version, descriptor["version"]);
+        cli::<Value>(&url, &["block", "close", &created.id.to_string()]).await?;
         let ensure = ["block", "ensure", "shared", kind, "{}"];
         let info: BlockInfo = cli(&url, &ensure).await?;
         assert_eq!(descriptor["version"], info.version);
@@ -84,7 +129,23 @@ async fn separate_cli_processes_share_a_tree_with_a_rust_subscriber() -> Result<
             accepted = listener.accept() => accepted?,
         };
         let socket = accept_async(stream).await?;
-        server.serve(FrameTransport::from_websocket(socket), "test".into(), grants.clone()).await;
+        let mut transport = FrameTransport::from_websocket(socket);
+        let mut described = None;
+        transport.incoming = transport
+            .incoming
+            .inspect(move |frame| {
+                let Ok(frame) = frame else { return };
+                let Ok(request) = serde_json::from_str::<Value>(frame) else { return };
+                match request["method"].as_str() {
+                    Some("runtime.describe") => described = request["params"]["type"].as_str().map(str::to_owned),
+                    Some("block.create" | "block.ensure") => {
+                        assert_eq!(described.as_deref(), request["params"]["type"].as_str());
+                    }
+                    _ => {}
+                }
+            })
+            .boxed();
+        server.serve(transport, "test".into(), grants.clone()).await;
     }
 }
 
