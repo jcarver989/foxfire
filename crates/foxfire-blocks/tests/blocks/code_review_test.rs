@@ -61,7 +61,7 @@ async fn partial_construction_releases_the_private_instances() -> TestResult {
     let repo = TestWorkspace::new();
     for limits in [Limits { instances: 1, ..Limits::default() }, Limits { subscriptions: 0, ..Limits::default() }] {
         let host = workspace::builder(repo.root()).await?.limits(limits).build()?;
-        let client = host.client();
+        let client = crate::client(&host).await?;
         assert!(matches!(CodeReview::create(&client).await, Err(RuntimeError::LimitExceeded)));
         assert_eq!(client.list().await?, []);
         host.shutdown().await?;

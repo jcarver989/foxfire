@@ -1,17 +1,27 @@
 use super::*;
 use foxfire_core::native::local_status;
-use foxfire_runtime::{BlockKey, Lifetime};
+use foxfire_runtime::{Block, BlockKey, Catalog, Lifetime};
+
+#[tokio::test]
+async fn catalog_matches_portable_contracts() -> TestResult {
+    let fixture = Fixture::open(TestWorkspace::new()).await?;
+    let expected =
+        Catalog { blocks: vec![Diff::descriptor(), FileTree::descriptor(), workspace::Workspace::descriptor()] };
+    assert_eq!(fixture.client.describe().await?, expected);
+    fixture.shutdown().await
+}
 
 #[tokio::test]
 async fn status_survives_sessions_and_tracks_ref_changes() -> TestResult {
     let repo = TestWorkspace::new().git_init().file("a", "original");
     repo.commit("initial");
-    let host = workspace::builder(repo.root()).await?.build()?;
-    let (id, initial) = {
-        let workspace = workspace::ensure(&host.client()).await?;
-        (*workspace.id(), workspace.state().await?.state)
-    };
-    let client = host.client();
+    let Fixture { host, client, repo } = Fixture::open(repo).await?;
+    let session = client.id();
+    let workspace = workspace::ensure(&client).await?;
+    let (id, initial) = (*workspace.id(), workspace.state().await?.state);
+    drop((workspace, client));
+    let client = crate::client(&host).await?;
+    assert_ne!(client.id(), session);
     let workspace = workspace::ensure(&client).await?;
     assert_eq!(*workspace.id(), id);
     let instances = client.list().await?;
@@ -26,8 +36,7 @@ async fn status_survives_sessions_and_tracks_ref_changes() -> TestResult {
     let refreshed = workspace.state().await?.state;
     assert_eq!(refreshed.workspace_id, initial.workspace_id);
     assert_eq!(refreshed.git_ref.as_deref(), Some("feature"));
-    host.shutdown().await?;
-    Ok(())
+    Ok(host.shutdown().await?)
 }
 
 #[tokio::test]

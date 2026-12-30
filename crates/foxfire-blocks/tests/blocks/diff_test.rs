@@ -67,7 +67,8 @@ async fn subdirectory_cannot_select_siblings_or_follow_links() -> TestResult {
     #[cfg(unix)]
     symlink("../a", root.join("link"))?;
     let runtime = Runtime::builder().register(diff::definition(Repository::open(&root).await)).build()?;
-    let diff = runtime.client().create::<Diff>(DiffConfig::default()).await?;
+    let fixture = Fixture::connect(dir, runtime).await?;
+    let diff = fixture.diff().await?;
     let files = diff.changed_files(0, 10).await?.paths;
     assert!(files.iter().all(|path| matches!(path.as_str(), "local" | "link")));
     assert!(files.contains(&RepoPath::parse("local")?));
@@ -79,7 +80,7 @@ async fn subdirectory_cannot_select_siblings_or_follow_links() -> TestResult {
         let id = ready(&diff, "link").await?;
         assert!(!diff.document(id, 0, 1024).await?.text.contains("alpha"));
     }
-    Ok(runtime.shutdown().await?)
+    fixture.shutdown().await
 }
 
 #[tokio::test]
