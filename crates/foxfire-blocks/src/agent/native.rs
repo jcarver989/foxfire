@@ -9,7 +9,7 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::NoticeLevel;
+use foxfire_acp::conversation::{ConversationContent, NoticeLevel};
 use foxfire_core::command::{AgentCommand, Command, CommandResult, Reply};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::connection::Session;
@@ -78,9 +78,7 @@ impl AgentHost {
                 actor.session.receive(Input::Event(event));
             }
             view.effects = actor.session.dispatch();
-            if let Some(delta) = actor.history.update(actor.session.core.conversation()) {
-                actor.publication.update(&delta, &actor.session.core);
-            }
+            actor.publication.update(actor.session.core.conversation());
             actor.view = Some(view);
             actor.publish_view();
             request.send(actor).map_err(|_| RuntimeError::Closed)?;
@@ -112,8 +110,8 @@ impl Instance for AgentActor {
             activity: self.activity(),
             queued: self.session.core.queued_prompts().len(),
             completed_turns: 0,
-            transcript: self.history.transcript(),
-            revision: self.history.revision(),
+            transcript: self.session.core.conversation().id(),
+            revision: self.session.core.conversation().revision(),
             pending: self.pending(),
             settings: self.settings(),
             listing_sessions: false,
@@ -156,12 +154,11 @@ impl AgentActor {
     }
 
     fn from_session(session: Session, sources: Sources) -> (Self, SessionCoreConfig) {
-        let mut history = History::new();
-        let publication = sources.publish(history.transcript(), &session);
+        let handle = session.client().handle.clone();
         let (config, runtime) = session.into_core();
         let session = LiveSession { core: SessionCore::new(config.clone()), runtime }.concurrent_questions();
-        history.update(session.core.conversation());
-        (Self { session, history, publication, view: None }, config)
+        let publication = sources.publish(session.core.conversation().id(), handle);
+        (Self { session, history: History::default(), publication, view: None }, config)
     }
 
     fn publish_view(&mut self) {
@@ -283,13 +280,19 @@ impl AgentActor {
             }
         }
         self.publish_view();
-        if let Some(delta) = self.history.update(self.session.core.conversation()) {
-            self.publication.update(&delta, &self.session.core);
-            if delta.transcript != cx.state().transcript {
+        let conversation = self.session.core.conversation();
+        if let Some(delta) = self.history.update(conversation, cx.state()) {
+            let switched = delta.patch.id() != cx.state().transcript;
+            if switched {
                 cx.state_mut().sessions.clear();
             }
-            cx.state_mut().transcript = delta.transcript.clone();
-            cx.state_mut().revision = delta.to;
+            if switched
+                || delta.patch.items.iter().any(|item| matches!(item.content(), ConversationContent::Artifact(_)))
+            {
+                self.publication.update(conversation);
+            }
+            cx.state_mut().transcript = delta.patch.id();
+            cx.state_mut().revision = delta.patch.revision();
             cx.emit(delta);
         }
         let state = cx.state_mut();
@@ -442,6 +445,6 @@ impl AgentActor {
     }
 
     fn history(&mut self, cursor: Option<PageCursor>, limit: Option<u32>) -> Result<HistoryPage, AgentError> {
-        self.history.page(cursor, limit)
+        self.history.page(self.session.core.conversation(), cursor, limit)
     }
 }

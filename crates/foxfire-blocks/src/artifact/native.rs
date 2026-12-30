@@ -1,17 +1,15 @@
 use super::{Artifact, ArtifactConfig, ArtifactError, ArtifactPage, ArtifactState};
-use crate::agent::{MessageContent, TranscriptChange, TranscriptDelta, TranscriptId};
 use agent_client_protocol::v2::schema::SessionId;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::client::AcpClientHandle;
+use foxfire_acp::conversation::{Conversation, ConversationId};
 use foxfire_artifacts::client::fetch;
-use foxfire_core::connection::Session;
-use foxfire_core::session_core::SessionCore;
 use foxfire_runtime::{Completion, Factory, Instance, RuntimeBuilder, RuntimeError, block_impl};
 use std::collections::{HashMap, HashSet};
 use tokio::sync::watch;
 
 #[derive(Clone, Default)]
-pub(crate) struct Sources(watch::Sender<HashMap<TranscriptId, Source>>);
+pub(crate) struct Sources(watch::Sender<HashMap<ConversationId, Source>>);
 
 struct Source {
     handle: AcpClientHandle,
@@ -26,8 +24,8 @@ impl Sources {
         builder.register(Artifact::bind(Factory::new(move |config| sources.clone().open(config))))
     }
 
-    pub(crate) fn publish(self, transcript: TranscriptId, session: &Session) -> Publication {
-        Publication { sources: self, transcript, handle: session.client().handle.clone() }
+    pub(crate) fn publish(self, transcript: ConversationId, handle: AcpClientHandle) -> Publication {
+        Publication { sources: self, transcript, handle }
     }
 
     async fn open(self, config: ArtifactConfig) -> Result<Resource, RuntimeError> {
@@ -49,27 +47,23 @@ impl Sources {
 
 pub(crate) struct Publication {
     sources: Sources,
-    transcript: TranscriptId,
+    transcript: ConversationId,
     handle: AcpClientHandle,
 }
 
 impl Publication {
-    pub(crate) fn update(&mut self, delta: &TranscriptDelta, core: &SessionCore) {
-        if self.transcript != delta.transcript {
+    pub(crate) fn update(&mut self, conversation: &Conversation) {
+        if self.transcript != conversation.id() {
             self.revoke();
-            self.transcript = delta.transcript.clone();
-        } else if !delta.changes.iter().any(|change| {
-            matches!(change, TranscriptChange::Set { message, .. } if matches!(message.content, MessageContent::Artifacts { .. }))
-        }) {
-            return;
+            self.transcript = conversation.id();
         }
-        let ids = core.conversation().artifacts().flat_map(|a| a.versions.iter().copied().chain([a.id])).collect();
+        let ids = conversation.artifacts().flat_map(|a| a.versions.iter().copied().chain([a.id])).collect();
         self.sources.0.send_modify(|sources| {
             sources
-                .entry(self.transcript.clone())
+                .entry(self.transcript)
                 .or_insert_with(|| Source {
                     handle: self.handle.clone(),
-                    session: core.session_id().clone(),
+                    session: conversation.session_id().clone(),
                     lifetime: watch::channel(()).0,
                     ids: HashSet::new(),
                 })
