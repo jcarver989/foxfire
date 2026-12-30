@@ -1,4 +1,7 @@
+use crate::settings::foxfire_home;
 use clankerdiff_ratatui::theme::{ReviewTheme, ThemeChoice};
+use std::fs;
+use tracing::warn;
 
 use crate::theme::{Theme, ThemeLoadError};
 use std::path::{Path, PathBuf};
@@ -27,7 +30,7 @@ pub fn list_theme_files() -> Vec<ThemeFile> {
     let Some(directory) = themes_dir_path() else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(directory) else {
+    let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };
     let mut files = entries
@@ -46,7 +49,7 @@ pub fn list_theme_files() -> Vec<ThemeFile> {
         .into_iter()
         .map(|name| {
             let theme = load_theme_file(&name)
-                .inspect_err(|error| tracing::warn!(%name, %error, "Could not load theme file"))
+                .inspect_err(|error| warn!(%name, %error, "Could not load theme file"))
                 .ok()
                 .map(|theme| theme.review().clone());
             ThemeFile { name, theme }
@@ -56,7 +59,7 @@ pub fn list_theme_files() -> Vec<ThemeFile> {
 
 pub fn load_theme_file(file: &str) -> Result<Theme, ThemeLoadError> {
     let path = resolve_theme_file_path_from_name(file)?;
-    if !std::fs::symlink_metadata(&path)?.file_type().is_file() {
+    if !fs::symlink_metadata(&path)?.file_type().is_file() {
         return Err(ThemeLoadError::InvalidFile(file.into()));
     }
     Theme::load_from_path(&path)
@@ -81,5 +84,5 @@ fn resolve_theme_file_path_from_name(file: &str) -> Result<PathBuf, ThemeLoadErr
 }
 
 fn themes_dir_path() -> Option<PathBuf> {
-    super::foxfire_home().map(|home| home.join("themes"))
+    foxfire_home().map(|home| home.join("themes"))
 }

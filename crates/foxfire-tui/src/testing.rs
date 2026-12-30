@@ -4,10 +4,10 @@
 //! `Terminal<TestBackend>`: it owns all of them and routes input, ACP events,
 //! task settling, and drawing through the same seams the event loop uses.
 
-use crate::app::App;
-use crate::app::message::Message;
+use crate::app::{App, Message};
 use crate::attached_app;
 use crate::command::{Command, HostCommand, HostCommandResult};
+use crate::platform::PlatformError;
 use crate::platform::terminal::inline_viewport_height;
 pub use crate::renderer::RenderStats;
 use crate::renderer::{DrawContext, Renderer};
@@ -18,7 +18,6 @@ use crate::theme::Theme;
 use crate::view::generation::Generation;
 use agent_client_protocol::v2::schema::{self as acp, CreateElicitationResponse, SessionId};
 use agent_client_protocol::{Error, JsonRpcRequest, JsonRpcResponse, Responder};
-use clankerdiff_core::git_patch_from_texts;
 use clankerdiff_ratatui::theme::{ReviewTheme, ThemeId};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use foxfire_acp::aether::{
@@ -28,25 +27,30 @@ use foxfire_acp::client::{AcpEvent, connect_acp_client};
 pub use foxfire_acp::testing::sub_agent_tool_update;
 use foxfire_acp::testing::{
     Channel, FakeAgent, FakeAgentRequests, announced, idle_state, initialize_request, message_chunk, on_session,
-    running_state, spawned,
+    running_state, spawned, thought_chunk as thought_update,
 };
-use foxfire_blocks::session::BlockSession;
+use foxfire_blocks::session::{BlockSession, ReviewOverride};
 use foxfire_core::connection::Session;
-use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_core::{ForegroundOperation, Intent};
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Rect, Size};
+use ratatui::text::Line;
 use ratatui::{Terminal, TerminalOptions, Viewport};
+use std::any::type_name;
 use std::borrow::Borrow;
 use std::collections::VecDeque;
-use std::fmt::Write as _;
+use std::convert::Infallible;
+use std::fmt::{Debug, Write as _};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+use std::{fs, mem};
 use tempfile::TempDir;
+use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::{JoinHandle, LocalSet};
+use tokio::task::{JoinHandle, LocalSet, spawn_local, yield_now};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,11 +82,11 @@ impl InstrumentedBackend {
     }
 
     pub fn take_events(&mut self) -> Vec<BackendEvent> {
-        std::mem::take(&mut self.events)
+        mem::take(&mut self.events)
     }
 
     pub fn take_stats(&mut self) -> BackendStats {
-        std::mem::take(&mut self.stats)
+        mem::take(&mut self.stats)
     }
 
     pub fn resize(&mut self, width: u16, height: u16) {
@@ -105,11 +109,11 @@ impl Borrow<TestBackend> for InstrumentedBackend {
 }
 
 impl Backend for InstrumentedBackend {
-    type Error = std::convert::Infallible;
+    type Error = Infallible;
 
-    fn draw<'a, I>(&mut self, content: I) -> Result<(), Self::Error>
+    fn draw<'a, T>(&mut self, content: T) -> Result<(), Self::Error>
     where
-        I: Iterator<Item = (u16, u16, &'a Cell)>,
+        T: Iterator<Item = (u16, u16, &'a Cell)>,
     {
         self.stats.draws += 1;
         let mut cells = 0u64;
@@ -135,7 +139,7 @@ impl Backend for InstrumentedBackend {
         self.inner.get_cursor_position()
     }
 
-    fn set_cursor_position<P: Into<Position>>(&mut self, position: P) -> Result<(), Self::Error> {
+    fn set_cursor_position<T: Into<Position>>(&mut self, position: T) -> Result<(), Self::Error> {
         self.inner.set_cursor_position(position)
     }
 
@@ -159,12 +163,12 @@ impl Backend for InstrumentedBackend {
         self.inner.flush()
     }
 
-    fn scroll_region_up(&mut self, region: std::ops::Range<u16>, lines: u16) -> Result<(), Self::Error> {
+    fn scroll_region_up(&mut self, region: Range<u16>, lines: u16) -> Result<(), Self::Error> {
         self.events.push(BackendEvent::Scroll);
         self.inner.scroll_region_up(region, lines)
     }
 
-    fn scroll_region_down(&mut self, region: std::ops::Range<u16>, lines: u16) -> Result<(), Self::Error> {
+    fn scroll_region_down(&mut self, region: Range<u16>, lines: u16) -> Result<(), Self::Error> {
         self.events.push(BackendEvent::Scroll);
         self.inner.scroll_region_down(region, lines)
     }
@@ -177,21 +181,21 @@ impl Backend for InstrumentedBackend {
 /// [`TestUiBuilder`]. Input, ACP events, ticks, and host results are routed the
 /// same way the event loop routes them, and drawing happens against the same
 /// renderer instance every frame so committed scrollback survives.
-pub struct TestUi<B: Backend = TestBackend> {
+pub struct TestUi<T: Backend = TestBackend> {
     app: App,
     renderer: Renderer,
-    terminal: Terminal<B>,
+    terminal: Terminal<T>,
     world: World,
 }
 
-impl<B: Backend> TestUi<B>
+impl<T: Backend> TestUi<T>
 where
-    B::Error: std::fmt::Debug,
+    T::Error: Debug,
 {
     /// Builds a UI around an arbitrary backend (e.g. a recording backend that
     /// asserts on frame-level terminal commands). The app is the default
     /// scenario; configure anything else through [`TestUiBuilder`].
-    pub fn with_backend(backend: B) -> Self {
+    pub fn with_backend(backend: T) -> Self {
         TestUiBuilder::new().finish(backend)
     }
 
@@ -227,21 +231,21 @@ where
         &mut self.world.agent
     }
 
-    pub fn held<T: JsonRpcRequest>(&mut self) -> (T, Responder<T::Response>) {
-        self.try_held::<T>().unwrap_or_else(|| panic!("the agent holds no {}", std::any::type_name::<T>()))
+    pub fn held<U: JsonRpcRequest>(&mut self) -> (U, Responder<U::Response>) {
+        self.try_held::<U>().unwrap_or_else(|| panic!("the agent holds no {}", type_name::<U>()))
     }
 
-    pub fn try_held<T: JsonRpcRequest>(&mut self) -> Option<(T, Responder<T::Response>)> {
-        self.world.agent.held::<T>().try_recv().ok()
+    pub fn try_held<U: JsonRpcRequest>(&mut self) -> Option<(U, Responder<U::Response>)> {
+        self.world.agent.held::<U>().try_recv().ok()
     }
 
-    pub fn answer<T: JsonRpcRequest>(&mut self, response: Result<T::Response, Error>) -> T {
-        let (request, responder) = self.held::<T>();
+    pub fn answer<U: JsonRpcRequest>(&mut self, response: Result<U::Response, Error>) -> U {
+        let (request, responder) = self.held::<U>();
         self.respond(responder, response);
         request
     }
 
-    pub fn respond<T: JsonRpcResponse>(&mut self, responder: Responder<T>, response: Result<T, Error>) {
+    pub fn respond<U: JsonRpcResponse>(&mut self, responder: Responder<U>, response: Result<U, Error>) {
         let _ = match response {
             Ok(response) => responder.respond(response),
             Err(error) => responder.respond_with_error(error),
@@ -268,18 +272,18 @@ where
         self.world.agent.turns.refuse(error);
     }
 
-    pub fn elicit<T: JsonRpcRequest>(&mut self, request: T) -> ElicitationReply<T::Response> {
+    pub fn elicit<U: JsonRpcRequest>(&mut self, request: U) -> ElicitationReply<U::Response> {
         let reply = self.world.agent.turns.ask(request);
         self.settle_tasks();
         ElicitationReply(reply)
     }
 
-    pub fn answer_to<T>(&mut self, mut reply: ElicitationReply<T>) -> T {
+    pub fn answer_to<U>(&mut self, mut reply: ElicitationReply<U>) -> U {
         self.settle_tasks();
         reply.0.try_recv().expect("the question was answered").expect("the answer reached the agent")
     }
 
-    pub fn quit_answering<T>(self, reply: ElicitationReply<T>) -> T {
+    pub fn quit_answering<U>(self, reply: ElicitationReply<U>) -> U {
         let Self { app, world, .. } = self;
         drop(app);
         let ElicitationReply(reply) = reply;
@@ -302,11 +306,11 @@ where
         &self.world.root
     }
 
-    pub fn backend(&self) -> &B {
+    pub fn backend(&self) -> &T {
         self.terminal.backend()
     }
 
-    pub fn backend_mut(&mut self) -> &mut B {
+    pub fn backend_mut(&mut self) -> &mut T {
         self.terminal.backend_mut()
     }
 
@@ -330,7 +334,7 @@ where
     }
 
     /// Answers the oldest URL command kept back by [`TestUiBuilder::hold_urls`], returning its URL.
-    pub fn answer_url(&mut self, result: Result<(), String>) -> String {
+    pub fn answer_url(&mut self, result: Result<(), PlatformError>) -> String {
         let held = self.world.runtimes.host.held_urls.as_mut().and_then(VecDeque::pop_front);
         let (url, result) = match held.expect("the app asked for a URL") {
             HostCommand::OpenUrl { elicitation, url } => (url, HostCommandResult::UrlOpened { elicitation, result }),
@@ -429,7 +433,7 @@ where
 pub struct ElicitationReply<T = CreateElicitationResponse>(oneshot::Receiver<Result<T, Error>>);
 
 struct World {
-    tokio: tokio::runtime::Runtime,
+    tokio: Runtime,
     local: LocalSet,
     runtimes: Runtimes<FakeTuiHost>,
     events: mpsc::UnboundedSender<AcpEvent>,
@@ -458,7 +462,7 @@ impl World {
                 };
                 let Some(message) = message else {
                     quiet_turns += 1;
-                    tokio::task::yield_now().await;
+                    yield_now().await;
                     continue;
                 };
                 quiet_turns = 0;
@@ -527,10 +531,10 @@ impl Default for TestUi<TestBackend> {
     }
 }
 
-impl<B> TestUi<B>
+impl<T> TestUi<T>
 where
-    B: Backend + Borrow<TestBackend>,
-    B::Error: std::fmt::Debug,
+    T: Backend + Borrow<TestBackend>,
+    T::Error: Debug,
 {
     /// What the inline viewport currently shows: the composer, status line,
     /// and the live tail of the conversation. Draws a frame first, so asserting
@@ -576,11 +580,9 @@ where
         let rows: Vec<u16> = (viewport.area.top()..viewport.area.bottom())
             .filter(|&row| row_text(&viewport, row).contains(needle))
             .collect();
-        let [row] = rows[..] else {
+        let ([_], Some(Position { x: column, y: row })) = (&rows[..], position_of(&viewport, needle)) else {
             panic!("expected one row showing {needle:?}, found rows {rows:?}:\n{}", buffer_text(&viewport));
         };
-        let text = row_text(&viewport, row);
-        let column = u16::try_from(text[..text.find(needle).expect("the row shows needle")].width()).unwrap();
         let kind = MouseEventKind::Down(MouseButton::Left);
         self.terminal_event(Event::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }));
     }
@@ -610,12 +612,12 @@ where
     }
 
     /// Asserts the viewport's visible text matches `expected` row-by-row.
-    pub fn assert_viewport<S: AsRef<str>>(&mut self, expected: &[S]) {
+    pub fn assert_viewport<U: AsRef<str>>(&mut self, expected: &[U]) {
         assert_buffer_eq(&self.viewport(), expected);
     }
 
     /// Asserts the stitched conversation's visible text matches `expected` row-by-row.
-    pub fn assert_conversation<S: AsRef<str>>(&mut self, expected: &[S]) {
+    pub fn assert_conversation<U: AsRef<str>>(&mut self, expected: &[U]) {
         assert_buffer_eq(&self.conversation(), expected);
     }
 }
@@ -712,22 +714,19 @@ impl TestUiBuilder {
         self.finish(backend)
     }
 
-    fn finish<B: Backend>(self, backend: B) -> TestUi<B>
+    fn finish<T: Backend>(self, backend: T) -> TestUi<T>
     where
-        B::Error: std::fmt::Debug,
+        T::Error: Debug,
     {
-        let tokio = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .start_paused(true)
-            .build()
-            .expect("the test runtime starts");
+        let tokio =
+            Builder::new_current_thread().enable_all().start_paused(true).build().expect("the test runtime starts");
         let local = LocalSet::new();
         let workspace = TempDir::new().expect("the workspace is created");
         let root = workspace.path().canonicalize().expect("the workspace has a path");
         for (path, contents) in &self.files {
             let path = root.join(path);
-            std::fs::create_dir_all(path.parent().expect("a file has a parent")).expect("the directory is created");
-            std::fs::write(path, contents).expect("the file is written");
+            fs::create_dir_all(path.parent().expect("a file has a parent")).expect("the directory is created");
+            fs::write(path, contents).expect("the file is written");
         }
         let mut session = if self.plain_acp { self.session.without_extensions() } else { self.session };
         if !self.files.is_empty() {
@@ -753,13 +752,13 @@ impl TestUiBuilder {
         let (events, event_rx) = mpsc::unbounded_channel();
         let (connection, runtime, app) = tokio.block_on(local.run_until(async {
             let (agent_end, client_end) = Channel::duplex();
-            let connection = tokio::task::spawn_local(server.connect_to(agent_end));
+            let connection = spawn_local(server.connect_to(agent_end));
             let mut client = connect_acp_client(client_end, initialize_request()).await.expect("the agent connects");
             // Scripted events must reach the owning core, not just the TUI's projection.
             let mut incoming = client.event_rx;
             client.event_rx = event_rx;
             let forward = events.clone();
-            tokio::task::spawn_local(async move {
+            spawn_local(async move {
                 while let Some(event) = incoming.recv().await {
                     if forward.send(event).is_err() {
                         break;
@@ -808,15 +807,8 @@ pub fn has_cell(buffer: &Buffer, symbol: &str, predicate: impl Fn(&Cell) -> bool
     buffer.content().iter().any(|cell| cell.symbol() == symbol && predicate(cell))
 }
 
-pub fn line_text(line: &ratatui::text::Line<'_>) -> String {
+pub fn line_text(line: &Line<'_>) -> String {
     line.spans.iter().map(|span| span.content.as_ref()).collect()
-}
-
-/// How many rows contain at least one cell with `background`.
-pub fn rows_with_background(buffer: &Buffer, background: ratatui::style::Color) -> usize {
-    (buffer.area.top()..buffer.area.bottom())
-        .filter(|&y| row_cells(buffer, y).iter().any(|cell| cell.bg == background))
-        .count()
 }
 
 pub fn row_cells(buffer: &Buffer, y: u16) -> Vec<&Cell> {
@@ -827,21 +819,22 @@ pub fn row_containing(buffer: &Buffer, needle: &str) -> Option<u16> {
     (buffer.area.top()..buffer.area.bottom()).find(|&y| row_text(buffer, y).contains(needle))
 }
 
+/// Where `needle` is first drawn.
+pub fn position_of(buffer: &Buffer, needle: &str) -> Option<Position> {
+    let row = row_containing(buffer, needle)?;
+    let text = row_text(buffer, row);
+    let column = u16::try_from(text[..text.find(needle)?].width()).ok()?;
+    Some(Position::new(column, row))
+}
+
 pub fn buffer_text(buffer: &Buffer) -> String {
-    let mut out = String::new();
-    for y in buffer.area.top()..buffer.area.bottom() {
-        for x in buffer.area.left()..buffer.area.right() {
-            out.push_str(buffer.cell((x, y)).map_or(" ", Cell::symbol));
-        }
-        out.push('\n');
-    }
-    out
+    (buffer.area.top()..buffer.area.bottom()).map(|y| row_text(buffer, y) + "\n").collect()
 }
 
 /// Asserts `buffer`'s visible text matches `expected` row-by-row after trimming
 /// trailing spaces, panicking on the first mismatched line with the full buffer
 /// dumped.
-pub fn assert_buffer_eq<S: AsRef<str>>(buffer: &Buffer, expected: &[S]) {
+pub fn assert_buffer_eq<T: AsRef<str>>(buffer: &Buffer, expected: &[T]) {
     let actual_lines: Vec<String> =
         (buffer.area.top()..buffer.area.bottom()).map(|y| row_text(buffer, y).trim_end().to_string()).collect();
     for index in 0..actual_lines.len().max(expected.len()) {
@@ -868,10 +861,6 @@ pub fn context_cleared() -> AcpEvent {
     AcpEvent::ContextCleared(ContextClearedParams { session_id: SessionId::new("test-session") })
 }
 
-pub fn compaction_update(id: &str, status: acp::CompactionStatus) -> AcpEvent {
-    session_update(acp::SessionUpdate::CompactionUpdate(acp::CompactionUpdate::new(id).status(status)))
-}
-
 pub fn text_chunk(text: &str) -> AcpEvent {
     text_chunk_with_id("assistant", text)
 }
@@ -881,17 +870,7 @@ pub fn text_chunk_with_id(message_id: &str, text: &str) -> AcpEvent {
 }
 
 pub fn thought_chunk(text: &str) -> AcpEvent {
-    thought_chunk_with_id("thought", text)
-}
-
-pub fn thought_chunk_with_id(message_id: &str, text: &str) -> AcpEvent {
-    session_update(foxfire_acp::testing::thought_chunk(message_id, text))
-}
-
-pub fn text_diff(path: &str, old: &str, new: &str) -> acp::Diff {
-    let diff_text = git_patch_from_texts(path, Some(old), Some(new)).expect("valid text diff");
-    acp::Diff::new(vec![acp::DiffChange::modify(acp::AbsolutePath::new(path))])
-        .with_patch(diff_text.map(acp::DiffPatch::new))
+    session_update(thought_update("thought", text))
 }
 
 pub fn sub_agent_started(parent: &str, session: &str, agent: &str) -> [AcpEvent; 2] {
@@ -918,7 +897,7 @@ pub fn numbered_lines(prefix: &str, count: usize) -> String {
     lines
 }
 
-pub fn render_surface<R>(mut buffer: Buffer, render: impl FnOnce(&mut Buffer, &mut DrawContext<'_>) -> R) -> Buffer {
+pub fn render_surface<T>(mut buffer: Buffer, render: impl FnOnce(&mut Buffer, &mut DrawContext<'_>) -> T) -> Buffer {
     let theme = Theme::default();
     let mut cx = DrawContext { theme: &theme, theme_generation: Generation::default() };
     render(&mut buffer, &mut cx);
@@ -932,9 +911,9 @@ fn assert_text_contains(surface: &str, text: &str, needle: &str, expected: bool)
 
 /// The terminal a scenario draws into: the inline viewport sized from the
 /// backend, exactly as the real event loop enters it.
-fn test_terminal<B: Backend>(backend: B) -> Terminal<B>
+fn test_terminal<T: Backend>(backend: T) -> Terminal<T>
 where
-    B::Error: std::fmt::Debug,
+    T::Error: Debug,
 {
     let height = backend.size().unwrap().height;
     Terminal::with_options(backend, TerminalOptions { viewport: Viewport::Inline(inline_viewport_height(height)) })
@@ -943,14 +922,14 @@ where
 
 /// What the inline viewport shows: `terminal.get_frame().area()` clipped out of
 /// the backend's full screen buffer.
-fn viewport_buffer<B: Backend + Borrow<TestBackend>>(terminal: &mut Terminal<B>) -> Buffer {
+fn viewport_buffer<T: Backend + Borrow<TestBackend>>(terminal: &mut Terminal<T>) -> Buffer {
     let area = terminal.get_frame().area();
     let backend: &TestBackend = terminal.backend().borrow();
     crop(backend.buffer(), area, 0)
 }
 
 /// Content Ratatui's `insert_before` committed above the inline viewport.
-fn history_buffer<B: Backend + Borrow<TestBackend>>(terminal: &mut Terminal<B>) -> Buffer {
+fn history_buffer<T: Backend + Borrow<TestBackend>>(terminal: &mut Terminal<T>) -> Buffer {
     let viewport_top = terminal.get_frame().area().top();
     let backend: &TestBackend = terminal.backend().borrow();
     let mut history = backend.scrollback().clone();
@@ -959,7 +938,7 @@ fn history_buffer<B: Backend + Borrow<TestBackend>>(terminal: &mut Terminal<B>) 
     history
 }
 
-fn conversation_buffer<B: Backend + Borrow<TestBackend>>(terminal: &mut Terminal<B>) -> Buffer {
+fn conversation_buffer<T: Backend + Borrow<TestBackend>>(terminal: &mut Terminal<T>) -> Buffer {
     let mut conversation = history_buffer(terminal);
     let viewport = terminal.get_frame().area();
     let backend: &TestBackend = terminal.backend().borrow();

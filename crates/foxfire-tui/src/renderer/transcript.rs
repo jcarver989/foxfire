@@ -79,13 +79,7 @@ impl Renderer {
         };
         let (lines, built) =
             render_cache.get_or_insert_with(key, || Rc::from(item_lines(item, width, padding, spinner_tick, theme)));
-        if !built {
-            return lines;
-        }
-        stats.item_rebuilds += 1;
-        if let (ConversationContent::Assistant(_), Some(text)) = (item.content(), item.text()) {
-            stats.markdown_bytes_parsed += text.len() as u64;
-        }
+        stats.item_rebuilds += u64::from(built);
         lines
     }
 }

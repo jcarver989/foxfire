@@ -1,5 +1,4 @@
 use crate::theme::Theme;
-use crate::view::markdown::render_markdown;
 use crate::view::wrap::wrap_text;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
@@ -20,7 +19,8 @@ pub(crate) enum ContentKind {
     Notice,
 }
 
-/// One item's rendered rows, whatever it holds.
+/// One item's rendered rows. Assistant text renders through the streaming path
+/// instead, and thoughts are never drawn.
 pub(crate) fn item_lines(
     item: &ConversationItem,
     width: u16,
@@ -28,12 +28,12 @@ pub(crate) fn item_lines(
     spinner_tick: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
-    let content_width = content_width(width, padding);
     let text = match item.content() {
         ConversationContent::Tool(tool) => {
-            return tool_lines(tool, content_width, padding, spinner_tick, theme);
+            return tool_lines(tool, content_width(width, padding), padding, spinner_tick, theme);
         }
-        ConversationContent::Thought(_) => return Vec::new(),
+        ConversationContent::Assistant(_) | ConversationContent::Thought(_) => return Vec::new(),
+        ConversationContent::User(_) => item.text().unwrap_or_default(),
         ConversationContent::Notice(notice) => Cow::Owned(format!("{NOTICE_PREFIX} {}", notice.text)),
         ConversationContent::Artifact(artifact) => Cow::Owned(format!(
             "{NOTICE_PREFIX} Made {}",
@@ -43,15 +43,8 @@ pub(crate) fn item_lines(
                 .collect::<Vec<_>>()
                 .join("; ")
         )),
-        _ => item.text().unwrap_or_default(),
     };
-    if text.is_empty() {
-        return Vec::new();
-    }
-    match item.content() {
-        ConversationContent::Assistant(_) => indent_lines(render_markdown(&text, content_width, theme), padding),
-        _ => user_block_lines(&text, width, padding, theme),
-    }
+    if text.is_empty() { Vec::new() } else { user_block_lines(&text, width, padding, theme) }
 }
 
 pub(crate) fn content_kind(item: &ConversationItem) -> Option<ContentKind> {

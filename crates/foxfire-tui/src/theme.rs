@@ -1,16 +1,18 @@
 use crate::settings::{ThemeSettings, load_theme_file};
-use clankerdiff_ratatui::theme::{ReviewTheme, SelectionState, ThemeId};
-use clankerdiff_ratatui::{RatatuiTheme, RatatuiUiTheme, composite_color, layered_style};
+use clankerdiff_ratatui::theme::{ReviewTheme, SelectionState, ThemeError, ThemeId};
+use clankerdiff_ratatui::{RatatuiUiTheme, composite_color, layered_style};
 use ratatui::style::{Color, Style};
 use std::path::Path;
 use std::sync::Arc;
+use std::{fs, io};
+use thiserror::Error;
+use tokio::task::JoinError;
 
 #[derive(Clone, Debug)]
 pub struct Theme {
     pub text_primary: Color,
     pub text_secondary: Color,
     pub background: Color,
-    pub surface: Color,
     pub accent: Color,
     pub heading: Color,
     pub blockquote: Color,
@@ -21,29 +23,27 @@ pub struct Theme {
     pub error: Color,
     pub info: Color,
     pub muted: Color,
-    pub diff_added_bg: Color,
-    pub diff_removed_bg: Color,
     review: Arc<ReviewTheme>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Error)]
 pub enum ThemeLoadError {
     #[error("Could not read theme: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
     #[error(transparent)]
-    Theme(#[from] clankerdiff_ratatui::theme::ThemeError),
+    Theme(#[from] ThemeError),
     #[error("Invalid theme file name: {0}")]
     InvalidFile(String),
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Error)]
 pub enum ThemeApplicationError {
     #[error(transparent)]
     Load(#[from] ThemeLoadError),
     #[error("Could not save theme settings: {0}")]
-    Save(#[source] std::io::Error),
+    Save(#[source] io::Error),
     #[error("Theme task failed: {0}")]
-    Task(#[from] tokio::task::JoinError),
+    Task(#[from] JoinError),
 }
 
 impl Theme {
@@ -58,7 +58,7 @@ impl Theme {
         if path.extension().is_none_or(|extension| extension != "json") {
             return Err(ThemeLoadError::InvalidFile(path.display().to_string()));
         }
-        let bytes = std::fs::read(path)?;
+        let bytes = fs::read(path)?;
         Ok(Self::from_review(ReviewTheme::from_bytes(
             ThemeId::Custom(path.file_name().unwrap_or_default().to_string_lossy().into_owned()),
             &bytes,
@@ -79,14 +79,12 @@ impl Theme {
     }
 
     pub fn from_review(review: ReviewTheme) -> Self {
-        let native = RatatuiTheme::from(&review);
-        let ui = native.ui;
+        let ui = RatatuiUiTheme::from(&review.ui);
         let color = |value| composite_color(value, review.diff.background);
         Self {
             text_primary: ui.text,
             text_secondary: ui.text_secondary,
             background: ui.canvas,
-            surface: ui.surface,
             accent: ui.accent,
             heading: color(review.markdown.heading),
             blockquote: color(review.markdown.quote),
@@ -97,8 +95,6 @@ impl Theme {
             error: ui.destructive,
             info: ui.info,
             muted: ui.text_muted,
-            diff_added_bg: native.addition_background,
-            diff_removed_bg: native.deletion_background,
             review: Arc::new(review),
         }
     }

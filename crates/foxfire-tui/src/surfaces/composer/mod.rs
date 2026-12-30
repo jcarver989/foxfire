@@ -1,14 +1,15 @@
+use crate::view::selection::Nav;
+use std::mem;
 mod queued_prompts_view;
 mod view;
-pub(crate) use queued_prompts_view::QueuedPromptsView;
+pub(crate) use queued_prompts_view::queued_prompt_lines;
 pub(crate) use view::ComposerBodyView;
 
 use crate::surfaces::picker::{CompletionEntry, CompletionOverlay, SlashCommand};
 use crate::surfaces::prompt_search::PromptSearchPicker;
 use crate::view::edit_buffer::{EditBuffer, apply_edit_key, is_composed_char};
-use crate::view::input::Nav;
 use crossterm::event::{Event, KeyCode, KeyEvent};
-use foxfire_core::composer::attachment::{AttachedFile, PromptAttachment, attach_missing};
+use foxfire_core::composer::attachment::{AttachedFile, PromptAttachment, attach_missing, mentioned};
 use foxfire_core::composer::completion_token::{CompletionToken, Trigger};
 use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::composer::prompt_history::PromptHistory;
@@ -16,7 +17,6 @@ use foxfire_core::composer::prompt_search::PromptSearchState;
 use foxfire_core::composer::submission::Submission;
 use ratatui::layout::Position;
 use ratatui::text::Line;
-use std::collections::HashSet;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Debug, Default)]
@@ -79,24 +79,13 @@ impl Composer {
     }
 
     pub fn selected_mentions(&self) -> Vec<PromptAttachment> {
-        // Match whole whitespace-delimited tokens so that `@foo` does not also match the
-        // longer mention `@foobar`. The insertion path always writes `@<display> `, so a
-        // complete token comparison is the correct granularity.
-        let tokens: HashSet<&str> = self.buffer.text().split_whitespace().collect();
-        self.mentions
-            .iter()
-            .filter(|mention| {
-                let needle = format!("@{}", mention.display_name);
-                tokens.contains(needle.as_str())
-            })
-            .cloned()
-            .collect()
+        mentioned(self.buffer.text(), &self.mentions)
     }
 
     pub fn take_submission(&mut self) -> Submission {
         let mentions = self.selected_mentions();
         let text = self.buffer.take();
-        let media = std::mem::take(&mut self.pending_media);
+        let media = mem::take(&mut self.pending_media);
         self.history.push(&text);
         self.overlay = None;
         self.mentions.clear();

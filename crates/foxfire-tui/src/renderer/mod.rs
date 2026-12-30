@@ -21,6 +21,7 @@ mod streaming;
 mod transcript;
 
 use std::collections::HashMap;
+use std::mem;
 
 use crate::app::App;
 use crate::error::RenderError;
@@ -74,7 +75,7 @@ impl Renderer {
     }
 
     pub fn take_stats(&mut self) -> RenderStats {
-        std::mem::take(&mut self.stats)
+        mem::take(&mut self.stats)
     }
 
     pub fn theme(&self) -> &Theme {
@@ -95,7 +96,7 @@ impl Renderer {
         self.theme_generation.unwrap_or_default()
     }
 
-    pub fn draw<B: Backend>(&mut self, terminal: &mut Terminal<B>, app: &mut App) -> Result<(), RenderError<B::Error>> {
+    pub fn draw<T: Backend>(&mut self, terminal: &mut Terminal<T>, app: &mut App) -> Result<(), RenderError<T::Error>> {
         self.sync_theme(app);
         terminal.autoresize().map_err(RenderError::Backend)?;
         let area = terminal.get_frame().area();
@@ -108,7 +109,7 @@ impl Renderer {
         let live = if app.full_screen_active() { Vec::new() } else { live };
         terminal.draw(|frame| draw_frame(frame, app, self, &layout, &live)).map_err(RenderError::Backend)?;
         self.stats.frames += 1;
-        self.render_cache.current = std::mem::take(&mut self.render_cache.frame);
+        self.render_cache.current = mem::take(&mut self.render_cache.frame);
         Ok(())
     }
 

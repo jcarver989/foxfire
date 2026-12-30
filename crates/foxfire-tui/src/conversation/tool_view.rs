@@ -7,6 +7,7 @@ use clankerdiff_ratatui::{DiffPreviewOptions, render_diff_preview};
 use foxfire_acp::conversation::{SubAgent, ToolCall, ToolStatus, diff_change_label};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use tracing::debug;
 
 use super::item_view::indent_lines;
 use super::progress_indicator::spinner_frame;
@@ -43,7 +44,7 @@ pub(crate) fn tool_lines(
                         ));
                     }
                 }
-                Err(error) => tracing::debug!(%error, "Cannot render tool diff patch"),
+                Err(error) => debug!(%error, "Cannot render tool diff patch"),
             }
         } else {
             for change in &diff.changes {

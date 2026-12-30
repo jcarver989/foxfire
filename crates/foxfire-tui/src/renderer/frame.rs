@@ -1,9 +1,8 @@
 use super::Renderer;
 use super::layout::FrameLayout;
 use crate::app::App;
-use crate::conversation::plan_view::PlanView;
 use crate::conversation::progress_indicator::{ProgressIndicator, ProgressIndicatorView};
-use crate::surfaces::composer::{ComposerBodyView, QueuedPromptsView};
+use crate::surfaces::composer::ComposerBodyView;
 use crate::theme::Theme;
 use crate::view::widgets::render_rows;
 use crate::view::wrap::as_u16;
@@ -24,8 +23,8 @@ pub(super) fn draw_frame(
     let theme = renderer.theme();
     let buf = frame.buffer_mut();
 
-    PlanView::new(&layout.plan_entries, theme).render(layout.indent(plan_area), buf);
-    QueuedPromptsView::new(app.core().queued_prompts(), theme).render(layout.indent(queued_area), buf);
+    render_rows(&layout.plan_lines, layout.indent(plan_area), buf);
+    render_rows(&layout.queued_lines, layout.indent(queued_area), buf);
     draw_transcript(layout, live, transcript_area, buf, app.progress_indicator(), theme, app.spinner_tick());
 
     let cursor = render_composer(layout, app, composer_area, buf, theme);

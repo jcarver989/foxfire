@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
-use clankerdiff_ratatui::diff::InteractionPhase;
+use clankerdiff_ratatui::diff::{DiffDocument, InteractionPhase};
 use clankerdiff_ratatui::theme::ThemeChoice;
-use clankerdiff_ratatui::{DiffReviewState, DiffReviewWidget, InputOutcome};
+use clankerdiff_ratatui::{
+    DiffReviewState, DiffReviewWidget, InputOutcome, ReviewCapabilities, handle_crossterm_event,
+};
 use crossterm::event::Event;
 use ratatui::{
     buffer::Buffer,
@@ -11,13 +13,11 @@ use ratatui::{
 };
 
 use crate::renderer::DrawContext;
-use crate::screens::reviewer::theme_change;
+use crate::screens::theme_change;
 use crate::settings::review_theme_choices;
 use crate::surfaces::input::UiOutput;
 use crate::view::generation::Generation;
 use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
-use clankerdiff_ratatui::ReviewCapabilities;
-use clankerdiff_ratatui::diff::DiffDocument;
 
 pub struct GitDiffScreen {
     installed: Option<Arc<DiffDocument>>,
@@ -43,7 +43,7 @@ impl GitDiffScreen {
     }
 
     pub fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
-        let outcome = clankerdiff_ratatui::handle_crossterm_event(&mut self.state, event.clone());
+        let outcome = handle_crossterm_event(&mut self.state, event.clone());
         let mut outputs = match outcome {
             InputOutcome::Ignored
             | InputOutcome::Consumed

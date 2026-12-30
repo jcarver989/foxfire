@@ -1,11 +1,11 @@
 use crate::app::App;
-use crate::conversation::plan_view::PlanView;
+use crate::conversation::plan_view::plan_lines;
 use crate::conversation::status_line::StatusLine;
-use crate::surfaces::composer::{ComposerLayout, QueuedPromptsView};
+use crate::surfaces::composer::{ComposerLayout, queued_prompt_lines};
 use crate::surfaces::prompt_search::PromptSearchPicker;
 use crate::view::wrap::as_u16;
-use agent_client_protocol::v2::schema::PlanEntry;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
+use ratatui::text::Line;
 
 use super::Renderer;
 
@@ -21,8 +21,9 @@ pub(super) struct FrameLayout {
     pub(super) composer_height: u16,
     pub(super) status_line: StatusLine,
     pub(super) status_line_rows: u16,
-    pub(super) plan_entries: Vec<PlanEntry>,
+    pub(super) plan_lines: Vec<Line<'static>>,
     pub(super) plan_height: u16,
+    pub(super) queued_lines: Vec<Line<'static>>,
     pub(super) queued_height: u16,
     pub(super) progress_height: u16,
     /// Columns of blank gutter each side of the conversation content.
@@ -47,13 +48,12 @@ impl FrameLayout {
         let composer_height = requested_composer_height.max(1).min(area.height.saturating_sub(status_line_rows));
 
         let remaining = area.height.saturating_sub(composer_height).saturating_sub(status_line_rows);
-        let plan_entries = app.plan_entries();
+        let plan_lines = plan_lines(&app.plan_entries(), renderer.theme());
         // The plan never takes more than a third of what is left, so a long plan
         // cannot squeeze out the conversation.
-        let plan_height =
-            as_u16(PlanView::new(&plan_entries, renderer.theme()).line_count()).min(remaining.div_ceil(3));
-        let queued_height = as_u16(QueuedPromptsView::new(app.core().queued_prompts(), renderer.theme()).line_count())
-            .min(remaining.saturating_sub(plan_height));
+        let plan_height = as_u16(plan_lines.len()).min(remaining.div_ceil(3));
+        let queued_lines = queued_prompt_lines(app.core().queued_prompts(), renderer.theme());
+        let queued_height = as_u16(queued_lines.len()).min(remaining.saturating_sub(plan_height));
         let progress_height = app.progress_indicator().height();
 
         Self {
@@ -63,8 +63,9 @@ impl FrameLayout {
             composer_height,
             status_line,
             status_line_rows,
-            plan_entries,
+            plan_lines,
             plan_height,
+            queued_lines,
             queued_height,
             progress_height,
             content_padding: as_u16(app.content_padding()),

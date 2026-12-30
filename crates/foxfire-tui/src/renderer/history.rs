@@ -66,13 +66,13 @@ impl Renderer {
     /// Moves transcript rows the viewport can no longer show into the
     /// terminal's native scrollback, advancing the commit point, and returns
     /// the live rows left over for the viewport to draw.
-    pub(super) fn commit_overflow<B: Backend>(
+    pub(super) fn commit_overflow<T: Backend>(
         &mut self,
-        terminal: &mut Terminal<B>,
+        terminal: &mut Terminal<T>,
         app: &App,
         width: u16,
         capacity: usize,
-    ) -> Result<Vec<Line<'static>>, RenderError<B::Error>> {
+    ) -> Result<Vec<Line<'static>>, RenderError<T::Error>> {
         let items = app.core().conversation().items();
         let live = self.live_lines(app, width)?;
         let mut overflow = live.len().saturating_sub(capacity);

@@ -150,7 +150,7 @@ impl Composer {
 fn styled_input_chunk(
     chunk: &str,
     chunk_start: usize,
-    mention_ranges: &[std::ops::Range<usize>],
+    mention_ranges: &[Range<usize>],
     theme: &Theme,
 ) -> Vec<Span<'static>> {
     let in_mention_at = |relative: usize| mention_ranges.iter().any(|range| range.contains(&(chunk_start + relative)));

@@ -21,6 +21,7 @@ use foxfire_blocks::session::BlockSession;
 use foxfire_core::connection::{Connection, ConnectionError, Session};
 use foxfire_core::session_core::SessionViewConfig;
 use foxfire_core::session_model::agent_sign_in_methods;
+use std::io;
 
 use app::{App, AppConfig};
 use error::AppError;
@@ -138,7 +139,7 @@ fn choose_sign_in(
     methods: &[AuthMethod],
     mut input: impl BufRead,
     mut output: impl Write,
-) -> Result<Option<AuthMethodId>, std::io::Error> {
+) -> Result<Option<AuthMethodId>, io::Error> {
     let offered: Vec<_> = agent_sign_in_methods(methods).collect();
     if offered.is_empty() {
         return Ok(None);
