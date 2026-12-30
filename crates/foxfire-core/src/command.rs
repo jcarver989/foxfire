@@ -1,6 +1,5 @@
 use crate::composer::attachment::{AttachmentOutcome, PromptAttachment};
 use crate::composer::submission::Submission;
-use crate::session_core::ViewAction;
 use crate::session_model::{WorkspaceAccess, WorkspaceStatus};
 use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::v2::schema::{
@@ -13,20 +12,17 @@ use foxfire_acp::aether::{
     PromptSearchParams, PromptSearchResponse, SessionPreviewResponse, WorkspaceListResponse, WorkspaceMoveResponse,
     WorkspaceMoveTarget,
 };
+use foxfire_acp::artifact::ArtifactContent;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
-use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::client::AcpClientError;
 use foxfire_acp::conversation::ConversationId;
-use foxfire_artifacts::client::{LoadError, Loaded};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// What a session's owner asks of its agent, or of the host the agent works on.
 #[derive(Debug, Clone)]
-pub enum Command {
-    View(ViewAction),
-    Agent(AgentCommand),
-    GitReview(GitReviewCommand),
+pub enum AgentCommand {
     PrepareSubmission {
         attachments: Vec<PromptAttachment>,
         access: WorkspaceAccess,
@@ -35,27 +31,43 @@ pub enum Command {
     ReadWorkspaceStatus {
         cwd: PathBuf,
     },
-    LoadArtifact {
-        session_id: SessionId,
-        id: ArtifactId,
+    Prompt {
+        request_id: RequestId,
+        request: PromptRequest,
     },
-}
-
-#[derive(Debug, Clone)]
-pub enum AgentCommand {
-    Prompt { request_id: RequestId, request: PromptRequest },
     Cancel(CancelSessionNotification),
-    SetConfigOption { conversation_id: ConversationId, request: SetSessionConfigOptionRequest },
-    AuthenticateMcpServer { session_id: SessionId, server_name: String },
-    Authenticate { method_id: String },
+    SetConfigOption {
+        conversation_id: ConversationId,
+        request: SetSessionConfigOptionRequest,
+    },
+    AuthenticateMcpServer {
+        session_id: SessionId,
+        server_name: String,
+    },
+    Authenticate {
+        method_id: String,
+    },
     FetchAuthStatus,
     ListSessions,
-    ResumeSession { session_id: SessionId, cwd: PathBuf },
-    NewSession { cwd: PathBuf, config_options: Vec<InitialSessionConfigOption> },
+    ResumeSession {
+        session_id: SessionId,
+        cwd: PathBuf,
+    },
+    NewSession {
+        cwd: PathBuf,
+        config_options: Vec<InitialSessionConfigOption>,
+    },
     SearchPrompts(PromptSearchParams),
-    SessionPreview { session_id: SessionId },
-    ListWorkspaces { session_id: SessionId },
-    MoveWorkspace { session_id: SessionId, target: WorkspaceMoveTarget },
+    SessionPreview {
+        session_id: SessionId,
+    },
+    ListWorkspaces {
+        session_id: SessionId,
+    },
+    MoveWorkspace {
+        session_id: SessionId,
+        target: WorkspaceMoveTarget,
+    },
     ResolveComment(ResolveCommentParams),
 }
 
@@ -69,7 +81,7 @@ pub enum GitReviewCommand {
 /// The session's default review source when the host has no configured override.
 #[derive(Debug, Clone)]
 pub enum ReviewSource {
-    Local(PathBuf),
+    Workspace,
     Unavailable(String),
 }
 
@@ -107,7 +119,6 @@ pub enum CommandResult {
     },
     WorkspacesListed(Result<WorkspaceListResponse, AcpClientError>),
     WorkspaceMoved(Result<WorkspaceMoveResponse, AcpClientError>),
-    GitReview(Arc<ClientState>),
     SubmissionPrepared(AttachmentOutcome),
     WorkspaceResolved {
         cwd: PathBuf,
@@ -115,11 +126,14 @@ pub enum CommandResult {
     },
     BackgroundFailed(String),
     ElicitationWithdrawn(RawJsonRpcId),
-    ArtifactLoaded {
-        id: ArtifactId,
-        result: Result<ArtifactContent, LoadError>,
+    SessionPreviewLoaded {
+        session_id: SessionId,
+        result: Result<SessionPreviewResponse, AcpClientError>,
     },
-    Reply(Option<RequestId>, Reply),
+    AuthenticationCompleted {
+        method_id: String,
+        result: Result<LoginAuthResponse, AcpClientError>,
+    },
 }
 
 #[derive(Debug)]
@@ -148,12 +162,6 @@ impl Reply {
             }
             _ => Self::GitReviewAction(Err(ClientError::Disconnected)),
         }
-    }
-}
-
-impl From<Loaded> for CommandResult {
-    fn from(Loaded { id, result }: Loaded) -> Self {
-        Self::ArtifactLoaded { id, result }
     }
 }
 

@@ -44,6 +44,14 @@ pub fn initial_workspace_status(cwd: &Path) -> WorkspaceStatus {
     WorkspaceStatus { display_dir: cwd.display().to_string(), git_ref: None }
 }
 
+/// Sign-in methods the agent can complete without a separate terminal.
+pub fn agent_sign_in_methods(methods: &[acp::AuthMethod]) -> impl Iterator<Item = &acp::AuthMethodAgent> {
+    methods.iter().filter_map(|method| match method {
+        acp::AuthMethod::Agent(method) => Some(method),
+        _ => None,
+    })
+}
+
 impl SessionModel {
     pub fn agent_name(&self) -> &str {
         &self.agent_name
@@ -206,9 +214,7 @@ impl SessionModel {
     }
 
     pub(crate) fn set_working_dir(&mut self, working_dir: PathBuf) {
-        if self.workspace_access == WorkspaceAccess::Remote {
-            self.workspace_status = initial_workspace_status(&working_dir);
-        }
+        self.workspace_status = initial_workspace_status(&working_dir);
         self.working_dir = working_dir;
     }
 

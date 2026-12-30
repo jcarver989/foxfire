@@ -1,5 +1,6 @@
-use super::{CommandEntry, Effect, ForegroundOperation, SessionCore, TurnEnd};
+use super::{AgentSession, TurnEnd};
 use crate::elicitation::{Elicitation, PendingElicitation, form_fields, into_outcome};
+use crate::session_core::{CommandEntry, ForegroundOperation};
 use crate::session_model::SessionSetting;
 use agent_client_protocol::v2::schema::{
     self as acp, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction, ElicitationMode,
@@ -11,10 +12,11 @@ use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::TurnFinished;
 
-impl SessionCore {
-    pub(super) fn on_acp_event(&mut self, event: AcpEvent) {
+impl AgentSession {
+    pub(super) fn on_event(&mut self, event: AcpEvent) {
         let current = self.is_current(&event);
-        if let Some(TurnFinished { stop_reason }) = self.conversation.apply_event(&event) {
+        let source = event.session_id().map(ToString::to_string);
+        if let Some(TurnFinished { stop_reason }) = self.state.conversation.apply_event(&event) {
             self.end_turn(match stop_reason {
                 Some(acp::StopReason::Cancelled) => TurnEnd::Cancelled,
                 _ => TurnEnd::Finished,
@@ -23,72 +25,62 @@ impl SessionCore {
         match event {
             AcpEvent::SessionUpdate(notification) if current => self.on_session_update(&notification.update),
             AcpEvent::ContextCleared(_) if current => {
-                self.foreground.take_prepared_prompt();
+                self.state.foreground.take_prepared_prompt();
             }
             AcpEvent::ElicitationRequest { params, responder } => {
                 if let Some(elicitation) = classify(*params) {
-                    self.ask(PendingElicitation::for_acp(responder.raw_id().clone(), elicitation, move |action| {
+                    let request_id = responder.raw_id().clone();
+                    let mut question = PendingElicitation::for_acp(request_id, elicitation, move |action| {
                         let _ = responder.respond(CreateElicitationResponse::new(action));
-                    }));
+                    });
+                    question.session = source;
+                    self.state.questions.push(question);
                 } else {
                     tracing::warn!("Declining an elicitation whose mode or schema is unsupported");
                     let _ = responder.respond(CreateElicitationResponse::new(ElicitationAction::Decline));
                 }
             }
             AcpEvent::PermissionRequest { params, responder } => {
-                self.ask(PendingElicitation::new(
-                    responder.raw_id().clone(),
-                    Elicitation::permission(&params),
-                    move |answer| {
+                let request_id = responder.raw_id().clone();
+                let mut question =
+                    PendingElicitation::new(request_id, Elicitation::permission(&params), move |answer| {
                         let _ = responder.respond(RequestPermissionResponse::new(into_outcome(answer)));
-                    },
-                ));
+                    });
+                question.session = source;
+                self.state.questions.push(question);
             }
             AcpEvent::McpNotification(McpNotification::ServerStatus { servers }) => {
-                self.session.update_server_statuses(servers);
+                self.state.session.update_server_statuses(servers);
                 self.settings_changed(SessionSetting::ServerStatuses);
             }
             AcpEvent::AuthStatusUpdated(update) => {
                 self.set_auth_status(acp::AuthStatusResponse::new(update.state).accounts(update.accounts));
             }
-            AcpEvent::ConnectionClosed => {
-                self.foreground = ForegroundOperation::Idle;
-                self.ended_turn = None;
-                self.dismiss_elicitation();
-                self.git_review = super::GitReview::Closed;
-                self.effects.push(Effect::ConnectionClosed);
-            }
-            AcpEvent::Artifact(_) | AcpEvent::SessionUpdate(_) | AcpEvent::ContextCleared(_) => {}
+            AcpEvent::Artifact(_)
+            | AcpEvent::SessionUpdate(_)
+            | AcpEvent::ContextCleared(_)
+            | AcpEvent::ConnectionClosed => {}
         }
         if current {
             self.announce_if_settled();
         }
     }
 
-    pub(super) fn ask(&mut self, pending: PendingElicitation) {
-        if !self.concurrent_questions {
-            self.questions.clear();
-        }
-        self.questions.push(pending);
-        self.effects.push(Effect::ElicitationRequested);
-    }
-
     fn is_current(&self, event: &AcpEvent) -> bool {
         event.session_id().is_none_or(|session_id| session_id == self.session_id())
-            || matches!(self.foreground, ForegroundOperation::CreatingSession { .. })
+            || matches!(self.state.foreground, ForegroundOperation::CreatingSession { .. })
     }
 
     fn on_session_update(&mut self, update: &SessionUpdate) {
         match update {
             SessionUpdate::AvailableCommandsUpdate(update) => {
-                self.available_commands = update.available_commands.iter().map(command_entry).collect();
+                self.state.available_commands = update.available_commands.iter().map(command_entry).collect();
             }
             SessionUpdate::PromptSuggestionsUpdate(update) => {
-                self.prompt_suggestions.clone_from(&update.suggestions);
+                self.state.prompt_suggestions.clone_from(&update.suggestions);
             }
             SessionUpdate::ConfigOptionUpdate(update) => {
-                self.session.update_config_options(update.config_options.clone());
-                self.settings_changed(SessionSetting::ConfigOptions);
+                self.set_config_options(update.config_options.clone());
             }
             _ => {}
         }
