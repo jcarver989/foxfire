@@ -1,13 +1,17 @@
-use crate::agent::{Activity, AgentState, Setting};
+use super::summary;
+use crate::agent::{Agent, AgentState, Setting, TranscriptFeed, TranscriptSync, TranscriptSyncError};
 use crate::workspace::WorkspaceState;
-use foxfire_acp::conversation::{
-    Conversation, ConversationId, ConversationItemId, ConversationPatch, NoticeLevel, Revision,
-};
-use foxfire_core::command::Command;
+use agent_client_protocol::v2::schema::SessionInfo;
+use foxfire_acp::conversation::ConversationId;
+use foxfire_core::command::{Command, CommandResult};
 use foxfire_core::elicitation::{ElicitationId, PendingElicitation};
 use foxfire_core::session_core::{Effect, Input, Projection, SessionViewConfig};
 use foxfire_core::session_model::{SessionModel, SessionSetting};
-use std::path::PathBuf;
+use foxfire_runtime::{BlockHandle, BlockId, Client, RuntimeError, Watch};
+use futures::FutureExt;
+use std::future::pending;
+use std::mem;
+use std::path::Path;
 
 pub(super) fn config(state: Option<&AgentState>, workspace: &WorkspaceState) -> SessionViewConfig {
     let (id, name, settings) = match state {
@@ -16,54 +20,114 @@ pub(super) fn config(state: Option<&AgentState>, workspace: &WorkspaceState) -> 
     };
     SessionViewConfig {
         session_id: id.to_owned().into(),
-        model: SessionModel::remote(name.to_owned(), settings, super::summary(workspace)),
+        model: SessionModel::remote(name.to_owned(), settings, summary(workspace)),
     }
 }
 
-pub(super) struct Presentation {
-    cwd: PathBuf,
+pub(super) type Connection = Result<Box<AgentUpdates>, String>;
+
+const BATCH_SIZE: usize = 64;
+
+pub(super) struct AgentUpdates {
+    state: Watch<AgentState>,
+    pub(super) feed: TranscriptFeed,
+    pub(super) listing: Option<u64>,
+    pending: Projection,
+    previous: Option<ConversationId>,
     settings: Vec<Setting>,
-    patch: ConversationPatch,
-    previous: Option<(ConversationId, Revision)>,
-    notices: Vec<ConversationItemId>,
-    completed_turns: Option<u64>,
+    completed_turns: u64,
 }
 
-impl Presentation {
-    pub(super) fn new(config: &SessionViewConfig) -> Self {
-        Self {
-            patch: Conversation::new(config.session_id.clone()).into(),
-            cwd: config.model.working_dir().to_owned(),
-            settings: config.model.config_options().to_vec(),
+impl AgentUpdates {
+    pub(super) async fn attach(client: &Client, id: Option<BlockId>) -> Result<Box<Self>, TranscriptSyncError> {
+        let agent = client.attach::<Agent>(id.ok_or(RuntimeError::NotFound)?).await?;
+        Self::subscribe(&agent).await
+    }
+
+    pub(super) async fn subscribe(agent: &BlockHandle<Agent>) -> Result<Box<Self>, TranscriptSyncError> {
+        let state = agent.watch().await?;
+        let (feed, snapshot) = TranscriptSync::attach(agent).await?.into_parts();
+        let mut updates = Box::new(Self {
+            completed_turns: state.current().state.completed_turns,
+            state,
+            feed,
+            listing: None,
             previous: None,
-            notices: Vec::new(),
-            completed_turns: None,
+            settings: Vec::new(),
+            pending: Projection { snapshot: Some(snapshot), ..Projection::default() },
+        });
+        while updates.state().transcript != updates.feed.id {
+            updates.changed().await?;
+        }
+        Ok(updates)
+    }
+
+    pub(super) fn state(&self) -> &AgentState {
+        &self.state.current().state
+    }
+
+    async fn changed(&mut self) -> Result<(), TranscriptSyncError> {
+        tokio::select! {
+            state = self.state.changed() => { state?; },
+            result = self.feed.changed(|patch| {
+                self.pending.edits.push(patch);
+                true
+            }) => if let Some(snapshot) = result? {
+                self.pending.edits.clear();
+                self.pending.snapshot = Some(snapshot);
+            },
+        }
+        if self.pending.edits.len() >= BATCH_SIZE && self.state().transcript != self.feed.id {
+            self.feed.resync();
+        }
+        Ok(())
+    }
+
+    pub(super) async fn next(connection: &mut Connection, cwd: &Path) -> Result<Input, TranscriptSyncError> {
+        let Ok(agent) = connection else { return pending().await };
+        loop {
+            if agent.listing.is_some_and(|revision| agent.state().list_revision >= revision) {
+                agent.listing = None;
+                let sessions = agent
+                    .state()
+                    .sessions
+                    .iter()
+                    .map(|s| SessionInfo::new(s.id.clone(), cwd.to_owned()).title(s.title.clone()))
+                    .collect();
+                return Ok(Input::Result(CommandResult::SessionsListed(Ok(sessions))));
+            }
+            agent.changed().await?;
+            // Coalesce ready edits without waiting for the state and event streams to advance in lockstep.
+            for _ in 1..BATCH_SIZE {
+                let Some(result) = agent.changed().now_or_never() else { break };
+                result?;
+            }
+            if agent.state().transcript == agent.feed.id {
+                return Ok(agent.project(cwd));
+            }
         }
     }
 
-    pub(super) fn update(&mut self, state: &AgentState, conversation: &Conversation) -> Input {
-        let mut effects = Vec::new();
-        let switched = self.previous.is_none_or(|(id, _)| id != state.transcript);
-        let metadata = switched || self.settings != state.settings;
-        if switched {
-            self.notices.clear();
-            effects.push(Effect::SessionChanged);
-        } else if metadata {
-            effects.push(Effect::SessionSettingsChanged(SessionSetting::ConfigOptions));
-        }
-
-        let settings = metadata.then(|| {
+    pub(super) fn project(&mut self, cwd: &Path) -> Input {
+        let state = &self.state.current().state;
+        let mut update = mem::take(&mut self.pending);
+        let switched = self.previous.replace(state.transcript) != Some(state.transcript);
+        if switched || self.settings != state.settings {
+            update.effects.push(if switched {
+                Effect::SessionChanged
+            } else {
+                Effect::SessionSettingsChanged(SessionSetting::ConfigOptions)
+            });
             self.settings.clone_from(&state.settings);
-            self.settings.clone()
-        });
-        self.patch.present(conversation.patch_since(self.previous), &self.notices, state.activity);
-        self.previous = Some((conversation.id(), conversation.revision()));
-        // The initial counter includes history; coalesced updates need just one refresh.
-        if self.completed_turns.replace(state.completed_turns).is_some_and(|last| state.completed_turns > last) {
-            effects.push(Effect::TurnFinished);
-            effects.push(Effect::Dispatch(Command::ReadWorkspaceStatus { cwd: self.cwd.clone() }));
+            update.settings = Some(self.settings.clone());
         }
-        let questions = state
+        if state.completed_turns > self.completed_turns {
+            update.effects.push(Effect::TurnFinished);
+            update.effects.push(Effect::Dispatch(Command::ReadWorkspaceStatus { cwd: cwd.to_owned() }));
+        }
+        self.completed_turns = state.completed_turns;
+        update.activity = state.activity;
+        update.questions = state
             .pending
             .iter()
             .map(|request| {
@@ -74,33 +138,10 @@ impl Presentation {
                 )
             })
             .collect();
-        Input::Projection(Box::new(Projection {
-            settings,
-            conversation: self.patch.take_changes(),
-            questions: Some(questions),
-            effects,
-        }))
+        Input::Projection(Box::new(update))
     }
+}
 
-    pub(super) fn unavailable(&mut self, reason: &str, mut conversation: Conversation) -> Input {
-        conversation.cancel_pending();
-        self.patch.present(conversation.patch_since(self.previous), &self.notices, Activity::Idle);
-        self.patch.notice(NoticeLevel::Error, format!("Agent unavailable: {reason}"));
-        Input::Projection(Box::new(Projection {
-            settings: None,
-            conversation: self.patch.take_changes(),
-            questions: Some(Vec::new()),
-            effects: Vec::new(),
-        }))
-    }
-
-    pub(super) fn notice(&mut self, level: NoticeLevel, text: &str) -> Input {
-        self.notices.push(self.patch.notice(level, text.into()));
-        Input::Projection(Box::new(Projection {
-            settings: None,
-            conversation: self.patch.take_changes(),
-            questions: None,
-            effects: Vec::new(),
-        }))
-    }
+pub(super) fn unavailable(error: &str) -> Input {
+    Input::Projection(Box::new(Projection { unavailable: Some(error.into()), ..Projection::default() }))
 }
