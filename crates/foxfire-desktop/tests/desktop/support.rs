@@ -1,3 +1,4 @@
+use crate::harness::DesktopHarness;
 use agent_client_protocol::v2::schema::{
     CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, StringPropertySchema,
     UpdateSessionNotification,
@@ -5,11 +6,11 @@ use agent_client_protocol::v2::schema::{
 use agent_client_protocol::{Client, ConnectionTo, Error as AcpError};
 use clankerdiff_core::FilesMode;
 use clankerdiff_server::{DiffServer, ServerError, ServerListener, ServerOptions};
+use foxfire_acp::testing::texts as conversation_texts;
 use foxfire_acp::testing::{FakeAgent, Question};
 use foxfire_acp::websocket::WebSocketTransport;
 use foxfire_desktop::agents::{AddAgentError, AgentProfile, Agents, project_agents_file};
 use foxfire_desktop::target::ConnectError;
-use foxfire_desktop::testing::DesktopHarness;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use rouge::core::Rect;
 use rouge::core::testing::TestError as UiError;
@@ -48,8 +49,14 @@ pub(crate) enum TestError {
     MissingRequest(#[from] TryRecvError),
     #[error(transparent)]
     Unanswered(#[from] RecvError),
-    #[error("there is no {0}")]
+    #[error("missing: {0}")]
     Missing(&'static str),
+}
+
+impl From<&'static str> for TestError {
+    fn from(expected: &'static str) -> Self {
+        Self::Missing(expected)
+    }
 }
 
 pub(crate) fn replying(session_id: &str, reply: &str) -> FakeAgent {
@@ -64,7 +71,7 @@ pub(crate) fn send_all(
 }
 
 pub(crate) fn texts(thread: Thread) -> Vec<String> {
-    thread.with_core(|core| foxfire_acp::testing::texts(core.conversation())).unwrap_or_default()
+    thread.with_core(|core| conversation_texts(core.conversation())).unwrap_or_default()
 }
 
 pub(crate) fn asking_name() -> FakeAgent {

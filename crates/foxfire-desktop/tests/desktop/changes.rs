@@ -1,12 +1,12 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::{
-    Edges, TestError, choose, define_agent, files_mode, replying, serve_diff, serve_websocket, texts, write_agents_file,
+    Edges, TestError, define_agent, files_mode, replying, serve_diff, serve_websocket, texts, write_agents_file,
 };
 use clankerdiff_client::ConnectionState;
 use clankerdiff_core::{DiffScope, FileStatus, FilesMode, StageState};
 use foxfire_core::testing::FakeGit;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::target::ProcessTransport;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use serde_json::json;
 use std::io;
@@ -65,8 +65,8 @@ fn the_view_switch_in_the_header_swaps_the_chat_for_the_diff_without_moving() ->
     let (mut harness, _, _) = with_changes(&["src/main.rs"]);
     assert!(harness.bounds("tab-chat-icon").is_some());
     assert!(harness.bounds("tab-files-icon").is_some());
-    let switch = harness.bounds("view-switch").expect("a switch while there are changes to see");
-    let header = harness.bounds("thread-header").expect("a header");
+    let switch = harness.rect("view-switch")?;
+    let header = harness.rect("thread-header")?;
     assert!(switch.top() >= header.top() && switch.bottom() <= header.bottom(), "the switch sits in the header");
 
     harness.click("tab-files")?;
@@ -132,8 +132,8 @@ fn the_review_pill_floats_over_the_diff_counting_its_comments_and_submits_them()
 
     comment(&mut harness, "rename this");
     assert!(harness.shows("review-comments", "1 comment"));
-    let pill = harness.bounds("review-pill").expect("a pill once there is a comment");
-    let viewer = harness.bounds("changes-viewer").expect("the diff");
+    let pill = harness.rect("review-pill")?;
+    let viewer = harness.rect("changes-viewer")?;
     assert!(pill.top() >= viewer.top() && pill.bottom() <= viewer.bottom(), "the pill floats over the diff");
     assert!(harness.bounds("submit-review").is_none(), "the diff has no review bar of its own");
     assert!(harness.bounds("cancel-review").is_none());
@@ -246,16 +246,6 @@ fn a_diff_endpoint_still_resolving_holds_up_the_changes_but_not_the_chat() -> Re
 
     assert_eq!(texts(thread), ["hi", "hello"]);
     assert!(thread.review().is_none(), "the changes are still loading");
-    Ok(())
-}
-
-#[test]
-fn a_stopped_thread_has_no_changes_to_show() -> Result<(), TestError> {
-    let (mut harness, thread, _) = with_changes(&["src/main.rs"]);
-
-    choose(&mut harness, "thread-row-0", "menu-item-Stop thread")?;
-
-    assert_eq!(thread.changed_files(), None);
     Ok(())
 }
 

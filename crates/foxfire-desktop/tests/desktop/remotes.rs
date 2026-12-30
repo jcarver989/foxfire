@@ -1,11 +1,12 @@
+use crate::harness::{DesktopHarnessBuilder, launching_remote, static_remote};
 use crate::support::{Edges, TestError, choose, replying};
 use clankerdiff_client::ConnectionState;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::remotes::{InstanceState, RemoteSpec};
 use foxfire_desktop::target::SessionTarget;
-use foxfire_desktop::testing::{DesktopHarnessBuilder, launching_remote, static_remote};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use foxfire_ui::backend::ConnectFailure;
+use rouge::core::testing::TestResult;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -51,14 +52,15 @@ fn runtime_and_external_agent_remotes_are_listed() {
 }
 
 #[test]
-fn a_failed_runtime_command_never_falls_back_to_acp() {
+fn a_failed_runtime_command_never_falls_back_to_acp() -> TestResult {
     let remote = RemoteSpec { runtime: Some(Vec::new()), ..static_remote("devbox", "/devbox") };
     let mut harness = DesktopHarnessBuilder::default().remote(remote).build();
-    harness.hover_and_click("remote-devbox-new-thread").expect("start a runtime thread");
-    let thread = harness.selected_thread().expect("the new thread");
+    harness.hover_and_click("remote-devbox-new-thread")?;
+    let thread = harness.selected_thread().ok_or("the new thread")?;
     harness.run_until(|_| thread.status() != ThreadStatus::Connecting);
 
     assert!(matches!(thread.error(), Some(ConnectFailure::Other(message)) if message.contains("`runtime` command")));
+    Ok(())
 }
 
 #[test]
@@ -82,8 +84,8 @@ fn a_remotes_plus_launches_an_instance_and_lists_its_thread_under_the_remote() -
 
     assert_eq!(instance_of(thread).as_deref(), Some("instance-0"));
     assert_eq!(harness.remotes().state_of("patchwave", "instance-0"), Some(InstanceState::Running));
-    let remote = harness.bounds("remote-patchwave").expect("the remote is painted");
-    let row = harness.bounds("thread-row-0").expect("the thread's row is painted");
+    let remote = harness.rect("remote-patchwave")?;
+    let row = harness.rect("thread-row-0")?;
     assert!(remote.top() < row.top(), "the thread is listed under its remote");
     assert!(harness.bounds("instance-row-instance-0").is_none(), "the thread stands in for its instance");
     assert!(harness.shows("thread-row-0-subtitle", "ce-0 · Running"));

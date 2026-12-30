@@ -1,9 +1,9 @@
+use crate::harness::FakeConnector;
 use agent_client_protocol::v2::schema::{AbsolutePath, SessionInfo};
 use foxfire_acp::testing::FakeAgent;
 use foxfire_desktop::agents::{AgentConfig, AgentProfile, AgentTransport, Agents, CommandLine};
 use foxfire_desktop::sessions::{AcpSessions, SessionSource};
 use foxfire_desktop::target::{AgentConnector, ConnectError};
-use foxfire_desktop::testing::FakeConnector;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::task::yield_now;

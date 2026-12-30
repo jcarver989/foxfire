@@ -1,3 +1,4 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::Edges;
 use crate::support::{TestError, replying, texts};
 use agent_client_protocol::v2::schema as acp;
@@ -5,11 +6,11 @@ use foxfire_acp::testing::{
     FakeAgent, FakeAgentRequests, QueuedTurns, mode_select, model_select, plan, select, thought_level_select,
 };
 use foxfire_core::testing::TestWorkspace;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use foxfire_desktop::ui::tokens::{ROW_HEIGHT, Space};
 use rouge::core::Rect;
 use rouge::core::access::Role;
+use rouge::core::testing::TestResult;
 
 #[test]
 fn up_and_down_walk_the_prompts_sent_before() {
@@ -53,17 +54,18 @@ fn a_slash_offers_the_agents_commands_and_sends_the_chosen_one() {
 }
 
 #[test]
-fn a_long_description_never_hides_the_command_name() {
+fn a_long_description_never_hides_the_command_name() -> TestResult {
     let (mut harness, thread) = DesktopHarness::alpha(advertising_commands());
     harness.send(thread, "hi");
 
     harness.type_text("/sum");
-    let menu = harness.bounds("completion-menu").expect("menu painted");
-    let name = harness.bounds("completion-item-0-label").expect("name painted");
+    let menu = harness.rect("completion-menu")?;
+    let name = harness.rect("completion-item-0-label")?;
 
     assert!(name.size.width > 0.0, "the name keeps its width: {name:?}");
     assert!(name.max().x <= menu.max().x, "the name sits inside the menu: {name:?} {menu:?}");
     assert!(name.origin.x >= menu.origin.x, "the name sits inside the menu: {name:?} {menu:?}");
+    Ok(())
 }
 
 #[test]
@@ -100,7 +102,7 @@ fn an_at_mention_sends_the_file_with_the_prompt() {
         .file("README.md", "# alpha\n");
     let root = workspace.root();
     let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
-    let (mut harness, _) = DesktopHarnessBuilder::default().agent(root, agent).start(root);
+    let (mut harness, thread) = DesktopHarnessBuilder::default().agent(root, agent).start(root);
 
     harness.type_text("explain @lib");
     harness.run_until_painted("completion-item-0");
@@ -112,6 +114,20 @@ fn an_at_mention_sends_the_file_with_the_prompt() {
     let sent = format!("{:?}", prompt.prompt);
     assert!(sent.contains("explain @src/lib.rs"), "the prompt names the file: {sent}");
     assert!(sent.contains("pub fn answer() -> u32 { 42 }"), "the prompt carries the file: {sent}");
+    requests.turns.end(acp::StopReason::EndTurn);
+    harness.run_until(|_| thread.status() == ThreadStatus::Idle);
+
+    harness.type_text("explain @lib");
+    harness.run_until_painted("completion-item-0");
+    harness.press("enter");
+    harness.press("backspace");
+    harness.type_text(".bak ");
+    assert!(harness.shows("composer-text", "explain @src/lib.rs.bak "));
+    harness.press("enter");
+
+    let prompt = harness.next(requests.received::<acp::PromptRequest>());
+    let sent = format!("{:?}", prompt.prompt);
+    assert!(!sent.contains("pub fn answer() -> u32 { 42 }"), "a longer path names another file: {sent}");
 }
 
 #[test]
@@ -201,7 +217,7 @@ fn the_sessions_options_sit_in_the_status_row_under_the_composer_in_the_chat_alo
 }
 
 #[test]
-fn a_new_threads_footer_moves_whole_controls_to_the_next_line() {
+fn a_new_threads_footer_moves_whole_controls_to_the_next_line() -> TestResult {
     let (mut harness, _) = DesktopHarness::alpha(long_options());
     let controls = ["config-mode", "config-model", "config-reasoning_effort", "past-sessions-toggle"];
     for width in FOOTER_WIDTHS {
@@ -212,8 +228,9 @@ fn a_new_threads_footer_moves_whole_controls_to_the_next_line() {
     }
 
     harness.resize(940.0, 700.0);
-    let bar = harness.bounds("composer-bar").expect("painted");
+    let bar = harness.rect("composer-bar")?;
     assert_eq!(bar.size.height, ROW_HEIGHT, "everything that fits stays on one line");
+    Ok(())
 }
 
 #[test]
@@ -238,29 +255,30 @@ fn a_running_threads_footer_keeps_its_status_clear_of_its_options() {
 }
 
 #[test]
-fn the_last_turns_time_is_whole_and_level_with_the_meter() {
+fn the_last_turns_time_is_whole_and_level_with_the_meter() -> TestResult {
     let (mut harness, thread, turn) = running_with_long_options();
     harness.finish_turn(thread, &turn);
-    let whole = harness.bounds("last-turn").expect("painted").size;
+    let whole = harness.rect("last-turn")?.size;
     for width in FOOTER_WIDTHS {
         harness.resize(width, 700.0);
         let [took, meter] = ["last-turn", "context-meter"].map(|id| harness.bounds(id).expect("painted"));
         assert_eq!(took.size, whole, "at {width}");
         assert!((took.center().y - meter.center().y).abs() < 0.5, "at {width}: {took:?} {meter:?}");
     }
+    Ok(())
 }
 
 #[test]
 fn an_open_footer_panel_survives_the_footer_reflowing() -> Result<(), TestError> {
     let (mut harness, _, _turn) = running_with_long_options();
     harness.resize(1800.0, 700.0);
-    let wide = harness.bounds("composer-bar").expect("painted");
+    let wide = harness.rect("composer-bar")?;
     assert_eq!(wide.size.height, ROW_HEIGHT, "the footer starts on one line: {wide:?}");
     harness.click("context-meter")?;
 
     harness.resize(900.0, 700.0);
 
-    let narrow = harness.bounds("composer-bar").expect("painted");
+    let narrow = harness.rect("composer-bar")?;
     assert!(narrow.size.height > wide.size.height, "the status takes a line of its own: {wide:?} {narrow:?}");
     assert!(harness.bounds("usage-panel").is_some());
     Ok(())
@@ -302,7 +320,7 @@ fn a_long_list_of_models_is_searchable_and_scrolls_inside_the_window() -> Result
     harness.click("config-model")?;
 
     assert!(harness.bounds("picker-query").is_some());
-    let picker = harness.bounds("config-model-picker").expect("the picker opens");
+    let picker = harness.rect("config-model-picker")?;
     assert!(picker.top() >= 0.0, "the picker starts inside the window");
     assert!(picker.bottom() <= 600.0, "the list scrolls instead of growing past the window");
     Ok(())

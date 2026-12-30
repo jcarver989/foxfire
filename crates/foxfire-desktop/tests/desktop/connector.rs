@@ -1,13 +1,13 @@
+use crate::harness::{FAKE_AGENT_LOCK_FILE, FakeConnector, launching_remote};
 use crate::support::{TestError, define_agent, serve_websocket, serve_websocket_refusing, serve_websocket_stalling};
 use agent_client_protocol::v2::schema::{Implementation, McpServer, NewSessionRequest, SessionId};
 use foxfire_acp::testing::FakeAgent;
 use foxfire_acp::websocket::{self, Endpoint};
+use foxfire_blocks::session::ReviewOverride;
 use foxfire_core::connection::Connection;
-use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_desktop::remotes::{Acp, Channel, InstanceState, RemoteSpec};
 use foxfire_desktop::target::{AgentConnector, ConnectError, ProcessTransport, SessionTarget, Transport};
-use foxfire_desktop::testing::{FAKE_AGENT_LOCK_FILE, FakeConnector, launching_remote};
 use foxfire_remote::Invocation;
 use foxfire_remote::testing::FakeRemotes;
 use foxfire_ui::backend::Opening;
@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::task::{spawn_blocking, yield_now};
+use tokio::time::advance;
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 #[tokio::test]
@@ -30,7 +31,7 @@ async fn a_stdio_agent_runs_in_the_threads_directory_and_dies_with_its_connectio
     let (session, runtime) = connector().connect(&SessionTarget::Agent(agent), Opening::default()).await?.into_core();
 
     assert_eq!(session.session_response.session_id, SessionId::new("local-session"));
-    let lock = File::open(cwd.path().join(FAKE_AGENT_LOCK_FILE)).expect("the agent started in the thread's directory");
+    let lock = File::open(cwd.path().join(FAKE_AGENT_LOCK_FILE))?;
     assert!(matches!(lock.try_lock(), Err(TryLockError::WouldBlock)), "the agent is running");
 
     drop(runtime);
@@ -90,7 +91,7 @@ async fn a_stalled_websocket_cannot_outlast_the_remote_startup_window() -> Resul
         () = hold_the_clock() => unreachable!(),
     };
 
-    tokio::time::advance(startup).await;
+    advance(startup).await;
 
     assert!(matches!(connect.now_or_never(), Some(Err(ConnectError::WebSocket(websocket::ConnectError::Timeout)))));
     Ok(())
@@ -176,7 +177,7 @@ async fn a_runtime_endpoint_is_resolved_for_the_launched_instance() -> Result<()
     let mut target = SessionTarget::remote(&remote, None);
     assert!(matches!(connector().runtime_endpoint(&target).await, Err(ConnectError::NotLaunched)));
     target.set_instance("vm-1".to_owned());
-    let endpoint = connector().runtime_endpoint(&target).await?.expect("runtime endpoint");
+    let endpoint = connector().runtime_endpoint(&target).await?.ok_or("runtime endpoint")?;
     assert_eq!(endpoint.url, "ws://host/vm-1");
     assert_eq!(endpoint.headers, [("Authorization".to_owned(), "Bearer minted".to_owned())]);
     Ok(())
@@ -197,7 +198,7 @@ async fn a_thread_on_a_remote_cannot_connect_before_its_instance_is_launched() -
         .connect(&SessionTarget::remote(&remote, None), Opening::default())
         .await
         .err()
-        .ok_or(TestError::Missing("failure"))?;
+        .ok_or("failure")?;
 
     assert!(matches!(error, ConnectError::NotLaunched), "{error}");
     Ok(())
@@ -297,8 +298,7 @@ async fn an_agent_that_cannot_be_reached_says_why() -> Result<(), TestError> {
     for (config, expected) in cases {
         let workspace = tempfile::tempdir()?;
         let target = SessionTarget::Agent(define_agent(workspace.path(), "agent", &config)?);
-        let error =
-            connector().connect(&target, Opening::default()).await.err().ok_or(TestError::Missing("failure"))?;
+        let error = connector().connect(&target, Opening::default()).await.err().ok_or("failure")?;
         assert!(expected(&error), "{config}: {error}");
     }
     Ok(())

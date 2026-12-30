@@ -1,9 +1,9 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder, static_remote};
 use crate::support::{files_mode, replying, texts};
 use agent_client_protocol::v2::schema as acp;
 use clankerdiff_core::FilesMode;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_core::testing::FakeGit;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, static_remote};
 use foxfire_desktop::threads::Thread;
 use rouge::core::testing::TestError;
 use serde_json::json;

@@ -17,8 +17,6 @@ mod settings_editor;
 pub mod sidebar;
 pub mod target;
 mod tasks;
-#[cfg(feature = "testing")]
-pub mod testing;
 mod thread_view;
 pub mod threads;
 pub mod ui;

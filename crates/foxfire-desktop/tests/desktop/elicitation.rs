@@ -1,10 +1,10 @@
+use crate::harness::DesktopHarness;
 use crate::support::{asked, asking_name, name_question, texts};
 use agent_client_protocol::v2::schema::{
     BooleanPropertySchema, ElicitationSchema, EnumOption, PermissionOption, PermissionOptionKind, StringPropertySchema,
 };
 use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
 use foxfire_acp::testing::{FakeAgent, Question};
-use foxfire_desktop::testing::DesktopHarness;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use rouge::core::testing::TestError;
 use std::path::PathBuf;
@@ -80,12 +80,25 @@ fn a_link_question_opens_its_link_and_accepts() -> Result<(), TestError> {
     let url = Question::Url("https://example.com/login".into());
     let (mut harness, thread) = asked(FakeAgent::new("alpha-session").prompt_asks("Sign in", url));
 
+    assert!(harness.bounds("elicitation-warning-0").is_none(), "an ordinary link raises no doubts");
+
     harness.click("elicitation-open-url")?;
     let answer = turn_end(&mut harness, thread);
 
     assert_eq!(harness.platform().opened(), ["https://example.com/login"]);
     assert!(answer.contains("accept"), "{answer}");
     Ok(())
+}
+
+#[test]
+fn a_suspicious_link_says_what_is_wrong_with_it() {
+    let url = Question::Url("http://user:pass@xn--e1afmkfd.xn--p1ai/".into());
+    let (mut harness, _) = asked(FakeAgent::new("alpha-session").prompt_asks("Sign in", url));
+
+    for (index, doubt) in ["embedded credentials", "punycode", "does not use HTTPS"].into_iter().enumerate() {
+        let warning = harness.text(&format!("elicitation-warning-{index}"));
+        assert!(warning.as_ref().is_some_and(|warning| warning.contains(doubt)), "{warning:?}");
+    }
 }
 
 #[test]

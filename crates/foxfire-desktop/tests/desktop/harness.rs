@@ -1,26 +1,26 @@
-use crate::agents::{AgentProfile, Agents, CommandLine};
-use crate::clock::Clock;
-use crate::history::History;
-use crate::platform::{Notification, PathPrompt, Platform, PlatformFuture};
-use crate::preferences::Preferences;
-use crate::registry::{self, Registry, STATE_KEY, State};
-use crate::remotes::REMOTES_SECTION;
-use crate::remotes::{Acp, Fleet, InstanceState, RemoteSpec};
-use crate::sessions::{ListFuture, SessionSource};
-use crate::target::{AgentConnector, ConnectError, SessionTarget, Transport, TransportFuture};
-use crate::threads::{Thread, ThreadManager, ThreadStatus};
-use crate::ui::KINDLED_AFTER;
-use crate::ui::tokens::BASE_SIZE;
-use crate::{ActiveReviewTheme, DesktopApp, DesktopConfig, window_size};
 use agent_client_protocol::v2::schema::{AbsolutePath, PromptRequest, SessionId, SessionInfo, StopReason};
 use agent_client_protocol::{Client, DynConnectTo};
 use chrono::{DateTime, Utc};
 use clankerdiff_ui_core::ReviewTheme;
 use foxfire_acp::testing::{Channel, FakeAgent, FakeAgentRequests, QueuedTurns};
 use foxfire_acp::websocket::Endpoint;
-use foxfire_core::runtime::ReviewOverride;
+use foxfire_blocks::session::ReviewOverride;
 use foxfire_core::settings::{SETTINGS_FILE, SettingsFile};
 use foxfire_core::testing::FakeGit;
+use foxfire_desktop::agents::{AgentProfile, Agents, CommandLine};
+use foxfire_desktop::clock::Clock;
+use foxfire_desktop::history::History;
+use foxfire_desktop::platform::{Notification, PathPrompt, Platform, PlatformFuture};
+use foxfire_desktop::preferences::Preferences;
+use foxfire_desktop::registry::{self, Registry, STATE_KEY, State};
+use foxfire_desktop::remotes::REMOTES_SECTION;
+use foxfire_desktop::remotes::{Acp, Fleet, InstanceState, RemoteSpec};
+use foxfire_desktop::sessions::{ListFuture, SessionSource};
+use foxfire_desktop::target::{AgentConnector, ConnectError, SessionTarget, Transport, TransportFuture};
+use foxfire_desktop::threads::{Thread, ThreadManager, ThreadStatus};
+use foxfire_desktop::ui::KINDLED_AFTER;
+use foxfire_desktop::ui::tokens::BASE_SIZE;
+use foxfire_desktop::{ActiveReviewTheme, DesktopApp, DesktopConfig, window_size};
 use foxfire_remote::testing::FakeRemotes;
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Clipboard, ClipboardMedia, PasteRequest, Point, Rect, Size, window_focused, zoom};
@@ -35,6 +35,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 use tokio::runtime::{Builder, Runtime};
@@ -43,15 +44,15 @@ use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
-pub const FAKE_AGENT_LOCK_FILE: &str = "agent.lock";
+pub(crate) const FAKE_AGENT_LOCK_FILE: &str = "agent.lock";
 
 /// The agent a harness passes with `--agent`, unless it's built `without_cli_agent`.
-pub const TEST_AGENT: &str = "agent";
+pub(crate) const TEST_AGENT: &str = "agent";
 
 // Rouge's default interface size differs by platform, so tests pin macOS's to measure the same layout everywhere.
 const INTERFACE_SIZE: f32 = 16.0;
 
-pub struct DesktopHarnessBuilder {
+pub(crate) struct DesktopHarnessBuilder {
     window_size: Option<(f32, f32)>,
     connector: FakeConnector,
     projects: Vec<PathBuf>,
@@ -67,30 +68,28 @@ pub struct DesktopHarnessBuilder {
 }
 
 #[derive(Clone, Default)]
-pub struct FakeConnector {
+pub(crate) struct FakeConnector {
     state: Arc<Mutex<FakeConnectorState>>,
     remotes: FakeRemotes,
 }
 
 #[derive(Clone, Default)]
-pub struct FakeSessions {
-    state: Arc<Mutex<FakeSessionsState>>,
-}
+pub(crate) struct FakeSessions(Arc<watch::Sender<FakeSessionsState>>);
 
 #[derive(Default)]
 struct FakeSessionsState {
     saved: Vec<(String, SessionInfo)>,
     failing: HashSet<String>,
     asked: Vec<(String, PathBuf)>,
-    held: Option<watch::Sender<bool>>,
+    held: bool,
 }
 
 #[derive(Clone, Default)]
-pub struct FakePlatform {
+pub(crate) struct FakePlatform {
     state: Rc<RefCell<FakePlatformState>>,
 }
 
-pub struct DesktopHarness {
+pub(crate) struct DesktopHarness {
     ui: TestUi,
     app: DesktopApp,
     focused: ReadSignal<bool>,
@@ -105,7 +104,7 @@ pub struct DesktopHarness {
     _entered: Entered,
 }
 
-pub fn launching_remote(name: &str, root: impl Into<PathBuf>) -> RemoteSpec {
+pub(crate) fn launching_remote(name: &str, root: impl Into<PathBuf>) -> RemoteSpec {
     let command = |words: &[&str]| Some(words.iter().map(|word| (*word).to_owned()).collect());
     RemoteSpec {
         list: command(&["list"]),
@@ -117,7 +116,7 @@ pub fn launching_remote(name: &str, root: impl Into<PathBuf>) -> RemoteSpec {
     }
 }
 
-pub fn static_remote(name: &str, root: impl Into<PathBuf>) -> RemoteSpec {
+pub(crate) fn static_remote(name: &str, root: impl Into<PathBuf>) -> RemoteSpec {
     let root = root.into();
     let cwd = root.to_string_lossy().into_owned();
     RemoteSpec {
@@ -148,53 +147,53 @@ impl Default for DesktopHarnessBuilder {
 
 impl DesktopHarnessBuilder {
     /// Widget motion is off unless a test asks for it, so no test waits for a panel to settle.
-    pub fn motion(mut self, motion: MotionScale) -> Self {
+    pub(crate) fn motion(mut self, motion: MotionScale) -> Self {
         self.motion = motion;
         self
     }
 
-    pub fn window_size(mut self, width: f32, height: f32) -> Self {
+    pub(crate) fn window_size(mut self, width: f32, height: f32) -> Self {
         self.window_size = Some((width, height));
         self
     }
 
-    pub fn now(mut self, now: &str) -> Self {
+    pub(crate) fn now(mut self, now: &str) -> Self {
         self.now = parse_time(now);
         self
     }
 
-    pub fn agent(self, cwd: impl Into<PathBuf>, agent: FakeAgent) -> Self {
+    pub(crate) fn agent(self, cwd: impl Into<PathBuf>, agent: FakeAgent) -> Self {
         let cwd = cwd.into();
         self.script(&cwd, agent).project(cwd)
     }
 
-    pub fn script(self, cwd: impl Into<PathBuf>, agent: FakeAgent) -> Self {
+    pub(crate) fn script(self, cwd: impl Into<PathBuf>, agent: FakeAgent) -> Self {
         self.connector.script(cwd, agent);
         self
     }
 
-    pub fn git(self, cwd: impl Into<PathBuf>, git: FakeGit) -> Self {
+    pub(crate) fn git(self, cwd: impl Into<PathBuf>, git: FakeGit) -> Self {
         self.connector.serve_git(cwd, git);
         self
     }
 
-    pub fn remote(mut self, remote: RemoteSpec) -> Self {
+    pub(crate) fn remote(mut self, remote: RemoteSpec) -> Self {
         self.remotes.push(remote);
         self
     }
 
-    pub fn failing(self, name: &str, problem: &str) -> Self {
+    pub(crate) fn failing(self, name: &str, problem: &str) -> Self {
         self.connector.remotes().fail(name, problem);
         self
     }
 
-    pub fn instance(self, remote: &str, id: &str, state: InstanceState, expires_at: Option<&str>) -> Self {
+    pub(crate) fn instance(self, remote: &str, id: &str, state: InstanceState, expires_at: Option<&str>) -> Self {
         let expires_at = expires_at.map(|time| SystemTime::from(parse_time(time)));
         self.connector.remotes().add(remote, id, state, expires_at);
         self
     }
 
-    pub fn project(mut self, root: impl Into<PathBuf>) -> Self {
+    pub(crate) fn project(mut self, root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         if !self.projects.contains(&root) {
             self.projects.push(root);
@@ -202,7 +201,7 @@ impl DesktopHarnessBuilder {
         self
     }
 
-    pub fn session<'a>(
+    pub(crate) fn session<'a>(
         self,
         session_id: &str,
         cwd: impl AsRef<Path>,
@@ -212,7 +211,7 @@ impl DesktopHarnessBuilder {
         self.agent_session(TEST_AGENT, session_id, cwd, updated_at, title)
     }
 
-    pub fn agent_session<'a>(
+    pub(crate) fn agent_session<'a>(
         self,
         agent: &str,
         session_id: &str,
@@ -225,40 +224,40 @@ impl DesktopHarnessBuilder {
     }
 
     /// Use a real transport for integration tests instead of scripted agents.
-    pub fn transport(mut self, transport: impl Transport + 'static) -> Self {
+    pub(crate) fn transport(mut self, transport: impl Transport + 'static) -> Self {
         self.transport = Some(Arc::new(transport));
         self
     }
 
     /// Starts with only the agents of the user's and projects' files.
-    pub fn without_cli_agent(mut self) -> Self {
+    pub(crate) fn without_cli_agent(mut self) -> Self {
         self.cli_agent = None;
         self
     }
 
-    pub fn settings_file(mut self, file: impl Into<PathBuf>) -> Self {
+    pub(crate) fn settings_file(mut self, file: impl Into<PathBuf>) -> Self {
         self.settings_file = Some(file.into());
         self
     }
 
     /// Puts `program` on the fake `PATH`.
-    pub fn on_path(self, program: &str) -> Self {
+    pub(crate) fn on_path(self, program: &str) -> Self {
         self.platform.state.borrow_mut().programs.insert(program.to_owned());
         self
     }
 
-    pub fn state_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+    pub(crate) fn state_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.state_dir = Some(dir.into());
         self
     }
 
-    pub fn start(self, cwd: impl Into<PathBuf>) -> (DesktopHarness, Thread) {
+    pub(crate) fn start(self, cwd: impl Into<PathBuf>) -> (DesktopHarness, Thread) {
         let mut harness = self.build();
         let thread = harness.start_thread(cwd);
         (harness, thread)
     }
 
-    pub fn build(self) -> DesktopHarness {
+    pub(crate) fn build(self) -> DesktopHarness {
         let entered = Reactive::new().enter();
         let runtime =
             Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("start the test Tokio runtime");
@@ -326,23 +325,23 @@ impl DesktopHarnessBuilder {
 }
 
 impl FakeConnector {
-    pub fn script(&self, cwd: impl Into<PathBuf>, agent: FakeAgent) {
+    pub(crate) fn script(&self, cwd: impl Into<PathBuf>, agent: FakeAgent) {
         self.lock().scripts.entry(cwd.into()).or_default().push_back(agent);
     }
 
-    pub fn serve_git(&self, cwd: impl Into<PathBuf>, git: FakeGit) {
+    pub(crate) fn serve_git(&self, cwd: impl Into<PathBuf>, git: FakeGit) {
         self.lock().gits.insert(cwd.into(), git);
     }
 
-    pub fn live_agents(&self, cwd: impl AsRef<Path>) -> usize {
+    pub(crate) fn live_agents(&self, cwd: impl AsRef<Path>) -> usize {
         self.lock().live.get(cwd.as_ref()).map_or(0, Vec::len)
     }
 
-    pub fn remotes(&self) -> &FakeRemotes {
+    pub(crate) fn remotes(&self) -> &FakeRemotes {
         &self.remotes
     }
 
-    pub fn kill_agents(&self, cwd: impl AsRef<Path>) {
+    pub(crate) fn kill_agents(&self, cwd: impl AsRef<Path>) {
         let agents = self.lock().live.remove(cwd.as_ref()).unwrap_or_default();
         for agent in agents {
             agent.task.abort();
@@ -400,98 +399,90 @@ impl Transport for FakeConnector {
     }
 
     fn run<'a>(&'a self, _: &'a CommandLine, _: &'a Path) -> TransportFuture<'a, Vec<u8>> {
-        Box::pin(std::future::pending())
+        Box::pin(future::pending())
     }
 }
 
 impl FakeSessions {
     fn save(&self, agent: &str, session: SessionInfo) {
-        self.lock().saved.push((agent.to_owned(), session));
+        self.0.send_modify(|state| state.saved.push((agent.to_owned(), session)));
     }
 
     /// Makes subsequent list requests for this agent fail.
-    pub fn fail(&self, agent: &str) {
-        self.lock().failing.insert(agent.to_owned());
+    pub(crate) fn fail(&self, agent: &str) {
+        self.0.send_modify(|state| state.failing.extend([agent.to_owned()]));
     }
 
     /// Leaves list requests unanswered until `release`.
-    pub fn hold(&self) {
-        self.lock().held = Some(watch::channel(false).0);
+    pub(crate) fn hold(&self) {
+        self.0.send_modify(|state| state.held = true);
     }
 
     /// Answers the list requests `hold` kept waiting.
-    pub fn release(&self) {
-        if let Some(held) = self.lock().held.take() {
-            held.send_replace(true);
-        }
+    pub(crate) fn release(&self) {
+        self.0.send_modify(|state| state.held = false);
     }
 
     /// Each agent asked for its sessions, by name and workspace, in the order they were asked.
-    pub fn asked(&self) -> Vec<(String, PathBuf)> {
-        self.lock().asked.clone()
-    }
-
-    fn lock(&self) -> MutexGuard<'_, FakeSessionsState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn asked(&self) -> Vec<(String, PathBuf)> {
+        self.0.borrow().asked.clone()
     }
 }
 
 impl SessionSource for FakeSessions {
     fn list<'a>(&'a self, agent: &'a AgentProfile) -> ListFuture<'a> {
-        let mut state = self.lock();
-        state.asked.push((agent.name.clone(), agent.workspace.clone()));
+        self.0.send_modify(|state| state.asked.push((agent.name.clone(), agent.workspace.clone())));
+        let state = self.0.borrow();
         if state.failing.contains(&agent.name) {
             let error = io::Error::new(io::ErrorKind::BrokenPipe, "the agent hung up");
             return Box::pin(future::ready(Err(ConnectError::Spawn { program: agent.name.clone(), source: error })));
         }
         let listed = |(name, session): &(String, SessionInfo)| *name == agent.name && session.cwd.0 == agent.workspace;
         let saved = state.saved.iter().filter(|saved| listed(saved)).map(|(_, session)| session.clone()).collect();
-        let held = state.held.as_ref().map(watch::Sender::subscribe);
+        let mut released = self.0.subscribe();
         Box::pin(async move {
-            if let Some(mut held) = held {
-                let _ = held.wait_for(|released| *released).await;
-            }
+            let _ = released.wait_for(|state| !state.held).await;
             Ok(saved)
         })
     }
 }
 
 impl FakePlatform {
-    pub fn notifications(&self) -> Vec<Notification> {
+    pub(crate) fn notifications(&self) -> Vec<Notification> {
         self.state.borrow().notifications.clone()
     }
 
-    pub fn click_notification(&self, tag: &str) {
+    pub(crate) fn click_notification(&self, tag: &str) {
         if let Some(clicked) = self.state.borrow_mut().clicks.remove(tag) {
             let _ = clicked.send(true);
         }
     }
 
-    pub fn answer_path_prompt(&self, paths: Option<Vec<PathBuf>>) -> Option<PathPrompt> {
+    pub(crate) fn answer_path_prompt(&self, paths: Option<Vec<PathBuf>>) -> Option<PathPrompt> {
         let (prompt, answer) = self.state.borrow_mut().prompts.pop_front()?;
         let _ = answer.send(paths);
         Some(prompt)
     }
 
-    pub fn opened(&self) -> Vec<String> {
+    pub(crate) fn opened(&self) -> Vec<String> {
         self.state.borrow().opened.clone()
     }
 
-    pub fn copy_text(&self, text: &str) {
+    pub(crate) fn copy_text(&self, text: &str) {
         self.copy(Some(text.to_owned()), None);
     }
 
-    pub fn copy_image(&self, png: &[u8]) {
+    pub(crate) fn copy_image(&self, png: &[u8]) {
         self.copy(None, Some(ClipboardMedia::Png(png.to_vec())));
     }
 
-    pub fn copy_files(&self, paths: Vec<PathBuf>) {
+    pub(crate) fn copy_files(&self, paths: Vec<PathBuf>) {
         let names: Vec<_> =
             paths.iter().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).collect();
         self.copy(Some(names.join("\n")), Some(ClipboardMedia::Files(paths.into_iter().map(Into::into).collect())));
     }
 
-    pub fn copied_text(&self) -> Option<String> {
+    pub(crate) fn copied_text(&self) -> Option<String> {
         self.state.borrow().clipboard_text.clone()
     }
 
@@ -545,23 +536,23 @@ impl Platform for FakePlatform {
 }
 
 impl DesktopHarness {
-    pub fn alpha(agent: FakeAgent) -> (Self, Thread) {
+    pub(crate) fn alpha(agent: FakeAgent) -> (Self, Thread) {
         DesktopHarnessBuilder::default().agent("/alpha", agent).start("/alpha")
     }
 
-    pub fn app(&self) -> DesktopApp {
+    pub(crate) fn app(&self) -> DesktopApp {
         self.app
     }
 
-    pub fn threads(&self) -> ThreadManager {
+    pub(crate) fn threads(&self) -> ThreadManager {
         self.app.threads
     }
 
-    pub fn selected_thread(&self) -> Option<Thread> {
+    pub(crate) fn selected_thread(&self) -> Option<Thread> {
         self.threads().selected()
     }
 
-    pub fn new_thread(&mut self, cwd: impl Into<PathBuf>) -> Thread {
+    pub(crate) fn new_thread(&mut self, cwd: impl Into<PathBuf>) -> Thread {
         let threads = self.threads();
         let agent = threads.default_agent(&cwd.into()).expect("the project has an agent");
         let thread = threads.new_thread(agent);
@@ -571,38 +562,38 @@ impl DesktopHarness {
         thread
     }
 
-    pub fn resume(&self, session_id: &str, cwd: impl AsRef<Path>) -> Thread {
+    pub(crate) fn resume(&self, session_id: &str, cwd: impl AsRef<Path>) -> Thread {
         let threads = self.threads();
         threads
             .resume(SessionId::new(session_id), threads.default_agent(cwd.as_ref()).expect("the project has an agent"))
     }
 
-    pub fn start_thread(&mut self, cwd: impl Into<PathBuf>) -> Thread {
+    pub(crate) fn start_thread(&mut self, cwd: impl Into<PathBuf>) -> Thread {
         let thread = self.new_thread(cwd);
         self.run_until(|_| thread.status() == ThreadStatus::Idle);
         thread
     }
 
-    pub fn connected_thread(&mut self) -> Thread {
+    pub(crate) fn connected_thread(&mut self) -> Thread {
         let thread = self.selected_thread().expect("a thread is selected");
         self.run_until(|_| thread.status() == ThreadStatus::Idle);
         thread
     }
 
     /// An `alpha` thread whose agent has taken up `prompt`, and answers as the test directs.
-    pub fn running(prompt: &str) -> (Self, Thread, QueuedTurns, FakeAgentRequests) {
+    pub(crate) fn running(prompt: &str) -> (Self, Thread, QueuedTurns, FakeAgentRequests) {
         let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
         let (mut harness, thread) = Self::alpha(agent);
         let turn = harness.start_turn(thread, &mut requests, prompt);
         (harness, thread, turn, requests)
     }
 
-    pub fn finish_turn(&mut self, thread: Thread, turn: &QueuedTurns) {
+    pub(crate) fn finish_turn(&mut self, thread: Thread, turn: &QueuedTurns) {
         turn.end(StopReason::EndTurn);
         self.run_until(|_| thread.status() == ThreadStatus::Idle);
     }
 
-    pub fn start_turn(&mut self, thread: Thread, requests: &mut FakeAgentRequests, prompt: &str) -> QueuedTurns {
+    pub(crate) fn start_turn(&mut self, thread: Thread, requests: &mut FakeAgentRequests, prompt: &str) -> QueuedTurns {
         thread.send(prompt.into());
         self.next(requests.received::<PromptRequest>());
         self.run_until(|_| {
@@ -612,201 +603,207 @@ impl DesktopHarness {
         requests.turns.clone()
     }
 
-    pub fn send(&mut self, thread: Thread, prompt: &str) {
+    pub(crate) fn send(&mut self, thread: Thread, prompt: &str) {
         self.until_answered(thread, prompt, |harness| {
             harness.type_text(prompt);
             harness.press("enter");
         });
     }
 
-    pub fn submit(&mut self, thread: Thread, prompt: &str) {
+    pub(crate) fn submit(&mut self, thread: Thread, prompt: &str) {
         self.until_answered(thread, prompt, |_| thread.send(prompt.into()));
     }
 
-    pub fn fleet(&self) -> Fleet {
+    pub(crate) fn fleet(&self) -> Fleet {
         self.app.fleet
     }
 
-    pub fn remotes(&self) -> &FakeRemotes {
+    pub(crate) fn remotes(&self) -> &FakeRemotes {
         self.connector.remotes()
     }
 
-    pub fn settings_file(&self) -> PathBuf {
+    pub(crate) fn settings_file(&self) -> PathBuf {
         self.settings_file.path().to_path_buf()
     }
 
-    pub fn preferences(&self) -> Preferences {
+    pub(crate) fn preferences(&self) -> Preferences {
         self.app.preferences
     }
 
-    pub fn history(&self) -> History {
+    pub(crate) fn history(&self) -> History {
         self.app.history
     }
 
-    pub fn registry(&self) -> Registry {
+    pub(crate) fn registry(&self) -> Registry {
         self.app.registry
     }
 
-    pub fn projects(&self) -> Vec<PathBuf> {
+    pub(crate) fn projects(&self) -> Vec<PathBuf> {
         self.registry().with(|state| state.projects.clone())
     }
 
-    pub fn connector(&self) -> &FakeConnector {
+    pub(crate) fn connector(&self) -> &FakeConnector {
         &self.connector
     }
 
-    pub fn platform(&self) -> &FakePlatform {
+    pub(crate) fn platform(&self) -> &FakePlatform {
         &self.platform
     }
 
-    pub fn save_session(&self, session_id: &str, cwd: impl AsRef<Path>, updated_at: &str, title: Option<&str>) {
+    pub(crate) fn save_session(&self, session_id: &str, cwd: impl AsRef<Path>, updated_at: &str, title: Option<&str>) {
         self.sessions.save(TEST_AGENT, saved_session(session_id, cwd.as_ref(), updated_at, title));
     }
 
-    pub fn sessions(&self) -> &FakeSessions {
+    pub(crate) fn sessions(&self) -> &FakeSessions {
         &self.sessions
     }
 
-    pub fn ui(&mut self) -> &mut TestUi {
+    pub(crate) fn ui(&mut self) -> &mut TestUi {
         &mut self.ui
     }
 
-    pub fn bounds(&mut self, id: &str) -> Option<Rect> {
+    pub(crate) fn bounds(&mut self, id: &str) -> Option<Rect> {
         self.advance();
         self.ui.bounds_of(id)
     }
 
-    pub fn text(&mut self, id: &str) -> Option<String> {
+    /// Where `id` is painted, for a test that needs it to be.
+    pub(crate) fn rect(&mut self, id: &str) -> Result<Rect, TestError> {
+        self.advance();
+        self.ui.rect_of(id)
+    }
+
+    pub(crate) fn text(&mut self, id: &str) -> Option<String> {
         self.advance();
         self.ui.text_of(id)
     }
 
-    pub fn shows(&mut self, id: &str, text: &str) -> bool {
+    pub(crate) fn shows(&mut self, id: &str, text: &str) -> bool {
         self.text(id).as_deref() == Some(text)
     }
 
-    pub fn click(&mut self, id: &str) -> Result<(), TestError> {
+    pub(crate) fn click(&mut self, id: &str) -> Result<(), TestError> {
         self.ui.click_on(id)
     }
 
-    pub fn hover_and_click(&mut self, id: &str) -> Result<(), TestError> {
+    pub(crate) fn hover_and_click(&mut self, id: &str) -> Result<(), TestError> {
         self.hover(id)?;
         self.click(id)
     }
 
-    pub fn click_at(&mut self, point: Point) {
+    pub(crate) fn click_at(&mut self, point: Point) {
         self.ui.click_at(point.x, point.y);
     }
 
-    pub fn click_text(&mut self, text: &str) -> Result<(), TestError> {
+    pub(crate) fn click_text(&mut self, text: &str) -> Result<(), TestError> {
         self.advance();
         self.ui.click_text(text)
     }
 
-    pub fn theme(&mut self) -> ReviewTheme {
+    pub(crate) fn theme(&mut self) -> ReviewTheme {
         self.advance();
         self.theme.review_signal().get_untracked()
     }
 
-    pub fn right_click(&mut self, id: &str) -> Result<(), TestError> {
+    pub(crate) fn right_click(&mut self, id: &str) -> Result<(), TestError> {
         self.ui.right_click_on(id)
     }
 
-    pub fn hover(&mut self, id: &str) -> Result<(), TestError> {
+    pub(crate) fn hover(&mut self, id: &str) -> Result<(), TestError> {
         self.ui.hover_on(id)
     }
 
-    pub fn drag(&mut self, id: &str, to: Point) -> Result<(), TestError> {
+    pub(crate) fn drag(&mut self, id: &str, to: Point) -> Result<(), TestError> {
         self.ui.drag_on(id, to)
     }
 
-    pub fn scroll(&mut self, id: &str, delta: Point) -> Result<(), TestError> {
+    pub(crate) fn scroll(&mut self, id: &str, delta: Point) -> Result<(), TestError> {
         self.ui.scroll_on(id, delta)
     }
 
-    pub fn click_nth(&mut self, id: &str, index: usize) -> Result<(), TestError> {
+    pub(crate) fn click_nth(&mut self, id: &str, index: usize) -> Result<(), TestError> {
         self.ui.click_nth(id, index)
     }
 
-    pub fn scroll_into_view(&mut self, scroller: &str, id: &str) -> Result<(), TestError> {
+    pub(crate) fn scroll_into_view(&mut self, scroller: &str, id: &str) -> Result<(), TestError> {
         self.ui.scroll_into_view(scroller, id)
     }
 
-    pub fn type_text(&mut self, text: &str) {
+    pub(crate) fn type_text(&mut self, text: &str) {
         self.ui.type_text(text);
     }
 
-    pub fn press(&mut self, keys: &str) {
+    pub(crate) fn press(&mut self, keys: &str) {
         self.ui.press(keys);
         self.advance();
     }
 
-    pub fn drop_files(&mut self, on: &str, paths: Vec<PathBuf>) -> Result<(), TestError> {
+    pub(crate) fn drop_files(&mut self, on: &str, paths: Vec<PathBuf>) -> Result<(), TestError> {
         self.ui.drop_files_on(on, paths.into_iter().map(Into::into).collect())
     }
 
-    pub fn resize(&mut self, width: f32, height: f32) {
+    pub(crate) fn resize(&mut self, width: f32, height: f32) {
         self.ui.set_size(Size::new(width, height));
         self.advance();
     }
 
     /// The interface size the window is zoomed to, in the px the UI is designed at.
-    pub fn interface_size(&mut self) -> f32 {
+    pub(crate) fn interface_size(&mut self) -> f32 {
         self.advance();
         self.zoom.get_untracked() * BASE_SIZE
     }
 
-    pub fn advance(&mut self) {
+    pub(crate) fn advance(&mut self) {
         self.ui.advance(0.0);
         while !self.ui.take_window_commands().is_empty() {
             self.ui.advance(0.0);
         }
     }
 
-    pub fn run_until(&mut self, condition: impl Fn(&mut Self) -> bool) {
+    pub(crate) fn run_until(&mut self, condition: impl Fn(&mut Self) -> bool) {
         self.wait_for(|harness| condition(harness).then_some(()));
     }
 
-    pub fn next<T>(&mut self, receiver: &mut UnboundedReceiver<T>) -> T {
+    pub(crate) fn next<T>(&mut self, receiver: &mut UnboundedReceiver<T>) -> T {
         self.wait_for(|_| receiver.try_recv().ok())
     }
 
-    pub fn wait_for<T>(&mut self, mut ready: impl FnMut(&mut Self) -> Option<T>) -> T {
+    pub(crate) fn wait_for<T>(&mut self, mut ready: impl FnMut(&mut Self) -> Option<T>) -> T {
         loop {
             self.advance();
             if let Some(value) = ready(self) {
                 return value;
             }
-            std::thread::sleep(POLL);
+            thread::sleep(POLL);
         }
     }
 
-    pub fn run_until_painted(&mut self, id: &str) {
+    pub(crate) fn run_until_painted(&mut self, id: &str) {
         self.run_until(|harness| harness.ui.bounds_of(id).is_some());
     }
 
-    pub fn activate(&mut self) {
+    pub(crate) fn activate(&mut self) {
         self.ui.set_focused(true);
         self.advance();
     }
 
-    pub fn deactivate(&mut self) {
+    pub(crate) fn deactivate(&mut self) {
         self.ui.set_focused(false);
         self.advance();
     }
 
-    pub fn is_active(&mut self) -> bool {
+    pub(crate) fn is_active(&mut self) -> bool {
         self.advance();
         self.focused.get_untracked()
     }
 
-    pub fn click_notification(&mut self, tag: &str) {
+    pub(crate) fn click_notification(&mut self, tag: &str) {
         self.platform.click_notification(tag);
         self.advance();
     }
 
     /// Closes the app, saving what it remembers.
-    pub fn quit(self) {
+    pub(crate) fn quit(self) {
         drop(self);
     }
 

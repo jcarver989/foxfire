@@ -1,7 +1,7 @@
+use crate::harness::DesktopHarnessBuilder;
 use crate::support::{replying, texts};
 use agent_client_protocol::v2::schema::SessionId;
 use foxfire_acp::testing::FakeAgent;
-use foxfire_desktop::testing::DesktopHarnessBuilder;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use foxfire_ui::backend::ConnectFailure;
 use rouge::core::testing::TestResult;
@@ -52,7 +52,7 @@ fn a_stopped_threads_session_can_be_picked_up_again_from_a_new_thread() -> TestR
 
     assert_eq!(harness.threads().threads(), Vec::<Thread>::new());
     assert!(harness.selected_thread().is_none());
-    assert_eq!(thread.status(), ThreadStatus::Dormant);
+    assert!(!thread.is_alive(), "a stopped thread frees its conversation");
     assert!(harness.bounds("thread-row-0").is_none());
 
     let fresh = harness.start_thread("/alpha");

@@ -1,12 +1,13 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::{Edges, asked, asking_name, replying};
 use foxfire_desktop::sidebar::MIN_MAIN_WIDTH;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use foxfire_desktop::ui::tokens::{
     BASE_SIZE, CONTENT_MAX_WIDTH, GRID_COLUMNS, GRID_GUTTER, GRID_MARGIN, SCROLLBAR_WIDTH, UNIT,
 };
 use rouge::core::Point;
 use rouge::core::testing::TestError;
+use rouge::core::testing::TestResult;
 use rouge::widgets::tokens::MotionScale;
 
 #[test]
@@ -16,7 +17,7 @@ fn widening_the_sidebar_leaves_room_for_the_thread() -> Result<(), TestError> {
 
     harness.drag("panel-resize-handle", Point::new(600.0, 240.0))?;
 
-    let main = harness.bounds("main").expect("the main region is painted");
+    let main = harness.rect("main")?;
     assert!((0.0..UNIT).contains(&(main.size.width - min_main)), "{main:?}");
     Ok(())
 }
@@ -28,7 +29,7 @@ fn a_dragged_sidebar_edge_settles_on_the_unit() -> Result<(), TestError> {
 
         harness.drag("panel-resize-handle", Point::new(x, 240.0))?;
 
-        let sidebar = harness.bounds("sidebar").expect("the sidebar is painted");
+        let sidebar = harness.rect("sidebar")?;
         assert_eq!(sidebar.size.width % UNIT, 0.0, "dragged to {x}: {sidebar:?}");
         assert!((sidebar.size.width - x).abs() <= UNIT, "the edge stays under the pointer at {x}: {sidebar:?}");
     }
@@ -43,17 +44,17 @@ fn collapsing_the_sidebar_gives_its_room_to_the_thread_and_its_toggle_to_the_hea
         .start("/alpha");
     // Linux defaults to a larger interface size than macOS, so prove the layout holds at a zoom other than 1.
     harness.press("secondary-=");
-    let settings = harness.bounds("open-settings").expect("settings is painted in the sidebar");
-    let sidebar = harness.bounds("sidebar").expect("the sidebar is painted");
-    let expanded = harness.bounds("toggle-sidebar").expect("the toggle is painted in the sidebar");
+    let settings = harness.rect("open-settings")?;
+    let sidebar = harness.rect("sidebar")?;
+    let expanded = harness.rect("toggle-sidebar")?;
     assert!(expanded.left() >= settings.right(), "{settings:?} {expanded:?}");
     assert!(expanded.right() <= sidebar.right(), "{sidebar:?} {expanded:?}");
 
     harness.click("toggle-sidebar")?;
 
     assert!(harness.bounds("sidebar").is_none(), "the sidebar is hidden");
-    let main = harness.bounds("main").expect("the main region is painted");
-    let desktop = harness.bounds("desktop").expect("the desktop is painted");
+    let main = harness.rect("main")?;
+    let desktop = harness.rect("desktop")?;
     assert!((main.size.width - desktop.size.width).abs() < 0.5, "{desktop:?} {main:?}");
     assert!(harness.bounds("toggle-sidebar").is_some(), "the toggle is painted in the thread header");
     assert!(harness.bounds("thread-header").is_some());
@@ -69,32 +70,34 @@ fn collapsing_the_sidebar_gives_its_room_to_the_thread_and_its_toggle_to_the_hea
 }
 
 #[test]
-fn the_transcript_scrolls_beneath_the_header_and_the_composer_that_float_over_it() {
+fn the_transcript_scrolls_beneath_the_header_and_the_composer_that_float_over_it() -> TestResult {
     let (mut harness, thread) = long_thread();
-    let transcript = harness.bounds("transcript").expect("the transcript is painted");
-    let heading = harness.bounds("thread-heading").expect("the heading is painted");
-    let composer = harness.bounds("composer").expect("the composer is painted");
+    let transcript = harness.rect("transcript")?;
+    let heading = harness.rect("thread-heading")?;
+    let composer = harness.rect("composer")?;
 
     assert!(transcript.top() <= heading.top(), "{transcript:?} {heading:?}");
     assert!(composer.bottom() <= transcript.bottom(), "{transcript:?} {composer:?}");
     assert_eq!(thread.status(), ThreadStatus::Idle);
+    Ok(())
 }
 
 #[test]
-fn the_latest_reply_rests_above_the_composer_however_tall_the_composer_grows() {
+fn the_latest_reply_rests_above_the_composer_however_tall_the_composer_grows() -> TestResult {
     let (mut harness, _) = long_thread();
-    let rests_above = |harness: &mut DesktopHarness| {
-        let reply = harness.bounds("reply-1").expect("the reply is painted");
-        let composer = harness.bounds("composer").expect("the composer is painted");
+    let rests_above = |harness: &mut DesktopHarness| -> Result<_, TestError> {
+        let reply = harness.rect("reply-1")?;
+        let composer = harness.rect("composer")?;
         assert!(reply.bottom() <= composer.top(), "{reply:?} {composer:?}");
-        composer
+        Ok(composer)
     };
-    let short = rests_above(&mut harness);
+    let short = rests_above(&mut harness)?;
 
     harness.type_text(&"a draft long enough to wrap onto several lines ".repeat(12));
 
-    let tall = rests_above(&mut harness);
+    let tall = rests_above(&mut harness)?;
     assert!(tall.size.height > short.size.height, "{short:?} {tall:?}");
+    Ok(())
 }
 
 #[test]
@@ -145,7 +148,7 @@ fn the_jump_to_latest_button_sits_at_the_right_edge_of_the_content_above_the_com
         harness.resize(width, height);
         harness.scroll("transcript-view", Point::new(0.0, 200.0))?;
 
-        let jump = harness.bounds("jump-to-latest").expect("scrolling up shows the jump button");
+        let jump = harness.rect("jump-to-latest")?;
         let viewport = harness.ui().rect_of("transcript-view")?;
         let composer = harness.ui().rect_of("composer")?;
         assert!((jump.right() - composer.right()).abs() < 0.5, "{jump:?} should end where {composer:?} does");
@@ -245,7 +248,7 @@ fn a_shortcut_draws_the_column_grid_over_the_thread_and_leaves_the_scrollbar_cle
 
     harness.press("secondary-alt-g");
 
-    let overlay = harness.bounds("grid-overlay").expect("the shortcut shows the grid");
+    let overlay = harness.rect("grid-overlay")?;
     let main = harness.ui().rect_of("main")?;
     let track = harness.ui().rect_of("scroll-track-vertical")?;
     assert_eq!((overlay.left(), overlay.right()), (main.left(), track.left()));
@@ -261,8 +264,8 @@ fn the_first_prompt_clears_the_header_when_the_transcript_is_scrolled_to_its_sta
 
     harness.scroll("transcript-view", Point::new(0.0, 100_000.0))?;
 
-    let heading = harness.bounds("thread-heading").expect("the heading is painted");
-    let prompt = harness.bounds("prompt-0").expect("the prompt is painted");
+    let heading = harness.rect("thread-heading")?;
+    let prompt = harness.rect("prompt-0")?;
     assert!(prompt.top() >= heading.bottom(), "{heading:?} {prompt:?}");
     Ok(())
 }

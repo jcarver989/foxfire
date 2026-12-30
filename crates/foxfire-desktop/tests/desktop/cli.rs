@@ -4,6 +4,7 @@ use foxfire_desktop::agents::{CommandLine, project_agents_file};
 use foxfire_desktop::branding::{APP_NAME, CLIENT_NAME};
 use foxfire_desktop::cli::Cli;
 use foxfire_desktop::registry::default_state_dir;
+use std::env;
 use std::io;
 use std::path::Path;
 use std::process::Command;
@@ -42,7 +43,7 @@ fn project_agents_belong_to_foxfire() {
 fn desktop_paths_use_the_foxfire_home() -> io::Result<()> {
     const TEST: &str = "cli::desktop_paths_use_the_foxfire_home";
     const CHILD: &str = "FOXFIRE_PATHS_TEST_CHILD";
-    if let Some(home) = std::env::var_os(CHILD) {
+    if let Some(home) = env::var_os(CHILD) {
         let desktop = Path::new(&home).join("desktop");
         assert_eq!(default_state_dir(), Some(desktop.clone()));
         assert_eq!(SettingsFile::user(), Some(SettingsFile::new(Path::new(&home).join("settings.json"))));
@@ -54,7 +55,7 @@ fn desktop_paths_use_the_foxfire_home() -> io::Result<()> {
         let home = override_home
             .filter(|value| !value.is_empty())
             .map_or_else(|| root.path().join(".foxfire"), |value| root.path().join(value));
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = Command::new(env::current_exe()?);
         command.args(["--exact", TEST, "--nocapture"]).env(CHILD, &home).env("HOME", root.path());
         if let Some(value) = override_home {
             command.env("FOXFIRE_HOME", if value.is_empty() { Path::new("") } else { &home });

@@ -1,10 +1,11 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder, TEST_AGENT};
 use crate::support::replying;
 use foxfire_desktop::agents::AgentProfile;
 use foxfire_desktop::history::{Listing, SavedSession, UNTITLED, git_root};
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, TEST_AGENT};
 use rouge::core::testing::TestResult;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::slice::from_ref;
 
 #[test]
 fn history_lists_requested_projects_only_and_orders_distinct_sessions_newest_first() {
@@ -45,7 +46,7 @@ fn a_finished_turn_only_refreshes_previously_requested_profiles() {
     assert_eq!(harness.sessions().asked(), [] as [(String, PathBuf); 0]);
 
     let alpha = agent(&harness, "/alpha");
-    list(&mut harness, std::slice::from_ref(&alpha));
+    list(&mut harness, from_ref(&alpha));
     let history = harness.history();
     harness.save_session("saved-by-the-agent", "/alpha", "2026-01-01T00:00:00Z", Some("hi"));
     assert!(history.sessions().is_empty(), "history has not been re-read yet");
@@ -66,7 +67,7 @@ fn an_agent_still_listing_its_sessions_is_not_asked_again() {
     let mut harness = DesktopHarnessBuilder::default().project("/alpha").project("/beta").build();
     let (history, alpha, beta) = (harness.history(), agent(&harness, "/alpha"), agent(&harness, "/beta"));
     harness.sessions().hold();
-    history.list(std::slice::from_ref(&alpha));
+    history.list(from_ref(&alpha));
 
     // Agents are asked in order, so a second request to alpha would be recorded before beta's.
     history.list(&[alpha.clone(), beta.clone()]);

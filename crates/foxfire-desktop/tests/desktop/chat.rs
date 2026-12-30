@@ -1,9 +1,9 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::{TestError, replying, texts};
 use agent_client_protocol as acp;
 use agent_client_protocol::v2::schema::{CancelSessionNotification, PromptRequest};
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests};
 use foxfire_core::testing::TestWorkspace;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 use rouge::widgets::tokens::MotionScale;
 use std::path::PathBuf;

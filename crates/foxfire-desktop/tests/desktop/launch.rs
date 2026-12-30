@@ -1,8 +1,8 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder, TEST_AGENT};
 use crate::support::{choose, replying};
 use agent_client_protocol::v2::schema::SessionId;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_desktop::registry::STATE_FILE;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, TEST_AGENT};
 use foxfire_desktop::threads::ThreadStatus;
 use foxfire_desktop::ui::tokens::BASE_SIZE;
 use rouge::core::Point;
@@ -37,7 +37,7 @@ fn the_next_launch_restores_what_the_user_changed() -> TestResult {
     let threads = relaunched.threads();
     relaunched.run_until(|_| threads.selected().is_some_and(|thread| thread.status() == ThreadStatus::Idle));
 
-    let thread = relaunched.selected_thread().expect("the last selected session is selected again");
+    let thread = relaunched.selected_thread().ok_or("the last selected session is selected again")?;
     assert_eq!(thread.session_id(), Some(SessionId::new("saved")));
     let asked: Vec<String> = relaunched.sessions().asked().into_iter().map(|(agent, _)| agent).collect();
     assert!(asked.iter().all(|agent| agent == TEST_AGENT), "only the restored session's agent is asked: {asked:?}");
@@ -45,8 +45,8 @@ fn the_next_launch_restores_what_the_user_changed() -> TestResult {
     assert!(relaunched.bounds("project-beta-folder").is_some(), "a collapsed project is still listed");
     assert!(relaunched.shows("thread-row-0-title", "Renamed"), "a renamed thread keeps its name");
     assert_eq!(relaunched.interface_size(), interface_size + 2.0);
-    let sidebar = relaunched.bounds("sidebar").expect("the sidebar is painted");
-    let main = relaunched.bounds("main").expect("the main region is painted");
+    let sidebar = relaunched.rect("sidebar")?;
+    let main = relaunched.rect("main")?;
     assert!((sidebar.size.width - 400.0).abs() < 0.5, "the sidebar keeps its width: {sidebar:?}");
     let zoom = relaunched.interface_size() / BASE_SIZE;
     let (width, height) = (sidebar.size.width + main.size.width, main.size.height);

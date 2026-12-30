@@ -1,11 +1,9 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder, launching_remote, static_remote};
 use foxfire_core::settings::EMPTY_SETTINGS;
 use foxfire_desktop::remotes::RemoteSpec;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, launching_remote, static_remote};
+use rouge::core::testing::TestResult;
 use serde_json::{Value, json};
-use std::error::Error;
 use std::fs;
-
-type TestResult = Result<(), Box<dyn Error>>;
 
 #[test]
 fn settings_opens_the_settings_file_in_an_editor_in_place_of_itself() -> TestResult {

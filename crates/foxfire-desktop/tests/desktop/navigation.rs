@@ -1,5 +1,5 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::replying;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 
 #[test]
 fn the_cycling_shortcuts_step_through_live_threads_in_sidebar_order_and_wrap() {

@@ -1,9 +1,9 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::{Edges, TestError, name_question, replying, send_all, texts};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::conversation::ConversationContent;
 use foxfire_acp::testing::{FakeAgent, message_chunk, plan, running_state, spawned, thought_chunk, tool_call};
 use foxfire_core::session_core::SessionView;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::ThreadStatus;
 use rouge::core::{Color, Point};
 use rouge::syntax::analyze;
@@ -198,7 +198,7 @@ fn a_running_turn_shows_its_last_three_steps() -> Result<(), TestError> {
 fn a_running_turns_steps_fade_upward_once_there_are_more_than_show() -> Result<(), TestError> {
     let (mut harness, _, turn, _) = DesktopHarness::running("go");
     let command = "echo '████████'";
-    let string = syntax_color(&mut harness, command, "████████").expect("the theme colors strings");
+    let string = syntax_color(&mut harness, command, "████████").ok_or("the theme colors strings")?;
     for call in 1..=3 {
         turn.update(bash(&format!("call-{call}"), command, acp::ToolCallStatus::Completed));
     }
@@ -254,7 +254,7 @@ fn a_running_turns_steps_leave_out_what_their_sub_agents_do() -> Result<(), Test
 #[test]
 fn an_unfolded_turn_starts_from_its_last_six_steps() -> Result<(), TestError> {
     let mut harness = answered(many_tools(100).into_iter().chain([message("Done.")]).collect());
-    let reply = top(&mut harness, "reply-101").expect("the reply is in view");
+    let reply = top(&mut harness, "reply-101").ok_or("the reply is in view")?;
     harness.click("turn-summary-1")?;
 
     assert!(harness.shows("turn-earlier-1", "Show 94 earlier"));
@@ -262,7 +262,7 @@ fn an_unfolded_turn_starts_from_its_last_six_steps() -> Result<(), TestError> {
     for call in 95..=100 {
         assert!(harness.bounds(&format!("tool-card-{call}")).is_some());
     }
-    let moved = top(&mut harness, "reply-101").expect("the reply stays in view") - reply;
+    let moved = top(&mut harness, "reply-101").ok_or("the reply stays in view")? - reply;
     assert!(moved > 0.0 && moved < 240.0, "a hundred calls move the reply by {moved}");
     Ok(())
 }
@@ -461,7 +461,7 @@ fn a_tool_row_highlights_its_command() -> Result<(), TestError> {
     let command = "echo '████████'";
     let mut harness = worked(vec![bash("call-1", command, acp::ToolCallStatus::Completed)])?;
 
-    let string = syntax_color(&mut harness, command, "████████").expect("the theme colors strings");
+    let string = syntax_color(&mut harness, command, "████████").ok_or("the theme colors strings")?;
     assert!(paints(&mut harness, "tool-card-1", string)?, "the string is {string:?}");
     Ok(())
 }
@@ -669,8 +669,8 @@ fn a_long_transcript_follows_its_latest_reply_until_scrolled_away() -> Result<()
         .window_size(900.0, 600.0)
         .start("/alpha");
     harness.send(thread, "talk a lot");
-    let track = harness.bounds("transcript-scrollbar").expect("a scrollbar beside the transcript");
-    let thumb = harness.bounds("scroll-thumb-vertical").expect("a thumb on the scrollbar");
+    let track = harness.rect("transcript-scrollbar")?;
+    let thumb = harness.rect("scroll-thumb-vertical")?;
     assert_eq!(thumb.bottom(), track.bottom(), "the transcript follows its latest reply");
     assert!(harness.bounds("jump-to-latest").is_none());
 

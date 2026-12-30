@@ -1,3 +1,4 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::{TestError, replying, write_agents_file};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_core::fs::JsonFileError;
@@ -6,7 +7,6 @@ use foxfire_desktop::agents::{
     AgentCatalog, AgentProfile, AgentTransport, Agents, CommandLine, EndpointSource, KNOWN_AGENTS, KnownAgent,
     project_agents_file,
 };
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::Thread;
 use serde_json::json;
 use std::fs;
@@ -59,10 +59,7 @@ fn the_agent_passed_on_the_command_line_comes_first_named_after_its_program() ->
     let catalog = Agents::new(Some(line.clone()), None).catalog(project.path());
 
     assert_eq!(names(&catalog), ["gemini", "claude"]);
-    assert_eq!(
-        catalog.default_agent().ok_or(TestError::Missing("default agent"))?.config.transport,
-        AgentTransport::Stdio(line)
-    );
+    assert_eq!(catalog.default_agent().ok_or("default agent")?.config.transport, AgentTransport::Stdio(line));
     Ok(())
 }
 
@@ -307,16 +304,16 @@ fn an_agents_file_that_cannot_be_read_is_offered_for_fixing_in_the_new_thread_me
 fn the_new_thread_menu_labels_its_agents_apart_from_its_problems() -> Result<(), TestError> {
     let project = Project::new(&json!({ "claude": { "type": "stdio", "command": "claude-code-acp" } }))?;
     let user_file = project.user_file();
-    fs::create_dir_all(user_file.parent().expect("the user's file is in a home"))?;
+    fs::create_dir_all(user_file.parent().ok_or("the user's file is in a home")?)?;
     fs::write(user_file, "{ not json")?;
     let mut harness = project.harness(&[]);
 
     harness.hover_and_click("project-alpha-new-thread")?;
 
-    let start = harness.ui().text_bounds("Start with").expect("the agents are labelled");
-    let agent = harness.bounds("new-thread-agent-claude").expect("the agent");
-    let problems = harness.ui().text_bounds("Problems").expect("the problems are labelled");
-    let problem = harness.bounds("new-thread-problem-0").expect("the problem");
+    let start = harness.ui().text_bounds("Start with").ok_or("the agents are labelled")?;
+    let agent = harness.rect("new-thread-agent-claude")?;
+    let problems = harness.ui().text_bounds("Problems").ok_or("the problems are labelled")?;
+    let problem = harness.rect("new-thread-problem-0")?;
     assert!(
         start.origin.y < agent.origin.y && agent.origin.y < problems.origin.y && problems.origin.y < problem.origin.y
     );
@@ -393,7 +390,7 @@ fn a_project_without_agents_offers_the_settings_file_to_define_one_in() -> Resul
 fn a_problem_with_the_users_agents_opens_the_settings_file_to_fix_it() -> Result<(), TestError> {
     let project = Project::new(&json!({}))?;
     let user_file = project.user_file();
-    fs::create_dir_all(user_file.parent().expect("the user's file is in a home"))?;
+    fs::create_dir_all(user_file.parent().ok_or("the user's file is in a home")?)?;
     fs::write(&user_file, json!({ "agents": { "broken": { "type": "carrier-pigeon" } } }).to_string())?;
     let mut harness = project.harness(&[]);
 

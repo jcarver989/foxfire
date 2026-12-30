@@ -1,8 +1,8 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::Edges;
 use crate::support::{asked, asking_name};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::testing::{FakeAgent, message_chunk, plan, thought_chunk, tool_call};
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::ThreadStatus;
 use rouge::core::testing::TestError;
 
@@ -66,10 +66,10 @@ fn the_status_names_the_plan_step_in_progress_without_moving_or_resizing_anythin
     assert!(harness.shows("status-label", &long));
     assert_eq!(harness.bounds("status"), status, "a long label truncates instead of growing");
     assert_eq!(harness.bounds("composer"), composer, "the composer stays put");
-    let elapsed = harness.bounds("elapsed").expect("the turn's clock");
-    let toggle = harness.bounds("plan-toggle").expect("the plan's progress");
+    let elapsed = harness.rect("elapsed")?;
+    let toggle = harness.rect("plan-toggle")?;
     assert!(toggle.right() <= elapsed.left(), "the status never runs into its clock");
-    let label = harness.bounds("status-label").expect("the step in progress");
+    let label = harness.rect("status-label")?;
     assert!(label.right() <= toggle.left(), "the step is cut short of the plan's progress: {label:?} {toggle:?}");
 
     harness.click("plan-toggle")?;
@@ -164,7 +164,7 @@ fn only_a_newly_completed_plan_step_gets_a_milestone_cue() -> Result<(), TestErr
         ],
     ));
     harness.run_until(|harness| harness.shows("status-label", "Review"));
-    let first = harness.bounds("activity-milestone").expect("completing a step gets a cue");
+    let first = harness.rect("activity-milestone")?;
     harness.ui().advance(0.0);
     harness.ui().advance_frames(10);
     let settled = harness.ui().rect_of("activity-milestone")?;

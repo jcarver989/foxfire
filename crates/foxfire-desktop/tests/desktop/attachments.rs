@@ -1,7 +1,7 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder, static_remote};
 use crate::support::{TestError, texts};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests};
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, static_remote};
 use foxfire_desktop::threads::Thread;
 use rouge::core::testing::TestError as UiError;
 use std::fs;
@@ -98,7 +98,7 @@ fn the_paperclip_attaches_the_chosen_files() -> Result<(), TestError> {
     let photo = write(&workspace, "photo.png", PNG)?;
 
     harness.click("attach-files")?;
-    let prompt = harness.platform().answer_path_prompt(Some(vec![photo])).expect("the paperclip asks for files");
+    let prompt = harness.platform().answer_path_prompt(Some(vec![photo])).ok_or("the paperclip asks for files")?;
 
     assert!(!prompt.directories && prompt.multiple, "{prompt:?}");
     harness.run_until_painted("composer-attachment-0");

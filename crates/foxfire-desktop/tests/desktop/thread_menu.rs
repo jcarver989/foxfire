@@ -1,5 +1,5 @@
+use crate::harness::DesktopHarness;
 use crate::support::{choose, replying};
-use foxfire_desktop::testing::DesktopHarness;
 use rouge::core::testing::TestError;
 
 #[test]

@@ -1,5 +1,4 @@
 use foxfire_desktop::platform::{in_app_bundle, login_shell_environment};
-use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -9,14 +8,15 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 #[test]
-fn reads_exported_login_variables_without_capturing_startup_output() -> Result<(), Box<dyn Error>> {
+fn reads_exported_login_variables_without_capturing_startup_output() -> io::Result<()> {
     let dir = TempDir::new()?;
     let shell = fake_shell(
         dir.path(),
         "echo 'Welcome back'\nexport PATH=/opt/homebrew/bin:/usr/bin:/bin\nexport TEST_PROVIDER_KEY='dummy=key\nsecond line'\nTEST_UNEXPORTED=ignored\nfor command; do :; done\neval \"$command\"",
     )?;
 
-    let environment = login_shell_environment(&shell, PATIENCE).ok_or(io::Error::other("missing environment"))?;
+    let environment =
+        login_shell_environment(&shell, PATIENCE).ok_or_else(|| io::Error::other("missing environment"))?;
 
     assert_eq!(environment.get(OsStr::new("PATH")), Some(&OsString::from("/opt/homebrew/bin:/usr/bin:/bin")));
     assert_eq!(environment.get(OsStr::new("TEST_PROVIDER_KEY")), Some(&OsString::from("dummy=key\nsecond line")));
@@ -26,21 +26,22 @@ fn reads_exported_login_variables_without_capturing_startup_output() -> Result<(
 }
 
 #[test]
-fn falls_back_to_a_non_interactive_login_shell() -> Result<(), Box<dyn Error>> {
+fn falls_back_to_a_non_interactive_login_shell() -> io::Result<()> {
     let dir = TempDir::new()?;
     let shell = fake_shell(
         dir.path(),
         "[ \"$1\" = -i ] && exit 0\nPATH=/opt/homebrew/bin:/usr/bin:/bin\nexport PATH\nfor command; do :; done\neval \"$command\"",
     )?;
 
-    let environment = login_shell_environment(&shell, PATIENCE).ok_or(io::Error::other("missing environment"))?;
+    let environment =
+        login_shell_environment(&shell, PATIENCE).ok_or_else(|| io::Error::other("missing environment"))?;
 
     assert_eq!(environment.get(OsStr::new("PATH")), Some(&OsString::from("/opt/homebrew/bin:/usr/bin:/bin")));
     Ok(())
 }
 
 #[test]
-fn gives_up_on_a_login_shell_that_fails() -> Result<(), Box<dyn Error>> {
+fn gives_up_on_a_login_shell_that_fails() -> io::Result<()> {
     let dir = TempDir::new()?;
     let shell = fake_shell(dir.path(), "exit 1")?;
 
@@ -50,7 +51,7 @@ fn gives_up_on_a_login_shell_that_fails() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn gives_up_on_a_login_shell_that_never_finishes() -> Result<(), Box<dyn Error>> {
+fn gives_up_on_a_login_shell_that_never_finishes() -> io::Result<()> {
     let dir = TempDir::new()?;
     let shell = fake_shell(dir.path(), "exec sleep 1000")?;
 
@@ -68,7 +69,7 @@ fn recognizes_the_executable_of_a_macos_app_bundle() {
 
 const PATIENCE: Duration = Duration::from_mins(1);
 
-fn fake_shell(dir: &Path, script: &str) -> Result<PathBuf, Box<dyn Error>> {
+fn fake_shell(dir: &Path, script: &str) -> io::Result<PathBuf> {
     let shell = dir.join("shell");
     fs::write(&shell, format!("#!/bin/sh\n{script}\n"))?;
     fs::set_permissions(&shell, fs::Permissions::from_mode(0o755))?;

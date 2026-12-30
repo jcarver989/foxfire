@@ -1,5 +1,4 @@
 use foxfire_desktop::ui::{ActivityMotion, ActivityState, activity};
-use foxfire_shell::install;
 use rouge::core::testing::TestError;
 use rouge::core::testing::TestUi;
 use rouge::core::{Color, Styled, div, show};
@@ -129,7 +128,6 @@ impl SceneBuilder {
         let (ui, (motion, offset, hidden)) =
             component_test().size(800.0, 120.0).refresh_rate(120.0).build_with(move || {
                 let state = self.state;
-                install();
                 let motion = ActivityMotion::install(self.reduced);
                 let offset = signal(0.0);
                 let hidden = signal(false);

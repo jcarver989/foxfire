@@ -1,3 +1,4 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::Edges;
 use crate::support::{TestError, asked, replying, send_all};
 use agent_client_protocol::v2::schema::{
@@ -5,7 +6,6 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_acp::testing::{FakeAgent, Question, announced, idle_state, running_state, spawned};
 use foxfire_desktop::platform::Notification;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::{Thread, ThreadStatus};
 
 #[test]
@@ -108,11 +108,11 @@ fn activity_replaces_the_conversation_icon_until_the_turn_and_its_sub_agents_end
     let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
     let (mut harness, alpha) = DesktopHarness::alpha(agent);
     assert!(harness.bounds("thread-row-0-status-running").is_none(), "an idle thread shows no activity icon");
-    let icon = harness.bounds("thread-row-0-conversation-icon").expect("idle thread has a conversation icon");
+    let icon = harness.rect("thread-row-0-conversation-icon")?;
     let title_left = harness.ui().rect_of("thread-row-0-title")?.left();
 
     let turn = harness.start_turn(alpha, &mut requests, "explore in the background");
-    let foxfire = harness.bounds("thread-row-0-status-running-foxfire").expect("running thread has a foxfire");
+    let foxfire = harness.rect("thread-row-0-status-running-foxfire")?;
     assert!(harness.bounds("thread-row-0-conversation-icon").is_none());
     assert_eq!(foxfire.left(), icon.left());
     assert_eq!(harness.ui().rect_of("thread-row-0-title")?.left(), title_left);

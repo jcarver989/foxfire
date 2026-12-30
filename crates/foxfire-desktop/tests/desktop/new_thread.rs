@@ -1,31 +1,34 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::{Edges, TestError, replying};
 use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::testing::FakeAgent;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use foxfire_desktop::threads::ThreadStatus;
+use rouge::core::testing::TestResult;
 
 #[test]
-fn a_new_thread_shows_the_composer_under_a_heading_with_a_fire_kindling_behind_it() {
+fn a_new_thread_shows_the_composer_under_a_heading_with_a_fire_kindling_behind_it() -> TestResult {
     let (mut harness, _) = DesktopHarness::alpha(replying("alpha-session", "hello"));
-    let heading = harness.bounds("new-thread-heading").expect("a new thread asks what to build");
-    let composer = harness.bounds("composer").expect("the composer is painted");
+    let heading = harness.rect("new-thread-heading")?;
+    let composer = harness.rect("composer")?;
 
     assert!(harness.shows("new-thread-heading", "What do you want to build?"));
     assert!(heading.bottom() < composer.top(), "{heading:?} {composer:?}");
     assert!(harness.bounds("kindling").is_some(), "a fire kindles behind the composer");
+    Ok(())
 }
 
 #[test]
-fn the_first_prompt_docks_the_composer_and_clears_the_heading_and_fire() {
+fn the_first_prompt_docks_the_composer_and_clears_the_heading_and_fire() -> TestResult {
     let (mut harness, thread) = DesktopHarness::alpha(replying("alpha-session", "hello"));
-    let centered = harness.bounds("composer").expect("the composer is painted");
+    let centered = harness.rect("composer")?;
 
     harness.send(thread, "hi there");
 
     assert!(harness.bounds("new-thread-heading").is_none());
     assert!(harness.bounds("kindling").is_none());
-    let docked = harness.bounds("composer").expect("the composer is painted");
+    let docked = harness.rect("composer")?;
     assert!(docked.top() > centered.top(), "the composer moves down to dock: {centered:?} {docked:?}");
+    Ok(())
 }
 
 #[test]

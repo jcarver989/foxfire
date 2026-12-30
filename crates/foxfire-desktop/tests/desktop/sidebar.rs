@@ -1,6 +1,6 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::Edges;
 use crate::support::replying;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use rouge::core::access::{Action, Role};
 use rouge::core::testing::{TestError, TestResult};
 use rouge::core::{Point, PointerButton};

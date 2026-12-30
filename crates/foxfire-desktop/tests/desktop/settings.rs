@@ -1,12 +1,12 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::TestError;
+use foxfire_acp::testing::FakeAgent;
 use foxfire_core::settings::SettingsFile;
 use foxfire_desktop::AppearanceMode;
 use foxfire_desktop::preferences::{DESKTOP_SECTION, DesktopSettings};
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder};
 use rouge::core::Point;
 use rouge::widgets::tokens::MotionScale;
 use serde_json::json;
-use std::error::Error;
 use std::fs;
 
 #[test]
@@ -176,7 +176,7 @@ fn saving_the_dark_theme_while_the_app_looks_light_keeps_it_light() -> Result<()
 }
 
 #[test]
-fn the_app_starts_with_the_saved_theme() -> Result<(), Box<dyn Error>> {
+fn the_app_starts_with_the_saved_theme() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let settings = dir.path().join("settings.json");
     fs::write(
@@ -191,7 +191,7 @@ fn the_app_starts_with_the_saved_theme() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn a_desktop_section_that_cannot_be_read_is_not_written_over() -> Result<(), Box<dyn Error>> {
+fn a_desktop_section_that_cannot_be_read_is_not_written_over() -> Result<(), TestError> {
     let home = tempfile::tempdir()?;
     let settings = home.path().join("settings.json");
     let broken = json!({ "desktop": { "reducedMotoin": true } }).to_string();
@@ -206,7 +206,7 @@ fn a_desktop_section_that_cannot_be_read_is_not_written_over() -> Result<(), Box
 }
 
 #[test]
-fn settings_saved_with_a_display_name_still_load_and_drop_it() -> Result<(), Box<dyn Error>> {
+fn settings_saved_with_a_display_name_still_load_and_drop_it() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let settings = dir.path().join("settings.json");
     fs::write(&settings, r#"{"desktop": {"displayName": "Maya", "interfaceSize": 20.0}}"#)?;
@@ -224,7 +224,7 @@ fn settings_saved_with_a_display_name_still_load_and_drop_it() -> Result<(), Box
 fn reduced_motion_is_live_and_remembered_after_restart() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let settings = dir.path().join("settings.json");
-    let (agent, mut requests) = foxfire_acp::testing::FakeAgent::new("alpha-session").capture();
+    let (agent, mut requests) = FakeAgent::new("alpha-session").capture();
     let (mut harness, thread) =
         DesktopHarnessBuilder::default().settings_file(&settings).agent("/alpha", agent).start("/alpha");
     let _turn = harness.start_turn(thread, &mut requests, "work");

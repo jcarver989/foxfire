@@ -11,6 +11,7 @@ mod connector;
 mod elicitation;
 mod files;
 mod foxfire;
+mod harness;
 mod history;
 mod kindling;
 mod launch;

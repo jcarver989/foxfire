@@ -1,9 +1,9 @@
+use crate::harness::{DesktopHarness, DesktopHarnessBuilder, TEST_AGENT};
 use crate::support::{Edges, define_agent, replying, texts};
 use agent_client_protocol::v2::schema::{AbsolutePath, ResumeSessionRequest, SessionId};
 use foxfire_acp::testing::FakeAgent;
 use foxfire_desktop::history::{Listing, SavedSession};
 use foxfire_desktop::sessions::SessionKey;
-use foxfire_desktop::testing::{DesktopHarness, DesktopHarnessBuilder, TEST_AGENT};
 use foxfire_desktop::ui::tokens::Space;
 use rouge::core::testing::TestResult;
 use rouge::widgets::tokens::MotionScale;
@@ -27,7 +27,7 @@ fn the_composer_bar_lists_recent_sessions_on_demand_and_filters_them_locally() -
     assert!(harness.shows("past-sessions-toggle-label", "Past sessions"));
     assert!((bar.top() - composer.bottom() - 4.0).abs() < 0.5, "the bar sits just below the composer");
     assert!((bar.left() - composer.left()).abs() < 0.5 && (bar.right() - composer.right()).abs() < 0.5);
-    let text = harness.bounds("composer-text").expect("painted");
+    let text = harness.rect("composer-text")?;
     assert!((toggle.right() - Space::X2.px() - text.right()).abs() < 0.5, "the toggle ends where the prompt does");
     assert!(toggle.top() >= bar.top() && toggle.bottom() <= bar.bottom());
     assert!(harness.bounds("past-sessions").is_none());
@@ -35,7 +35,7 @@ fn the_composer_bar_lists_recent_sessions_on_demand_and_filters_them_locally() -
 
     harness.click("past-sessions-toggle")?;
     harness.run_until_painted("past-session-agent:auth");
-    let tray = harness.text("past-sessions").expect("the tray is painted");
+    let tray = harness.text("past-sessions").ok_or("the tray is painted")?;
     let [today, earlier] = ["Today", "Earlier"].map(|group| tray.find(group).expect("the group is labelled"));
     assert!(today < earlier, "{tray}");
     let [newest, older] = ["past-session-agent:auth", "past-session-agent:parser"]
@@ -43,7 +43,7 @@ fn the_composer_bar_lists_recent_sessions_on_demand_and_filters_them_locally() -
     assert!(newest.top() < older.top());
     assert!(harness.shows("past-session-agent:auth-label", "Refactor auth"));
     for (id, age) in [("auth", "now"), ("other", "5m"), ("third", "3h"), ("fourth", "2d")] {
-        let row = harness.text(&format!("past-session-agent:{id}")).expect("session is listed");
+        let row = harness.text(&format!("past-session-agent:{id}")).ok_or("session is listed")?;
         assert!(row.ends_with(age), "{id} reads {row:?}");
     }
     assert!(harness.bounds("past-session-agent:elsewhere").is_none());
@@ -133,7 +133,7 @@ fn switching_agents_lists_and_resumes_the_selected_agents_session_even_when_its_
 #[test]
 fn placeholder_rows_stand_in_for_the_sessions_until_the_agent_has_answered() -> TestResult {
     let (mut harness, _) = DesktopHarness::alpha(replying("fresh", "unused"));
-    let agent = harness.threads().default_agent(Path::new("/alpha")).expect("configured agent");
+    let agent = harness.threads().default_agent(Path::new("/alpha")).ok_or("configured agent")?;
     let history = harness.history();
     harness.sessions().hold();
 
@@ -177,7 +177,7 @@ fn the_tray_distinguishes_an_empty_listing_from_failure() -> TestResult {
         if failed {
             harness.sessions().fail(TEST_AGENT);
         }
-        let agent = harness.threads().default_agent(Path::new("/alpha")).expect("configured agent");
+        let agent = harness.threads().default_agent(Path::new("/alpha")).ok_or("configured agent")?;
         let history = harness.history();
         harness.click("past-sessions-toggle")?;
         harness.run_until(|_| matches!(history.listing(&agent), Some(Listing::Listed | Listing::Failed(_))));
