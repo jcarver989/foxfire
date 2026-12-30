@@ -2,7 +2,7 @@ use agent_client_protocol::v2::schema as acp;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use foxfire_core::composer::attachment::{AttachmentKind, AttachmentOutcome, PromptAttachment, classify_attachment};
-use foxfire_core::native::{PreparedAttachment, build_attachments, prepare_client_attachment};
+use foxfire_core::native::{PrepareError, PreparedAttachment, build_attachments, prepare_client_attachment};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_core::testing::TestWorkspace;
 use std::path::Path;
@@ -10,6 +10,23 @@ use url::Url;
 
 const ONE_MIB: usize = 1024 * 1024;
 const FIVE_MIB: usize = 5 * 1024 * 1024;
+
+#[test]
+fn a_mention_is_the_whole_path_apart_from_the_punctuation_around_it() {
+    let file = PromptAttachment::new("/repo/src/read me.rs".into(), Path::new("/repo"));
+    for (text, mentioned) in [
+        ("@src/read me.rs", true),
+        ("fix @src/read me.rs, please", true),
+        ("(see @src/read me.rs).", true),
+        ("@src/read me.rs.bak", false),
+        ("@src/read me.rsx", false),
+        ("me@src/read me.rs", false),
+        ("src/read me.rs", false),
+    ] {
+        assert_eq!(!file.mentions_in(text).is_empty(), mentioned, "{text}");
+    }
+    assert_eq!(file.mentions_in("é @src/read me.rs @src/read me.rs"), [3..18, 19..34]);
+}
 
 #[test]
 fn classify_attachment_whitelists_media_and_text_types() {
@@ -124,7 +141,7 @@ fn a_remote_agents_own_file_is_linked_for_it_to_read_instead_of_read_here() {
 }
 
 #[test]
-fn client_preparation_returns_only_complete_contents_and_never_reads_agent_paths() -> Result<(), String> {
+fn client_preparation_returns_only_complete_contents_and_never_reads_agent_paths() -> Result<(), PrepareError> {
     let workspace = TestWorkspace::new();
     let file = |name: &str, bytes: &[u8]| PromptAttachment::new(workspace.write(name, bytes), workspace.root());
     let note = file("note.xyz", b"hello");
@@ -136,7 +153,8 @@ fn client_preparation_returns_only_complete_contents_and_never_reads_agent_paths
     assert!(matches!(prepare_client_attachment(&image)?, PreparedAttachment::Image { mime_type, data }
         if mime_type == "image/png" && data == "cG5n"));
     let large = file("large.txt", &vec![b'x'; ONE_MIB + 1]);
-    assert_eq!(prepare_client_attachment(&large).err().as_deref(), Some("Truncated large.txt to 1048576 bytes"));
+    let refused = prepare_client_attachment(&large).err().map(|error| error.to_string());
+    assert_eq!(refused.as_deref(), Some("Truncated large.txt to 1048576 bytes"));
     let agent_file = PromptAttachment::in_workspace(note.path, workspace.root());
     assert!(prepare_client_attachment(&agent_file).is_err());
     Ok(())

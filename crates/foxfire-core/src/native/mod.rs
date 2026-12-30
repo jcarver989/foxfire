@@ -4,8 +4,8 @@ mod git;
 pub mod settings;
 
 pub use attachments::{
-    AttachmentError, PreparedAttachment, attached_uri, build_attachments, classify_paths, prepare_client_attachment,
-    read_attachment_text, text_resource, validate_attachment_text,
+    AttachmentError, PrepareError, PreparedAttachment, attached_uri, build_attachments, classify_paths,
+    prepare_client_attachment, read_attachment_text, text_resource, validate_attachment_text,
 };
 
 use crate::path::home_relative_path;

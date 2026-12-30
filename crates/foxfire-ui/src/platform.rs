@@ -1,6 +1,7 @@
 use foxfire_core::composer::attachment::{AttachedFile, PromptAttachment};
 use rouge::core::ImageSource;
 use std::future::Future;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
@@ -23,8 +24,8 @@ pub trait ChatPlatform: 'static {
         Box::pin(async { None })
     }
 
-    fn save_pasted_image(&self, _png: &[u8]) -> Result<PromptAttachment, String> {
-        Err("Pasted images are not supported by this client".to_owned())
+    fn save_pasted_image(&self, _png: &[u8]) -> io::Result<PromptAttachment> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 
     fn attachment_image(&self, _path: &Path) -> Option<ImageSource> {

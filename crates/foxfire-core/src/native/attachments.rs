@@ -7,8 +7,10 @@ use agent_client_protocol::v2::schema as acp;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use std::fmt::Write;
-use std::io::Read;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::str::from_utf8;
 use thiserror::Error;
 use url::Url;
 
@@ -38,13 +40,32 @@ fn read_capped(reader: impl Read, limit: usize) -> Result<Vec<u8>, AttachmentErr
 #[derive(Debug, Error)]
 pub enum AttachmentError {
     #[error(transparent)]
-    Read(#[from] std::io::Error),
+    Read(#[from] io::Error),
     #[error("attachment exceeds the byte limit")]
     TooLarge,
     #[error("attachment is not valid UTF-8")]
     InvalidUtf8,
     #[error("attachment contains a NUL byte")]
     Nul,
+}
+
+/// Why a file could not be attached whole. Each names the file as the user sees it.
+#[derive(Debug, Error)]
+pub enum PrepareError {
+    #[error("Cannot upload an agent workspace file")]
+    AgentFile,
+    #[error("Failed to read {name}: {source}")]
+    Read { name: String, source: AttachmentError },
+    #[error("Skipped {0}: file too large (max {MAX_MEDIA_BYTES})")]
+    TooLarge(String),
+    #[error("Skipped binary or non-UTF8 file: {0}")]
+    Binary(String),
+    #[error("Truncated {0} to {MAX_EMBED_TEXT_BYTES} bytes")]
+    Truncated(String),
+    #[error("Failed to build file URI for {0}")]
+    Uri(String),
+    #[error(transparent)]
+    Invalid(#[from] AttachmentError),
 }
 
 /// Reads complete, NUL-free UTF-8 from an already authorized reader.
@@ -66,11 +87,9 @@ pub fn validate_attachment_text(text: &str, limit: usize) -> Result<(), Attachme
     Ok(())
 }
 
-fn file_uri(path: &Path, display_name: &str) -> Result<String, String> {
-    let uri_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    Url::from_file_path(uri_path)
-        .map(|url| url.to_string())
-        .map_err(|()| format!("Failed to build file URI for {display_name}"))
+fn file_uri(path: &Path, display_name: &str) -> Result<String, PrepareError> {
+    let uri_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Url::from_file_path(uri_path).map(|url| url.to_string()).map_err(|()| PrepareError::Uri(display_name.to_owned()))
 }
 
 /// File contents without a filesystem path or transport-specific resource URI.
@@ -84,16 +103,16 @@ pub enum PreparedAttachment {
 }
 
 /// Prepares a client file for upload, rejecting agent paths and partial contents.
-pub fn prepare_client_attachment(file: &PromptAttachment) -> Result<PreparedAttachment, String> {
+pub fn prepare_client_attachment(file: &PromptAttachment) -> Result<PreparedAttachment, PrepareError> {
     if file.origin != AttachmentOrigin::Client {
-        return Err("Cannot upload an agent workspace file".into());
+        return Err(PrepareError::AgentFile);
     }
     let (contents, warning) = prepare_file(file)?;
-    if let Some(message) = warning {
-        return Err(message);
+    if let Some(warning) = warning {
+        return Err(warning);
     }
     if let PreparedAttachment::Text { text, .. } = &contents {
-        validate_attachment_text(text, MAX_EMBED_TEXT_BYTES).map_err(|error| error.to_string())?;
+        validate_attachment_text(text, MAX_EMBED_TEXT_BYTES)?;
     }
     Ok(contents)
 }
@@ -111,31 +130,31 @@ pub fn build_attachments(attachments: &[PromptAttachment], access: WorkspaceAcce
         match encoded {
             Ok((block, warning)) => {
                 outcome.blocks.push(block);
-                outcome.warnings.extend(warning);
+                outcome.warnings.extend(warning.map(|warning| warning.to_string()));
             }
-            Err(warning) => outcome.warnings.push(warning),
+            Err(error) => outcome.warnings.push(error.to_string()),
         }
     }
     outcome
 }
 
-fn prepare_file(file: &PromptAttachment) -> Result<(PreparedAttachment, Option<String>), String> {
+fn prepare_file(file: &PromptAttachment) -> Result<(PreparedAttachment, Option<PrepareError>), PrepareError> {
     let PromptAttachment { path, display_name, .. } = file;
     let (kind, mime_type) = attachment_type(path);
     let limit = match kind {
         AttachmentKind::Image | AttachmentKind::Audio => MAX_MEDIA_BYTES,
         AttachmentKind::Text | AttachmentKind::Unsupported => MAX_EMBED_TEXT_BYTES,
     };
-    let bytes = std::fs::File::open(path)
+    let bytes = File::open(path)
         .map_err(AttachmentError::from)
         .and_then(|file| read_capped(file, limit))
-        .map_err(|error| format!("Failed to read {display_name}: {error}"))?;
+        .map_err(|source| PrepareError::Read { name: display_name.clone(), source })?;
     if matches!(kind, AttachmentKind::Text | AttachmentKind::Unsupported) {
         let (text, warning) = prepare_text(bytes, display_name)?;
         return Ok((PreparedAttachment::Text { mime_type, text }, warning));
     }
     if bytes.len() > MAX_MEDIA_BYTES {
-        return Err(format!("Skipped {display_name}: file too large (max {MAX_MEDIA_BYTES})"));
+        return Err(PrepareError::TooLarge(display_name.clone()));
     }
     let data = BASE64.encode(bytes);
     let media = if kind == AttachmentKind::Image {
@@ -147,7 +166,7 @@ fn prepare_file(file: &PromptAttachment) -> Result<(PreparedAttachment, Option<S
 }
 
 impl PreparedAttachment {
-    fn into_block(self, file: &PromptAttachment, access: WorkspaceAccess) -> Result<acp::ContentBlock, String> {
+    fn into_block(self, file: &PromptAttachment, access: WorkspaceAccess) -> Result<acp::ContentBlock, PrepareError> {
         Ok(match self {
             Self::Image { mime_type, data } => acp::ContentBlock::Image(acp::ImageContent::new(data, mime_type)),
             Self::Audio { mime_type, data } => acp::ContentBlock::Audio(acp::AudioContent::new(data, mime_type)),
@@ -162,24 +181,24 @@ impl PreparedAttachment {
     }
 }
 
-fn prepare_text(mut bytes: Vec<u8>, display_name: &str) -> Result<(String, Option<String>), String> {
+fn prepare_text(mut bytes: Vec<u8>, display_name: &str) -> Result<(String, Option<PrepareError>), PrepareError> {
     let truncated = bytes.len() > MAX_EMBED_TEXT_BYTES;
     if truncated {
         bytes.truncate(MAX_EMBED_TEXT_BYTES);
     }
 
-    let text = match std::str::from_utf8(&bytes) {
+    let text = match from_utf8(&bytes) {
         Ok(text) => text.to_string(),
         // Truncation can only split the final multi-byte code point, so back up to the
         // last complete boundary. A definite invalid sequence (error_len) means the file
         // is genuinely non-UTF-8 and must be rejected rather than silently truncated.
         Err(error) if truncated && error.error_len().is_none() => {
-            std::str::from_utf8(&bytes[..error.valid_up_to()]).expect("valid_up_to marks a UTF-8 boundary").to_string()
+            from_utf8(&bytes[..error.valid_up_to()]).expect("valid_up_to marks a UTF-8 boundary").to_string()
         }
-        Err(_) => return Err(format!("Skipped binary or non-UTF8 file: {display_name}")),
+        Err(_) => return Err(PrepareError::Binary(display_name.to_owned())),
     };
 
-    let warning = truncated.then(|| format!("Truncated {display_name} to {MAX_EMBED_TEXT_BYTES} bytes"));
+    let warning = truncated.then(|| PrepareError::Truncated(display_name.to_owned()));
     Ok((text, warning))
 }
 

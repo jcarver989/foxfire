@@ -5,6 +5,7 @@ use foxfire_ui::platform::{ChatPlatform, PickFiles};
 use rouge::core::ImageSource;
 use std::cell::RefCell;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use tempfile::TempDir;
@@ -16,15 +17,14 @@ struct PastedImages {
 }
 
 impl PastedImages {
-    fn save(&mut self, png: &[u8]) -> Result<PromptAttachment, String> {
-        let failed = |error| format!("Couldn't save the pasted image: {error}");
+    fn save(&mut self, png: &[u8]) -> io::Result<PromptAttachment> {
         let dir = match &self.dir {
             Some(dir) => dir,
-            None => self.dir.insert(tempfile::Builder::new().prefix("foxfire-").tempdir().map_err(failed)?),
+            None => self.dir.insert(tempfile::Builder::new().prefix("foxfire-").tempdir()?),
         };
         self.saved += 1;
         let path = dir.path().join(format!("pasted-image-{}.png", self.saved));
-        fs::write(&path, png).map_err(failed)?;
+        fs::write(&path, png)?;
         Ok(PromptAttachment::new(path, dir.path()))
     }
 }
@@ -58,7 +58,7 @@ impl ChatPlatform for NativeChatPlatform {
         self.platform.pick_paths(PathPrompt { title: "Attach".to_owned(), directories: false, multiple: true })
     }
 
-    fn save_pasted_image(&self, png: &[u8]) -> Result<PromptAttachment, String> {
+    fn save_pasted_image(&self, png: &[u8]) -> io::Result<PromptAttachment> {
         self.pasted.borrow_mut().save(png)
     }
 
@@ -70,9 +70,10 @@ impl ChatPlatform for NativeChatPlatform {
 #[cfg(test)]
 mod tests {
     use super::PastedImages;
+    use std::io;
 
     #[test]
-    fn pasted_images_share_a_directory_until_drop() -> Result<(), String> {
+    fn pasted_images_share_a_directory_until_drop() -> io::Result<()> {
         let mut images = PastedImages::default();
         assert!(images.dir.is_none());
         let first = images.save(b"one")?;
