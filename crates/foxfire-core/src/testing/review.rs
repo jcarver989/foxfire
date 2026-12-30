@@ -1,4 +1,4 @@
-use super::FakeGit;
+use super::{FakeGit, FakeGitState};
 use clankerdiff_client::protocol::client::ClientCommand;
 use clankerdiff_client::protocol::server::{SentDocument, ServerEvent, ServerMessage};
 use clankerdiff_client::protocol::shared::{Event, LIVE_PROTOCOL_VERSION};
@@ -9,8 +9,8 @@ use std::future::ready;
 use std::sync::Arc;
 use tokio::sync::watch;
 
-pub(crate) struct ReviewTransport {
-    changes: watch::Receiver<()>,
+pub(super) struct ReviewTransport {
+    changes: watch::Receiver<FakeGitState>,
     pending: VecDeque<ServerEvent>,
     git: FakeGit,
     session: Option<ServedSession>,
@@ -46,7 +46,7 @@ impl ClientMessageTransport for ReviewTransport {
 }
 
 impl ReviewTransport {
-    pub(crate) fn new(git: FakeGit) -> Self {
+    pub(super) fn new(git: FakeGit) -> Self {
         Self { changes: git.subscribe(), pending: VecDeque::new(), git, session: None, sent: SentDocument::default() }
     }
 

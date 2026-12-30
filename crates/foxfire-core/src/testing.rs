@@ -3,25 +3,24 @@ mod review;
 mod session_config;
 mod workspace;
 pub use live_session::LiveSession;
-pub(crate) use review::ReviewTransport;
 pub use session_config::SessionCoreConfigBuilder;
 pub use workspace::TestWorkspace;
 
-use clankerdiff_client::{RemoteError, RemoteErrorCode};
+use clankerdiff_client::{ClientError, ClientOptions, DiffClient, RemoteError, RemoteErrorCode};
 use clankerdiff_core::{
     DiffDocument, DiffScope, FileDiff, FileStatus, LookupAnswer, LookupRequest, RepoPath, RepositoryAction, Resolution,
     ReviewTarget, SourceDocument, SourcePath, SourceResult, SourceUnavailable, StageState,
 };
+use review::ReviewTransport;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::str::from_utf8;
+use std::sync::Arc;
 use tokio::sync::watch;
 
 #[derive(Clone)]
-pub struct FakeGit {
-    state: Arc<Mutex<FakeGitState>>,
-    changes: Arc<watch::Sender<()>>,
-}
+pub struct FakeGit(Arc<watch::Sender<FakeGitState>>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FakeGitFile {
@@ -64,7 +63,7 @@ impl FakeGit {
     }
 
     pub fn root(&self) -> PathBuf {
-        self.state.lock().unwrap().root.clone()
+        self.0.borrow().root.clone()
     }
 
     pub fn add_file(&self, path: impl Into<String>, contents: impl AsRef<[u8]>) {
@@ -135,19 +134,19 @@ impl FakeGit {
     }
 
     pub fn file(&self, path: &str) -> Option<FakeGitFile> {
-        self.state.lock().unwrap().files.get(path).cloned()
+        self.0.borrow().files.get(path).cloned()
     }
 
     pub fn commits(&self) -> Vec<String> {
-        self.state.lock().unwrap().commits.clone()
+        self.0.borrow().commits.clone()
     }
 
     pub fn status(&self, path: &str) -> Option<(FileStatus, StageState)> {
-        self.state.lock().unwrap().files.get(path).and_then(status_of)
+        self.0.borrow().files.get(path).and_then(status_of)
     }
 
     pub fn apply(&self, action: RepositoryAction) -> Result<(), RemoteError> {
-        if !self.state.lock().unwrap().is_repo {
+        if !self.0.borrow().is_repo {
             return Err(not_repository_error());
         }
         match action {
@@ -216,24 +215,29 @@ impl FakeGit {
         })
     }
 
+    /// Serves a review of the fake repository.
+    pub async fn connect(self) -> Result<DiffClient, ClientError> {
+        DiffClient::from_messages(ReviewTransport::new(self), ClientOptions::default()).await
+    }
+
     /// Subscribes to repository changes.
-    pub(crate) fn subscribe(&self) -> watch::Receiver<()> {
-        self.changes.subscribe()
+    fn subscribe(&self) -> watch::Receiver<FakeGitState> {
+        self.0.subscribe()
     }
 
     fn with_state(state: FakeGitState) -> Self {
-        Self { state: Arc::new(Mutex::new(state)), changes: Arc::new(watch::Sender::new(())) }
+        Self(Arc::new(watch::Sender::new(state)))
     }
 
     fn mutate<T>(&self, change: impl FnOnce(&mut FakeGitState) -> T) -> T {
-        let value = change(&mut self.state.lock().unwrap());
-        self.changes.send_replace(());
-        value
+        let mut value = None;
+        self.0.send_modify(|state| value = Some(change(state)));
+        value.expect("a change runs once")
     }
 
     /// Answers a source or definition lookup against the fake repository.
     pub(crate) fn lookup(&self, request: LookupRequest) -> Result<LookupAnswer, RemoteError> {
-        let state = self.state.lock().unwrap();
+        let state = self.0.borrow();
         if !state.is_repo {
             return Err(not_repository_error());
         }
@@ -253,7 +257,7 @@ impl FakeGit {
 
     /// Lists the files present in the working tree.
     pub(crate) fn worktree_files(&self) -> Arc<[RepoPath]> {
-        let state = self.state.lock().unwrap();
+        let state = self.0.borrow();
         state
             .files
             .values()
@@ -264,7 +268,7 @@ impl FakeGit {
 
     /// Builds a diff for the requested review target.
     pub(crate) fn load_diff(&self, target: &ReviewTarget) -> Result<DiffDocument, RemoteError> {
-        let state = self.state.lock().unwrap();
+        let state = self.0.borrow();
         if !state.is_repo {
             return Err(not_repository_error());
         }
@@ -376,11 +380,11 @@ fn fake_source(bytes: Option<&[u8]>) -> SourceResult {
 }
 
 fn is_binary(bytes: &[u8]) -> bool {
-    bytes.iter().take(8192).any(|byte| *byte == 0) || std::str::from_utf8(bytes).is_err()
+    bytes.iter().take(8192).any(|byte| *byte == 0) || from_utf8(bytes).is_err()
 }
 
-impl std::fmt::Debug for FakeGit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for FakeGit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FakeGit").field("root", &self.root()).finish_non_exhaustive()
     }
 }

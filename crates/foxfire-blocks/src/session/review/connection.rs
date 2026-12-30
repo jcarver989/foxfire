@@ -1,11 +1,11 @@
-use crate::command::{Reply, RequestId};
-use crate::session_core::ViewInput;
-#[cfg(feature = "testing")]
-use crate::testing::{FakeGit, ReviewTransport};
 use clankerdiff_client::transport::StreamTransport;
 use clankerdiff_client::{
     ClientError, ClientOptions, ClientSubscription, ConnectionHeader, DiffClient, DiffReviewEvent,
 };
+use foxfire_core::command::{Reply, RequestId};
+use foxfire_core::session_core::ViewInput;
+#[cfg(feature = "testing")]
+use foxfire_core::testing::FakeGit;
 use foxfire_remote::Invocation;
 use futures::StreamExt;
 use futures::future::BoxFuture;
@@ -27,7 +27,7 @@ pub enum ReviewOverride {
 }
 
 /// An open review served by a host-configured endpoint, independently of any ACP agent.
-pub struct ReviewConnection {
+pub(super) struct ReviewConnection {
     client: DiffClient,
     subscription: ClientSubscription,
     requests: FuturesUnordered<BoxFuture<'static, ViewInput>>,
@@ -35,13 +35,10 @@ pub struct ReviewConnection {
 }
 
 impl ReviewConnection {
-    pub async fn open(source: ReviewOverride) -> Result<Self, ClientError> {
+    pub(super) async fn open(source: ReviewOverride) -> Result<Self, ClientError> {
         match source {
             #[cfg(feature = "testing")]
-            ReviewOverride::InMemory(git) => {
-                let client = DiffClient::from_messages(ReviewTransport::new(git), ClientOptions::default()).await?;
-                Ok(Self::new(client, None))
-            }
+            ReviewOverride::InMemory(git) => Ok(Self::new(git.connect().await?, None)),
             ReviewOverride::Stdio(invocation) => Self::launch(invocation).await,
             ReviewOverride::WebSocket { url, headers } => {
                 let client = DiffClient::connect_with_headers(&url, ClientOptions::default(), headers).await?;
@@ -81,7 +78,7 @@ impl ReviewConnection {
     }
 
     /// Route a review event, returning an immediate reply if one is available.
-    pub fn dispatch(&mut self, origin: Option<RequestId>, event: DiffReviewEvent) -> Option<ViewInput> {
+    pub(super) fn dispatch(&mut self, origin: Option<RequestId>, event: DiffReviewEvent) -> Option<ViewInput> {
         if let DiffReviewEvent::Lookup(lookup) = event {
             let client = self.client.clone();
             self.requests.push(Box::pin(async move {
@@ -101,7 +98,7 @@ impl ReviewConnection {
     }
 
     /// The next publication or asynchronous reply, or `None` once the endpoint is gone.
-    pub async fn next(&mut self) -> Option<ViewInput> {
+    pub(super) async fn next(&mut self) -> Option<ViewInput> {
         tokio::select! {
             Some(reply) = self.requests.next() => Some(reply),
             state = self.subscription.changed() => state.ok().map(ViewInput::GitReview),

@@ -1,7 +1,4 @@
 mod agent;
-mod git_review;
-
-pub use git_review::{ReviewConnection, ReviewOverride};
 
 use crate::command::CommandResult;
 use crate::connection::Session;

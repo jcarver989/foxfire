@@ -20,12 +20,16 @@ client = [
 ]
 session = [
     "client", "dep:clankerdiff-core", "dep:agent-client-protocol",
-    "foxfire-acp/client", "foxfire-artifacts/client", "dep:foxfire-core",
+    "foxfire-acp/client", "dep:foxfire-core",
 ]
+# Reach a relay's runtime over its WebSocket, natively or from a browser.
+websocket = ["session", "foxfire-acp/websocket", "foxfire-runtime/websocket", "dep:gloo-timers"]
 host = [
-    "session", "foxfire-runtime/host", "dep:cap-std", "dep:base64", "foxfire-artifacts/host",
-    "dep:clankerdiff-git", "dep:clankerdiff-server", "dep:uuid",
+    "session", "foxfire-runtime/host", "dep:cap-std", "dep:base64", "dep:foxfire-artifacts",
+    "dep:clankerdiff-git", "dep:clankerdiff-server", "dep:uuid", "dep:foxfire-remote",
+    "clankerdiff-client/websocket",
 ]
+testing = ["host", "foxfire-core/testing", "tokio/io-std"]
 
 [dependencies]
 clankerdiff-client.workspace = true
@@ -37,7 +41,6 @@ serde.workspace = true
 futures = { workspace = true, optional = true }
 thiserror.workspace = true
 agent-client-protocol = { workspace = true, optional = true }
-foxfire-artifacts = { workspace = true, optional = true }
 clankerdiff-core = { workspace = true, optional = true }
 foxfire-core = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["sync", "macros"] }
@@ -47,10 +50,16 @@ base64 = { workspace = true, optional = true }
 cap-std = { version = "4.0.3", optional = true }
 clankerdiff-git = { workspace = true, optional = true }
 clankerdiff-server = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["rt", "macros", "fs", "sync", "process"] }
+foxfire-artifacts = { workspace = true, optional = true }
+foxfire-remote = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "macros", "fs", "sync", "process", "time"] }
 uuid = { workspace = true, optional = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-timers = { version = "0.4", features = ["futures"], optional = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+foxfire-blocks = { path = ".", features = ["testing"] }
 foxfire-runtime = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 foxfire-core = { workspace = true, features = ["testing"] }
@@ -60,7 +69,7 @@ foxfire-remote = { workspace = true }
 name = "stdio-diff-server"
 path = "tests/fixtures/stdio_diff_server.rs"
 test = false
-required-features = ["host"]
+required-features = ["testing"]
 
 [[example]]
 name = "code_review"

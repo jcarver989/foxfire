@@ -1,16 +1,12 @@
-use crate::support::{notices, run_local};
+use crate::support::notices;
 use agent_client_protocol::v2::schema as acp;
-use clankerdiff_client::ClientError;
-use clankerdiff_core::RepoPath;
 use foxfire_acp::conversation::{Conversation, NoticeLevel};
 use foxfire_acp::testing::{message_chunk, model_select, on_session, pricing_content, texts};
 use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
-use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::elicitation::{Elicitation, ElicitationId, PendingElicitation};
-use foxfire_core::runtime::{ReviewConnection, ReviewOverride};
 use foxfire_core::session_core::{Effect, Intent, Projection, SessionView, ViewInput};
 use foxfire_core::session_model::SessionSetting;
-use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
+use foxfire_core::testing::SessionCoreConfigBuilder;
 use std::path::Path;
 
 #[test]
@@ -66,46 +62,6 @@ fn a_git_review_only_reads_a_shared_working_tree() {
 
     assert!(matches!(shared, Some(ReviewSource::Workspace)));
     assert!(matches!(remote, Some(ReviewSource::Unavailable(_))));
-}
-
-#[test]
-fn a_git_review_lists_the_files_of_the_repository_it_reads_as_they_change() -> Result<(), ClientError> {
-    run_local(async {
-        let git = FakeGit::new("/repo").with_committed("src/lib.rs", "pub fn a() {}\n").with_untracked("notes.md", "n");
-        let mut review = Review::open(git.clone()).await?;
-        assert_eq!(review.view.files(), FileListing::Pending);
-
-        review.until(|files| *files != FileListing::Pending).await;
-
-        let FileListing::Listed(files) = review.view.files() else { panic!("listed: {:?}", review.view.files()) };
-        assert_eq!(files.root, Path::new("/repo"));
-        assert_eq!(files.paths.iter().map(RepoPath::as_str).collect::<Vec<_>>(), ["notes.md", "src/lib.rs"]);
-        let mention = files.attachment(&files.paths[1]);
-        assert_eq!(
-            (mention.path.as_path(), mention.display_name.as_str()),
-            (Path::new("/repo/src/lib.rs"), "src/lib.rs")
-        );
-
-        git.add_file("src/new.rs", "pub fn b() {}\n");
-        review.until(|files| matches!(files, FileListing::Listed(files) if files.paths.len() == 3)).await;
-        Ok(())
-    })
-}
-
-#[test]
-fn files_outside_a_repository_fail_with_the_reason() -> Result<(), ClientError> {
-    run_local(async {
-        let mut review = Review::open(FakeGit::not_a_repository("/repo")).await?;
-
-        review.until(|files| *files != FileListing::Pending).await;
-
-        assert!(
-            matches!(review.view.files(), FileListing::Failed(reason) if reason.contains("not inside a Git worktree")),
-            "{:?}",
-            review.view.files()
-        );
-        Ok(())
-    })
 }
 
 #[test]
@@ -170,26 +126,6 @@ fn a_view_asks_for_nothing_new_while_the_session_changes() {
     let refused = ["clear", "resume", "move workspace"]
         .map(|action| format!("Cannot {action} while a prompt or session transition is in progress"));
     assert_eq!(notices(&core, NoticeLevel::Info), refused);
-}
-
-struct Review {
-    view: SessionView,
-    connection: ReviewConnection,
-}
-
-impl Review {
-    async fn open(git: FakeGit) -> Result<Self, ClientError> {
-        let mut view = core();
-        view.ensure_git_review();
-        Ok(Self { view, connection: ReviewConnection::open(ReviewOverride::InMemory(git)).await? })
-    }
-
-    async fn until(&mut self, done: impl Fn(&FileListing) -> bool) {
-        while !done(&self.view.files()) {
-            let input = self.connection.next().await.expect("the review stays open");
-            self.view.on_input(input);
-        }
-    }
 }
 
 fn core() -> SessionView {
