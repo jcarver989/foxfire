@@ -1,18 +1,16 @@
-mod runtime;
 use crate::backend::{ConnectFailure, SessionEvent, SessionLink};
 use clankerdiff_client::MaybeSend;
-use foxfire_blocks::session::BlockSession;
+use foxfire_acp::websocket::Endpoint;
+#[cfg(not(target_arch = "wasm32"))]
+use foxfire_blocks::session::ReviewOverride;
+use foxfire_blocks::session::{BlockSession, RuntimeLease};
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_core::connection::Session;
-#[cfg(not(target_arch = "wasm32"))]
-use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_core::{Intent, SessionViewConfig, ViewInput};
-use foxfire_runtime::ClientId;
 #[cfg(target_arch = "wasm32")]
 use rouge::reactive::spawn;
 #[cfg(not(target_arch = "wasm32"))]
 use rouge::reactive::spawn_tokio;
-pub use runtime::{RuntimeLease, open_runtime};
 #[cfg(target_arch = "wasm32")]
 use std::future::Ready;
 use std::future::{Future, ready};
@@ -25,7 +23,7 @@ use web_time::Instant;
 /// A session a host has opened, and where its changes are reviewed.
 pub struct OpenedSession {
     session: Box<(SessionViewConfig, BlockSession)>,
-    reconnect: Option<(ClientId, RuntimeLease)>,
+    reconnect: Option<RuntimeLease>,
     review: Review,
 }
 
@@ -60,6 +58,12 @@ where
 }
 
 impl OpenedSession {
+    /// Join the session a relay serves, resuming this lease's previous connection if it can.
+    pub async fn connect(endpoint: Endpoint, lease: RuntimeLease) -> Result<Self, ConnectFailure> {
+        let opened = BlockSession::connect(endpoint, &lease).await?;
+        Ok(Self { session: Box::new(opened), reconnect: Some(lease), review: unconfigured() })
+    }
+
     /// Embed an ACP session, mounting only workspaces the session can access locally.
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn embed(session: Session) -> Result<Self, ConnectFailure> {
@@ -180,8 +184,8 @@ async fn run(
             }
         }
     }
-    if let Some((id, lease)) = reconnect {
-        lease.remember(id, runtime.detach());
+    if let Some(lease) = reconnect {
+        lease.remember(runtime.detach());
     } else {
         runtime.shutdown().await;
     }

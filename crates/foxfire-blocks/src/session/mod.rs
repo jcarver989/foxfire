@@ -4,19 +4,23 @@ mod files;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod native;
 mod projection;
+#[cfg(feature = "websocket")]
+mod remote;
 mod resources;
 mod review;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use native::EmbeddedError;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub(crate) use native::{Extension, Publisher};
+#[cfg(feature = "websocket")]
+pub use remote::{OpenError, RuntimeLease};
 pub use review::ReviewDriver;
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+pub use review::ReviewOverride;
 
 use crate::agent::TranscriptSyncError;
 use crate::workspace::{self, Workspace, WorkspaceExt, WorkspaceState};
 use foxfire_core::command::{GitReviewCommand, ReviewSource};
-#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-use foxfire_core::runtime::ReviewOverride;
 use foxfire_core::session_core::{Intent, SessionViewConfig, ViewInput};
 use foxfire_core::session_model::WorkspaceStatus;
 use foxfire_runtime::{BlockHandle, BlockId, Client, ClientId, Lifetime, RuntimeError, Watch};

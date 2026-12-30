@@ -3,6 +3,7 @@ use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodId, SessionId};
 use foxfire_acp::client::AcpClientError;
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_acp::websocket;
+use foxfire_blocks::session::OpenError;
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_core::connection::ConnectionError;
 use foxfire_core::session_core::{Intent, SessionViewConfig, ViewInput};
@@ -61,13 +62,20 @@ impl From<websocket::ConnectError> for ConnectFailure {
     }
 }
 
+impl From<OpenError> for ConnectFailure {
+    fn from(error: OpenError) -> Self {
+        let reason = if error.is_retryable() { Self::Retryable } else { Self::Other };
+        reason(error.to_string())
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl From<ConnectionError> for ConnectFailure {
     fn from(error: ConnectionError) -> Self {
         let reason = match &error {
             ConnectionError::SignInRequired(methods) => return Self::AgentSignIn(methods.clone()),
             ConnectionError::Acp(AcpClientError::AgentCrashed(_)) => Self::Retryable,
-            ConnectionError::Acp(AcpClientError::InvalidAgentCommand(_) | AcpClientError::Protocol(_)) => Self::Other,
+            ConnectionError::Acp(AcpClientError::Protocol(_)) => Self::Other,
         };
         reason(error.to_string())
     }

@@ -2,7 +2,7 @@ use agent_client_protocol::v2::schema::SessionId;
 use foxfire_acp::testing::texts;
 use foxfire_acp::testing::{Channel, FakeAgent, run_local};
 use foxfire_acp::websocket::Endpoint;
-use foxfire_blocks::{diff::Diff, workspace};
+use foxfire_blocks::{diff::Diff, session::RuntimeLease, workspace};
 use foxfire_core::command::{GitReviewCommand, ReviewSource};
 use foxfire_core::session_core::{Intent, SessionView, ViewInput};
 use foxfire_core::testing::TestWorkspace;
@@ -10,9 +10,10 @@ use foxfire_runtime::testing::websocket;
 use foxfire_runtime::{Block, BlockId, Client, RpcServer, RuntimeError};
 use foxfire_ui::backend::{ConnectFailure, SessionEvent, SessionLink};
 use foxfire_ui::driver::{OpenedSession, drive};
-use foxfire_ui::driver::{RuntimeLease, open_runtime};
 use rouge::reactive::{Runtime, set_tokio};
+use std::env::current_dir;
 use std::future::pending;
+use std::io;
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
@@ -25,7 +26,7 @@ use support::connect;
 #[test]
 fn an_embedded_link_replays_its_initial_projection_before_opening_review() -> Result<(), TestError> {
     driven(async {
-        let cwd = std::env::current_dir()?;
+        let cwd = current_dir()?;
         let (client, agent) = fake_agent(FakeAgent::new(SESSION).replay_message(SESSION, "before reconnect"));
         let mut link =
             drive(|_| async move { OpenedSession::embed(connect(client, Some(SESSION.into()), cwd).await?).await });
@@ -134,7 +135,7 @@ fn reconnect_reuses_private_review_until_lease_expiry() -> Result<(), TestError>
                     }
                 }
             });
-            let open = || drive(|_| open_runtime(endpoint.clone(), lease.clone()));
+            let open = || drive(|_| OpenedSession::connect(endpoint.clone(), lease.clone()));
             let mut link = open();
             let original = review_id(&mut link, host.client()).await?;
             for _ in 0..2 {
@@ -181,7 +182,7 @@ enum TestError {
     #[error(transparent)]
     Agent(#[from] JoinError),
     #[error(transparent)]
-    Workspace(#[from] std::io::Error),
+    Workspace(#[from] io::Error),
 }
 
 const SESSION: &str = "live";
