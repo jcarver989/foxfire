@@ -1,5 +1,6 @@
 //! A shared conversation. The host, never a client, chooses the process and workspace.
 
+use foxfire_acp::conversation::{ConversationId, Revision};
 pub use foxfire_acp::{
     Activity,
     artifact_review::ArtifactReviewSubmission,
@@ -23,7 +24,7 @@ mod native;
 pub use native::AgentHost;
 
 /// Control a live agent. Watch state for progress and subscribe to transcript deltas for output.
-#[block(name = "foxfire.agent", version = 3, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
+#[block(name = "foxfire.agent", version = 4, config = AgentConfig, state = AgentState, events(TranscriptDelta))]
 pub trait Agent {
     /// Accept a text prompt if the session is idle. Does not wait for the response.
     fn prompt(text: String) -> Result<(), AgentError>;
@@ -64,8 +65,8 @@ pub struct AgentState {
     pub queued: usize,
     /// Completed turns over the lifetime of this instance, even across coalesced state updates.
     pub completed_turns: u64,
-    pub transcript: TranscriptId,
-    pub revision: TranscriptRevision,
+    pub transcript: ConversationId,
+    pub revision: Revision,
     pub pending: Vec<PendingRequest>,
     pub settings: Vec<Setting>,
     pub listing_sessions: bool,

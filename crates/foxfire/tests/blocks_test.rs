@@ -6,8 +6,9 @@ use std::io;
 use std::process::Stdio;
 use std::time::Duration;
 
+use foxfire_acp::conversation::ConversationContent;
 use foxfire_blocks::{
-    agent::{Activity, AgentState, Answer, HistoryPage, MessageContent},
+    agent::{Activity, AgentState, Answer, HistoryPage},
     file_tree::FileTree,
     files::FileSelected,
     workspace::{self, WorkspaceState},
@@ -119,9 +120,9 @@ async fn cli_clients_share_agent_turns_and_keep_the_workspace_after_exit() -> Re
         call("answer", json!({"requestId": request_id, "answer": Answer::Choose("allow".into())})).await?;
         wait_for(&mut states, Activity::Idle).await?;
         let history: HistoryPage = cli(&url, &["block", "call", &id, "history", "{}"]).await?;
-        let messages: Vec<_> = history.messages.into_iter().map(|m| m.content).collect();
-        assert!(messages.contains(&MessageContent::User { text: "first".into() }));
-        assert!(messages.contains(&MessageContent::Assistant { text: "allowed".into() }));
+        let messages: Vec<_> = history.patch.items.iter().map(|item| item.content().clone()).collect();
+        assert!(messages.contains(&ConversationContent::User(vec!["first".into()])));
+        assert!(messages.contains(&ConversationContent::Assistant(vec!["allowed".into()])));
 
         call("prompt", json!({"text":"second"})).await?;
         let pending = wait_for(&mut states, Activity::RequiresAction).await?;

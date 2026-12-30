@@ -1,6 +1,6 @@
 //! An immutable artifact version referenced by a live agent transcript.
 
-use crate::agent::TranscriptId;
+use foxfire_acp::conversation::ConversationId;
 use foxfire_runtime::block;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ mod native;
 pub(crate) use native::{Publication, Sources};
 
 /// Opening a resource fetches and verifies its digest before returning.
-#[block(name = "foxfire.artifact", version = 1, config = ArtifactConfig, state = ArtifactState)]
+#[block(name = "foxfire.artifact", version = 2, config = ArtifactConfig, state = ArtifactState)]
 pub trait Artifact {
     /// Read up to 65536 bytes of this version, starting at a byte offset.
     fn read(offset: u64) -> Result<ArtifactPage, ArtifactError>;
@@ -22,7 +22,7 @@ pub trait Artifact {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ArtifactConfig {
-    pub transcript: TranscriptId,
+    pub transcript: ConversationId,
     pub id: String,
 }
 

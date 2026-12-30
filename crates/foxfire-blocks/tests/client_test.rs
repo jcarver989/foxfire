@@ -26,10 +26,11 @@ fn local_and_wire_paths_share_validation() -> Result<(), serde_json::Error> {
 #[test]
 fn catalog_is_portable() {
     assert_eq!(Artifact::descriptor().name, "foxfire.artifact");
+    assert_eq!(Artifact::descriptor().version, 2);
     assert_eq!(Review::descriptor().events[0].name, "foxfire.review.review_submitted");
     let agent = Agent::descriptor();
     assert_eq!(agent.name, "foxfire.agent");
-    assert_eq!(agent.version, 3);
+    assert_eq!(agent.version, 4);
     assert_eq!(agent.events[0].name, "foxfire.agent.transcript_delta");
     assert!(serde_json::from_value::<AgentConfig>(json!({"command":["agent"]})).is_err());
     let descriptor = FileTree::descriptor();
