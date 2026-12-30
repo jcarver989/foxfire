@@ -1,35 +1,15 @@
 use super::support::*;
+use clankerdiff_ratatui::theme::ReviewTheme;
 use foxfire_acp::ReasoningEffort;
-use foxfire_tui::settings::KeyAction;
+use foxfire_tui::settings::overlay::SettingsChange;
+use foxfire_tui::settings::{KeyAction, ThemeSettings};
 use foxfire_tui::theme::{ThemeApplicationError, ThemeLoadError};
+use ratatui::layout::{Constraint, Rect};
 use std::collections::BTreeMap;
-
-fn server_status_entry(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
-    McpServerStatusEntry::new(name, status)
-}
-
-fn oauth_server(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
-    McpServerStatusEntry::new(name, status).with_auth_capability(McpServerAuthCapability::OAuth)
-}
-
-fn auth_method(id: &str, name: &str) -> acp::AuthMethod {
-    acp::AuthMethod::Agent(acp::AuthMethodAgent::new(id.to_string(), name))
-}
-
-fn signed_in(labels: &[&str]) -> acp::AuthStatusResponse {
-    let accounts = labels.iter().map(|label| acp::AuthAccount::new(*label)).collect();
-    acp::AuthStatusResponse::new(acp::AuthState::Authenticated).accounts(accounts)
-}
-
-/// Walks settings down to the MCP servers pane and authenticates the selected
-/// server: the flow that makes the agent hand back an OAuth URL.
-fn authenticate_selected_oauth_server(ui: &mut TestUi) {
-    open_settings_row(ui, "MCP Servers");
-    ui.key(key(KeyCode::Enter));
-}
+use std::io;
 
 #[test]
-fn settings_modal_header_and_footer_match_the_content_padding() -> Result<(), Box<dyn std::error::Error>> {
+fn settings_modal_header_and_footer_match_the_content_padding() -> Result<(), &'static str> {
     let mut ui = TestUi::new();
     ui.run_command("/settings");
 
@@ -62,22 +42,13 @@ fn settings_overlay_shows_mcp_servers_entry() {
 }
 
 #[test]
-fn settings_overlay_shows_provider_logins_when_auth_methods_present() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.auth_methods(vec![auth_method("codex", "Codex")])).build();
-
-    ui.run_command("/settings");
-
-    ui.assert_viewport_contains("Provider Logins");
-}
-
-#[test]
-fn settings_overlay_no_provider_logins_when_auth_methods_empty() {
-    let mut ui = TestUi::new();
-
-    ui.run_command("/settings");
-
-    ui.assert_viewport_not_contains("Provider Logins");
+fn settings_overlay_shows_provider_logins_only_with_auth_methods() {
+    for (methods, visible) in [(&[][..], false), (&[("codex", "Codex")][..], true)] {
+        let mut ui = provider_ui(methods).build();
+        ui.run_command("/settings");
+        let text = ui.viewport_text();
+        assert_eq!(text.contains("Provider Logins"), visible, "{methods:?}:\n{text}");
+    }
 }
 
 #[test]
@@ -135,8 +106,7 @@ fn selecting_non_oauth_server_is_noop() {
 
 #[test]
 fn provider_login_emits_authenticate() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.auth_methods(vec![auth_method("codex", "Codex")])).build();
+    let mut ui = provider_ui(&[("codex", "Codex")]).build();
 
     open_settings_row(&mut ui, "Provider Logins");
     ui.key(key(KeyCode::Enter));
@@ -146,9 +116,7 @@ fn provider_login_emits_authenticate() {
 
 #[test]
 fn authenticate_complete_updates_correct_entry() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.auth_methods(vec![auth_method("a", "A"), auth_method("b", "B")]))
-        .build();
+    let mut ui = provider_ui(&[("a", "A"), ("b", "B")]).build();
 
     open_settings_row(&mut ui, "Provider Logins");
     ui.key(key(KeyCode::Enter));
@@ -160,7 +128,7 @@ fn authenticate_complete_updates_correct_entry() {
 
 #[test]
 fn authenticate_failed_shows_the_failure() {
-    let mut ui = TestUiBuilder::new().session(|session| session.auth_methods(vec![auth_method("x", "X")])).build();
+    let mut ui = provider_ui(&[("x", "X")]).build();
 
     open_settings_row(&mut ui, "Provider Logins");
     ui.key(key(KeyCode::Enter));
@@ -209,11 +177,7 @@ fn esc_on_settings_elicitation_cancels_it_and_keeps_the_overlay_open() {
 
 #[test]
 fn oauth_url_prompt_is_shown_in_settings_overlay() {
-    let mut ui = TestUiBuilder::new().dimensions(80, 30).build();
-    ui.acp_event(mcp_notification(vec![oauth_server("linear", McpServerStatus::NeedsOAuth)]));
-    authenticate_selected_oauth_server(&mut ui);
-
-    ui.elicit(url_elicitation("linear", "https://linear.app/oauth", "aether-oauth"));
+    let (mut ui, _response_rx) = oauth_prompt(McpServerStatus::NeedsOAuth);
 
     ui.assert_viewport_contains("linear.app");
     ui.assert_viewport_contains("open browser");
@@ -222,11 +186,7 @@ fn oauth_url_prompt_is_shown_in_settings_overlay() {
 
 #[test]
 fn url_elicitation_enter_accepts_and_clears_settings_prompt() {
-    let mut ui = TestUiBuilder::new().dimensions(80, 30).build();
-    ui.acp_event(mcp_notification(vec![oauth_server("linear", McpServerStatus::Authenticating)]));
-    authenticate_selected_oauth_server(&mut ui);
-
-    let response_rx = ui.elicit(url_elicitation("linear", "https://linear.app/oauth", "aether-oauth"));
+    let (mut ui, response_rx) = oauth_prompt(McpServerStatus::Authenticating);
 
     ui.key(key(KeyCode::Enter));
 
@@ -241,14 +201,7 @@ fn url_elicitation_enter_accepts_and_clears_settings_prompt() {
 
 #[test]
 fn form_elicitation_is_answered_inside_the_settings_overlay() {
-    let mut ui = TestUiBuilder::new().dimensions(80, 30).build();
-    ui.run_command("/settings");
-
-    let response_rx = ui.elicit(form_elicitation(
-        "linear",
-        "Paste an API token",
-        ElicitationSchema::new().property("token", StringPropertySchema::new(), true),
-    ));
+    let (mut ui, response_rx) = token_prompt();
 
     ui.assert_viewport_contains("Paste an API token");
 
@@ -261,21 +214,19 @@ fn form_elicitation_is_answered_inside_the_settings_overlay() {
 }
 
 #[test]
-fn form_elicitation_inside_settings_owns_the_terminal_cursor() {
-    let mut ui = TestUiBuilder::new().dimensions(80, 30).build();
-    ui.run_command("/settings");
-    let schema = ElicitationSchema::new().property("token", StringPropertySchema::new(), true);
-    let _response_rx = ui.elicit(form_elicitation("linear", "Paste an API token", schema));
+fn form_elicitation_inside_settings_owns_the_terminal_cursor() -> Result<(), io::Error> {
+    let (mut ui, _response_rx) = token_prompt();
 
     ui.type_text("secret");
     ui.draw();
 
     let buffer = ui.backend().buffer();
-    let row = row_containing(buffer, "secret").expect("token field");
+    let row = row_containing(buffer, "secret").ok_or_else(|| io::Error::other("token field"))?;
     let text = row_text(buffer, row);
-    let column = text[..text.find("secret").unwrap()].width() + "secret".width();
+    let column = text[..text.find("secret").ok_or_else(|| io::Error::other("token field"))?].width() + "secret".width();
     assert!(ui.backend().cursor_visible(), "the token field owns the cursor");
-    assert_eq!(ui.backend().cursor_position(), Position::new(u16::try_from(column).unwrap(), row));
+    assert_eq!(ui.backend().cursor_position(), Position::new(u16::try_from(column).map_err(io::Error::other)?, row));
+    Ok(())
 }
 
 #[test]
@@ -296,9 +247,7 @@ fn server_status_updated_while_pane_open_refreshes() {
 
 #[test]
 fn provider_login_pane_lists_a_login_action_per_method() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.auth_methods(vec![auth_method("codex", "Codex"), auth_method("other", "Other")]))
-        .build();
+    let mut ui = provider_ui(&[("codex", "Codex"), ("other", "Other")]).build();
 
     open_settings_row(&mut ui, "Provider Logins");
 
@@ -321,7 +270,7 @@ fn esc_from_server_status_returns_to_menu() {
 
 #[test]
 fn esc_from_provider_login_returns_to_menu() {
-    let mut ui = TestUiBuilder::new().session(|session| session.auth_methods(vec![auth_method("x", "X")])).build();
+    let mut ui = provider_ui(&[("x", "X")]).build();
 
     open_settings_row(&mut ui, "Provider Logins");
     ui.key(key(KeyCode::Esc));
@@ -346,10 +295,7 @@ fn server_status_summary_updates_in_menu() {
 
 #[test]
 fn provider_login_summary_updates_in_menu_after_login() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.auth_methods(vec![auth_method("codex", "Codex")]))
-        .dimensions(80, 24)
-        .build();
+    let mut ui = provider_ui(&[("codex", "Codex")]).dimensions(80, 24).build();
     open_settings_row(&mut ui, "Provider Logins");
     ui.key(key(KeyCode::Enter));
 
@@ -359,63 +305,30 @@ fn provider_login_summary_updates_in_menu_after_login() {
     ui.assert_viewport_contains("Provider Logins: 1 logged in");
 }
 
-fn deferred_server_entry(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
-    McpServerStatusEntry::new(name, status).with_deferred_tools(true)
-}
-
-fn deferred_oauth_server(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
-    McpServerStatusEntry::new(name, status)
-        .with_deferred_tools(true)
-        .with_auth_capability(McpServerAuthCapability::OAuth)
-}
-
 #[test]
-fn server_status_pane_groups_model_visible_and_deferred_with_headers() {
-    let mut ui = TestUiBuilder::new().dimensions(40, 17).build();
-
-    ui.acp_event(mcp_notification(vec![
-        server_status_entry("github", McpServerStatus::Connected { tool_count: 5 }),
-        deferred_server_entry("math", McpServerStatus::Connected { tool_count: 3 }),
-        deferred_oauth_server("linear", McpServerStatus::NeedsOAuth),
-    ]));
-
-    open_settings_row(&mut ui, "MCP Servers");
-
-    ui.assert_viewport_contains("Model-visible");
-    ui.assert_viewport_contains("Deferred");
-    ui.assert_viewport_contains("github");
-    ui.assert_viewport_contains("math");
-    ui.assert_viewport_contains("linear");
-}
-
-#[test]
-fn server_status_pane_only_model_visible_renders_no_headers() {
-    let mut ui = TestUi::new();
-
-    ui.acp_event(mcp_notification(vec![
-        server_status_entry("github", McpServerStatus::Connected { tool_count: 5 }),
-        server_status_entry("slack", McpServerStatus::Failed { error: "err".to_string() }),
-    ]));
-
-    open_settings_row(&mut ui, "MCP Servers");
-
-    ui.assert_viewport_not_contains("Model-visible");
-    ui.assert_viewport_not_contains("Deferred");
-}
-
-#[test]
-fn server_status_pane_only_deferred_shows_deferred_header() {
-    let mut ui = TestUi::new();
-
-    ui.acp_event(mcp_notification(vec![
-        deferred_server_entry("math", McpServerStatus::Connected { tool_count: 3 }),
-        deferred_oauth_server("linear", McpServerStatus::NeedsOAuth),
-    ]));
-
-    open_settings_row(&mut ui, "MCP Servers");
-
-    ui.assert_viewport_not_contains("Model-visible");
-    ui.assert_viewport_contains("Deferred");
+fn server_status_pane_shows_headers_for_deferred_and_mixed_groups() {
+    let github = server_status_entry("github", McpServerStatus::Connected { tool_count: 5 });
+    let math = deferred_server_entry("math", McpServerStatus::Connected { tool_count: 3 });
+    let linear = deferred_oauth_server("linear", McpServerStatus::NeedsOAuth);
+    let slack = server_status_entry("slack", McpServerStatus::Failed { error: "err".into() });
+    for (servers, headers) in [
+        (vec![github.clone(), slack], &[][..]),
+        (vec![math.clone(), linear.clone()], &["Deferred"][..]),
+        (vec![github, math, linear], &["Model-visible", "Deferred"][..]),
+    ] {
+        let mut ui = TestUiBuilder::new().dimensions(40, 17).build();
+        ui.acp_event(mcp_notification(servers));
+        open_settings_row(&mut ui, "MCP Servers");
+        let text = ui.viewport_text();
+        for header in ["Model-visible", "Deferred"] {
+            assert_eq!(text.contains(header), headers.contains(&header), "{header}:\n{text}");
+        }
+        if headers.len() == 2 {
+            for name in ["github", "math", "linear"] {
+                ui.assert_viewport_contains(name);
+            }
+        }
+    }
 }
 
 #[test]
@@ -543,19 +456,19 @@ fn settings_esc_closes_overlay() {
 }
 
 #[test]
-fn settings_overlay_renders_borderless_chrome_over_only_the_modal_rectangle() {
+fn settings_overlay_renders_borderless_chrome_over_only_the_modal_rectangle() -> Result<(), &'static str> {
     let core = SessionCore::new(
         SessionCoreConfigBuilder::new().config_options(vec![select_option("model", "gpt-4o")]).build(),
     );
     let mut overlay = SettingsOverlay::new(core.session());
-    let area = ratatui::layout::Rect::new(0, 0, 40, 15);
+    let area = Rect::new(0, 0, 40, 15);
 
     let buffer = render_surface(Buffer::filled(area, Cell::new("X")), |buffer, cx| {
         overlay.render(area, buffer, cx, core.session())
     });
 
-    let modal = area.centered(ratatui::layout::Constraint::Percentage(80), ratatui::layout::Constraint::Percentage(80));
-    assert_eq!(buffer.cell((area.x, area.y)).unwrap().symbol(), "X");
+    let modal = area.centered(Constraint::Percentage(80), Constraint::Percentage(80));
+    assert_eq!(buffer.cell((area.x, area.y)).ok_or("modal cell")?.symbol(), "X");
     assert!(
         (modal.top()..modal.bottom()).all(|y| {
             (modal.left()..modal.right()).all(|x| buffer.cell((x, y)).is_some_and(|cell| cell.symbol() != "X"))
@@ -572,28 +485,25 @@ fn settings_overlay_renders_borderless_chrome_over_only_the_modal_rectangle() {
         "modal should not render an outer border:\n{}",
         buffer_text(&buffer)
     );
-    assert_eq!(buffer.cell((modal.right(), modal.y + 1)).unwrap().symbol(), "X");
-    let title_column = (modal.x..modal.right())
-        .find(|&x| buffer.cell((x, modal.y + 1)).is_some_and(|cell| cell.symbol() == "C"))
-        .expect("the modal title should be rendered");
-    assert_eq!(title_column, modal.x + 2);
-    let footer_column = (modal.x..modal.right())
-        .find(|&x| buffer.cell((x, modal.bottom() - 2)).is_some_and(|cell| cell.symbol() == "E"))
-        .expect("the modal footer should be rendered");
-    assert_eq!(footer_column, modal.x + 2);
+    assert_eq!(buffer.cell((modal.right(), modal.y + 1)).ok_or("modal cell")?.symbol(), "X");
+    for (row, initial) in [(modal.y + 1, "C"), (modal.bottom() - 2, "E")] {
+        let column =
+            (modal.x..modal.right()).find(|&x| buffer.cell((x, row)).is_some_and(|cell| cell.symbol() == initial));
+        assert_eq!(column, Some(modal.x + 2), "modal row {row}");
+    }
 
     let accent = Theme::default().accent;
     let highlighted_row = (modal.top()..modal.bottom())
         .find(|&y| buffer.cell((modal.x + 2, y)).is_some_and(|cell| cell.bg == accent))
-        .expect("the selected settings row should be highlighted");
-    assert_eq!(buffer.cell((modal.x, highlighted_row)).unwrap().bg, accent);
-    assert_eq!(buffer.cell((modal.x + 1, highlighted_row)).unwrap().bg, accent);
+        .ok_or("the selected settings row should be highlighted")?;
+    assert_eq!(buffer.cell((modal.x, highlighted_row)).ok_or("modal cell")?.bg, accent);
+    assert_eq!(buffer.cell((modal.x + 1, highlighted_row)).ok_or("modal cell")?.bg, accent);
+    Ok(())
 }
 
 #[test]
 fn settings_overlay_clears_conversation_content_behind_it() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
+    let mut ui = model_ui(select_option("model", "gpt-4o")).build();
     ui.submit("CHAT_CONTENT_MUST_NOT_SHOW_THROUGH_SETTINGS");
     ui.complete_prompt(acp::StopReason::EndTurn);
 
@@ -607,16 +517,7 @@ fn settings_overlay_clears_conversation_content_behind_it() {
 
 #[test]
 fn settings_selecting_option_emits_config_option() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| {
-            session.config_options(vec![select(
-                "model",
-                "Model",
-                "gpt-4o",
-                &[("gpt-4o", "GPT-4o"), ("claude", "Claude")],
-            )])
-        })
-        .build();
+    let mut ui = model_ui(select("model", "Model", "gpt-4o", &[("gpt-4o", "GPT-4o"), ("claude", "Claude")])).build();
 
     open_settings_row(&mut ui, "Model");
     ui.key(key(KeyCode::Down));
@@ -628,7 +529,7 @@ fn settings_selecting_option_emits_config_option() {
 #[test]
 fn settings_multi_select_opens_the_model_selector_and_commits_toggles() {
     let models = choices(&[("anthropic:opus", "Anthropic / Opus"), ("anthropic:sonnet", "Anthropic / Sonnet")]);
-    let mut ui = TestUiBuilder::new().session(|session| session.config_options(vec![model_picker("", models)])).build();
+    let mut ui = model_ui(model_picker("", models)).build();
 
     open_settings_row(&mut ui, "Model");
     ui.assert_viewport_contains("Model search");
@@ -640,14 +541,8 @@ fn settings_multi_select_opens_the_model_selector_and_commits_toggles() {
 
 #[test]
 fn model_selector_space_types_into_search_instead_of_toggling() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| {
-            session.config_options(vec![model_picker(
-                "",
-                choices(&[("anthropic:opus", "Opus"), ("anthropic:sonnet", "Sonnet")]),
-            )])
-        })
-        .build();
+    let mut ui =
+        model_ui(model_picker("", choices(&[("anthropic:opus", "Opus"), ("anthropic:sonnet", "Sonnet")]))).build();
     open_settings_row(&mut ui, "Model");
 
     ui.key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL));
@@ -665,10 +560,7 @@ fn model_selector_space_types_into_search_instead_of_toggling() {
 
 #[test]
 fn config_option_update_refreshes_settings_overlay() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
-
-    ui.run_command("/settings");
+    let mut ui = settings_with_model();
     assert!(ui.app().has_modal());
 
     ui.acp_event(config_update(vec![select_option("model", "sonnet"), select_option("mode", "code")]));
@@ -693,10 +585,7 @@ fn new_session_clears_settings_overlay() {
 
 #[test]
 fn settings_composer_capture_prevents_normal_input() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
-
-    ui.run_command("/settings");
+    let mut ui = settings_with_model();
     let composer_text_before = ui.app().composer().text().to_string();
 
     // Typing while settings overlay is open should not modify composer
@@ -708,10 +597,7 @@ fn settings_composer_capture_prevents_normal_input() {
 
 #[test]
 fn settings_theme_entry_is_injected_first() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
-
-    ui.run_command("/settings");
+    let mut ui = settings_with_model();
     assert!(ui.app().has_modal());
 
     ui.assert_viewport_contains("Theme:");
@@ -719,10 +605,7 @@ fn settings_theme_entry_is_injected_first() {
 
 #[test]
 fn settings_theme_picker_opens_and_shows_default() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
-
-    ui.run_command("/settings");
+    let mut ui = settings_with_model();
     ui.key(key(KeyCode::Enter));
 
     ui.assert_viewport_contains("Sage");
@@ -730,20 +613,18 @@ fn settings_theme_picker_opens_and_shows_default() {
 }
 
 #[test]
-fn settings_theme_selection_returns_to_menu() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
-
-    ui.run_command("/settings");
+fn settings_theme_selection_returns_to_menu_without_closing_overlay() {
+    let mut ui = settings_with_model();
     ui.key(key(KeyCode::Enter));
     ui.key(key(KeyCode::Enter));
 
+    assert!(ui.app().has_modal(), "Overlay must stay open after theme selection");
     ui.assert_viewport_contains("Theme: Sage");
 }
 
 #[test]
 fn settings_theme_empty_file_list_shows_only_default() {
-    let mut ui = TestUiBuilder::new().build();
+    let mut ui = TestUi::new();
 
     ui.run_command("/settings");
     ui.key(key(KeyCode::Enter));
@@ -770,7 +651,7 @@ fn listed_themes_appear_in_the_theme_picker() {
 
 #[test]
 fn settings_menu_has_a_single_theme_row_after_themes_load() {
-    let mut ui = TestUiBuilder::new().build();
+    let mut ui = TestUi::new();
     ui.run_command("/settings");
     ui.deliver_host_result(HostCommandResult::ThemesListed(vec!["dracula.json".to_string()]));
 
@@ -780,10 +661,8 @@ fn settings_menu_has_a_single_theme_row_after_themes_load() {
 
 #[test]
 fn invalid_startup_theme_is_visible_without_overwriting_the_selection() {
-    let settings = foxfire_tui::settings::UiSettings {
-        theme: foxfire_tui::settings::ThemeSettings::File { file: "../invalid.json".into() },
-        ..foxfire_tui::settings::UiSettings::default()
-    };
+    let settings =
+        UiSettings { theme: ThemeSettings::File { file: "../invalid.json".into() }, ..UiSettings::default() };
     let mut ui = TestUiBuilder::new().settings(settings).dimensions(120, 15).build();
     ui.assert_viewport_contains("Could not load selected theme");
     assert!(ui.applied_themes().is_empty(), "the unloadable selection must not be replaced and saved");
@@ -791,39 +670,34 @@ fn invalid_startup_theme_is_visible_without_overwriting_the_selection() {
 }
 
 #[test]
-fn failed_queued_theme_retains_the_last_successful_selection() {
-    let mut ui = TestUiBuilder::new().themes(&["first.json", "second.json"]).build();
-    ui.run_command("/settings");
-    select_theme(&mut ui, "first");
-    select_theme(&mut ui, "second");
+fn failed_queued_theme_retains_the_last_successful_selection() -> Result<(), ThemeLoadError> {
+    let mut ui = queued_theme_changes();
     let first = take_applied_theme(&mut ui);
-    let theme = Theme::from_review(clankerdiff_ratatui::theme::ReviewTheme::builtin("ayu-dark").unwrap());
+    let theme = Theme::from_review(ReviewTheme::builtin("ayu-dark")?);
     ui.deliver_host_result(HostCommandResult::ThemeApplied(Ok((Box::new(first), theme.clone()))));
     let second = take_applied_theme(&mut ui);
     assert_eq!(second.theme.selection_id(), "file:second.json");
     ui.deliver_host_result(HostCommandResult::ThemeApplied(Err(ThemeApplicationError::Load(ThemeLoadError::Io(
-        std::io::Error::new(std::io::ErrorKind::NotFound, "theme missing"),
+        io::Error::new(io::ErrorKind::NotFound, "theme missing"),
     )))));
     let text = overlay_text(&mut ui);
     assert!(text.contains("Theme: first"), "{text}");
     assert_eq!(ui.app().theme().review().revision(), theme.review().revision());
+    Ok(())
 }
 
 #[test]
 fn malformed_theme_file_selections_are_rejected_during_deserialization() {
     for file in ["../escape.json", "/absolute.json", "old.tmTheme", "", "nested/file.json"] {
         let value = serde_json::json!({ "source": "file", "file": file });
-        assert!(serde_json::from_value::<foxfire_tui::settings::ThemeSettings>(value).is_err(), "accepted {file:?}");
+        assert!(serde_json::from_value::<ThemeSettings>(value).is_err(), "accepted {file:?}");
     }
 }
 
 #[test]
 fn rapid_theme_changes_settle_on_the_newest_choice() {
-    let mut ui = TestUiBuilder::new().themes(&["first.json", "second.json"]).build();
-    ui.run_command("/settings");
+    let mut ui = queued_theme_changes();
 
-    select_theme(&mut ui, "first");
-    select_theme(&mut ui, "second");
     settle_theme_tasks_newest_first(&mut ui);
 
     let text = overlay_text(&mut ui);
@@ -835,10 +709,7 @@ fn rapid_theme_changes_settle_on_the_newest_choice() {
 
 #[test]
 fn theme_entry_preserved_after_config_option_update() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
-
-    ui.run_command("/settings");
+    let mut ui = settings_with_model();
     assert!(ui.app().has_modal());
 
     // ConfigOptionUpdate arrives — Theme entry must still be first
@@ -849,36 +720,18 @@ fn theme_entry_preserved_after_config_option_update() {
 }
 
 #[test]
-fn theme_selection_keeps_overlay_open_and_refreshes_display() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![select_option("model", "gpt-4o")])).build();
-
-    ui.run_command("/settings");
-    ui.key(key(KeyCode::Enter));
-    ui.key(key(KeyCode::Enter));
-
-    // Overlay must stay open
-    assert!(ui.app().has_modal(), "Overlay must stay open after theme selection");
-
-    ui.assert_viewport_contains("Theme: Sage");
-}
-
-#[test]
 fn model_selector_provider_heading_does_not_skip_rows() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| {
-            session.config_options(vec![model_picker(
-                "",
-                choices(&[
-                    ("openai:gpt-4o", "OpenAI / GPT-4o"),
-                    ("openai:gpt-3.5", "OpenAI / GPT-3.5"),
-                    ("anthropic:opus", "Anthropic / Opus"),
-                    ("anthropic:sonnet", "Anthropic / Sonnet"),
-                ]),
-            )])
-        })
-        .dimensions(40, 20)
-        .build();
+    let mut ui = model_ui(model_picker(
+        "",
+        choices(&[
+            ("openai:gpt-4o", "OpenAI / GPT-4o"),
+            ("openai:gpt-3.5", "OpenAI / GPT-3.5"),
+            ("anthropic:opus", "Anthropic / Opus"),
+            ("anthropic:sonnet", "Anthropic / Sonnet"),
+        ]),
+    ))
+    .dimensions(40, 20)
+    .build();
 
     open_settings_row(&mut ui, "Model");
 
@@ -905,8 +758,7 @@ fn model_selector_skips_disabled_models_and_scrolls_to_the_end() {
             if index == 5 { option.description("Unavailable: missing credentials") } else { option }
         })
         .collect();
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![model_picker("", options)])).build();
+    let mut ui = model_ui(model_picker("", options)).build();
 
     open_settings_row(&mut ui, "Model");
     for _ in 0..13 {
@@ -921,20 +773,17 @@ fn model_selector_skips_disabled_models_and_scrolls_to_the_end() {
 
 #[test]
 fn model_selector_focused_item_visible_with_provider_headings() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| {
-            session.config_options(vec![model_picker(
-                "",
-                choices(&[
-                    ("openai:gpt-4o", "OpenAI / GPT-4o"),
-                    ("anthropic:opus", "Anthropic / Opus"),
-                    ("anthropic:sonnet", "Anthropic / Sonnet"),
-                    ("google:gemini", "Google / Gemini"),
-                    ("google:palm", "Google / PaLM"),
-                ]),
-            )])
-        })
-        .build();
+    let mut ui = model_ui(model_picker(
+        "",
+        choices(&[
+            ("openai:gpt-4o", "OpenAI / GPT-4o"),
+            ("anthropic:opus", "Anthropic / Opus"),
+            ("anthropic:sonnet", "Anthropic / Sonnet"),
+            ("google:gemini", "Google / Gemini"),
+            ("google:palm", "Google / PaLM"),
+        ]),
+    ))
+    .build();
 
     open_settings_row(&mut ui, "Model");
 
@@ -944,79 +793,6 @@ fn model_selector_focused_item_visible_with_provider_headings() {
     }
 
     ui.assert_viewport_contains("PaLM");
-}
-
-/// Opens the settings overlay with `options` and returns what the menu draws.
-fn settings_menu_text(options: Vec<acp::SessionConfigOption>) -> String {
-    let mut ui = TestUiBuilder::new().session(|session| session.config_options(options)).build();
-    ui.run_command("/settings");
-    overlay_text(&mut ui)
-}
-
-fn assert_nothing_sent(ui: &mut TestUi, message: &str) {
-    assert!(ui.agent().config.try_recv().is_err(), "{message}: a setting changed");
-    assert!(ui.agent().mcp.try_recv().is_err(), "{message}: a server was authenticated");
-    assert!(ui.agent().login.try_recv().is_err(), "{message}: a provider was authenticated");
-    assert!(ui.applied_themes().is_empty(), "{message}: a theme was applied");
-}
-
-/// Opens the Theme picker (the first menu entry), filters it down to `name`, and
-/// confirms.
-fn select_theme(ui: &mut TestUi, name: &str) {
-    ui.key(key(KeyCode::Enter));
-    ui.type_text(name);
-    ui.key(key(KeyCode::Enter));
-}
-
-/// Runs the queued theme work, handing each batch of results back newest first —
-/// the order two saves racing on the runtime can finish in.
-fn settle_theme_tasks_newest_first(ui: &mut TestUi) {
-    loop {
-        let batch = ui.applied_themes();
-        if batch.is_empty() {
-            return;
-        }
-        for settings in batch.into_iter().rev() {
-            ui.deliver_host_result(HostCommandResult::ThemeApplied(Ok((Box::new(settings), Theme::default()))));
-        }
-    }
-}
-
-/// Draws the open overlay at a generous size and returns what it renders.
-fn overlay_text(ui: &mut TestUi) -> String {
-    ui.resize(80, 24);
-    ui.viewport_text()
-}
-
-fn model_selector_ui(option: acp::SessionConfigOption) -> TestUi {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![option])).dimensions(100, 40).build();
-    open_settings_row(&mut ui, "Model");
-    ui
-}
-
-fn capability_column_for(text: &str, model: &str) -> usize {
-    let line = text.lines().find(|line| line.contains(model)).expect("model row");
-    line[..line.find("img").expect("capability tag")].chars().count()
-}
-
-fn cell_fg(buffer: &Buffer, row: u16, needle: &str) -> Option<Color> {
-    row_cells(buffer, row).get(row_text(buffer, row).find(needle)?).map(|cell| cell.fg)
-}
-
-fn is_blank(line: &str) -> bool {
-    line.trim_matches(|c: char| c.is_whitespace() || "▲▼█│".contains(c)).is_empty()
-}
-
-fn assert_capability_columns_align(text: &str) {
-    let columns: Vec<usize> = text
-        .lines()
-        .filter(|line| line.contains("img"))
-        .map(|line| line[..line.find("img").expect("checked")].chars().count())
-        .collect();
-    assert!(columns.len() >= 2, "expected at least two tagged rows:\n{text}");
-    let column = columns[0];
-    assert!(columns.iter().all(|&found| found == column), "capability columns should line up across rows:\n{text}");
 }
 
 #[test]
@@ -1031,24 +807,15 @@ fn settings_menu_lists_each_option_with_its_current_value() {
 }
 
 #[test]
-fn settings_menu_hides_reasoning_effort() {
-    // Reasoning effort is edited from inside the model selector, not as its own row.
-    let text = settings_menu_text(vec![
-        model_select("gpt-4o", &[("gpt-4o", "GPT-4o")]),
-        thought_level_select("high", &[("low", "Low"), ("high", "High")]),
-    ]);
-
-    assert!(text.contains("Model"), "menu should still show model:\n{text}");
-    assert!(!text.contains("Reasoning"), "reasoning effort should not be its own row:\n{text}");
-}
-
-#[test]
-fn settings_menu_hides_options_with_no_values() {
-    let text =
-        settings_menu_text(vec![model_select("gpt-4o", &[("gpt-4o", "GPT-4o")]), select("empty", "Empty", "", &[])]);
-
-    assert!(text.contains("Model"), "menu should show model:\n{text}");
-    assert!(!text.contains("Empty"), "an option offering nothing to pick should be hidden:\n{text}");
+fn settings_menu_hides_reasoning_and_empty_options() {
+    for (option, hidden) in [
+        (thought_level_select("high", &[("low", "Low"), ("high", "High")]), "Reasoning"),
+        (select("empty", "Empty", "", &[]), "Empty"),
+    ] {
+        let text = settings_menu_text(vec![model_select("gpt-4o", &[("gpt-4o", "GPT-4o")]), option]);
+        assert!(text.contains("Model"), "menu should still show model:\n{text}");
+        assert!(!text.contains(hidden), "{hidden} should not be its own row:\n{text}");
+    }
 }
 
 #[test]
@@ -1066,13 +833,10 @@ fn settings_menu_derives_the_model_label_after_local_changes() {
     let option = model_picker("opus,sonnet", choices(&[("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")]));
     let core = SessionCore::new(SessionCoreConfigBuilder::new().config_options(vec![option]).build());
     let mut overlay = SettingsOverlay::new(core.session());
-    let area = ratatui::layout::Rect::new(0, 0, 80, 20);
+    let area = Rect::new(0, 0, 80, 20);
 
     for (value, label) in [("sonnet,haiku", "Sonnet, Haiku"), ("haiku", "Haiku")] {
-        overlay.apply_change(&foxfire_tui::settings::overlay::SettingsChange {
-            config_id: "model".into(),
-            new_value: value.into(),
-        });
+        overlay.apply_change(&SettingsChange { config_id: "model".into(), new_value: value.into() });
         let buffer = render_surface(Buffer::empty(area), |buffer, cx| overlay.render(area, buffer, cx, core.session()));
         let text = buffer_text(&buffer);
         assert!(text.contains(&format!("Model: {label}")), "{text}");
@@ -1082,8 +846,7 @@ fn settings_menu_derives_the_model_label_after_local_changes() {
 
 #[test]
 fn settings_menu_selection_wraps() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![model_select("a", &[("a", "A")])])).build();
+    let mut ui = model_ui(model_select("a", &[("a", "A")])).build();
     ui.run_command("/settings");
 
     // Rows run Theme, Model, MCP Servers. Up from the first wraps to the last,
@@ -1097,8 +860,7 @@ fn settings_menu_selection_wraps() {
 
 #[test]
 fn settings_overlay_renders_placeholder_when_the_terminal_is_tiny() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![model_select("a", &[("a", "A")])])).build();
+    let mut ui = model_ui(model_select("a", &[("a", "A")])).build();
     ui.run_command("/settings");
 
     ui.resize(5, 4);
@@ -1108,16 +870,13 @@ fn settings_overlay_renders_placeholder_when_the_terminal_is_tiny() {
 
 #[test]
 fn settings_picker_filters_by_typed_query() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| {
-            session.config_options(vec![select(
-                "model",
-                "Model",
-                "gpt-4o",
-                &[("gpt-4o", "GPT-4o"), ("claude", "Claude"), ("gemini", "Gemini")],
-            )])
-        })
-        .build();
+    let mut ui = model_ui(select(
+        "model",
+        "Model",
+        "gpt-4o",
+        &[("gpt-4o", "GPT-4o"), ("claude", "Claude"), ("gemini", "Gemini")],
+    ))
+    .build();
     open_settings_row(&mut ui, "Model");
 
     ui.type_text("clau");
@@ -1136,7 +895,7 @@ fn settings_picker_shows_unavailable_options_with_their_reason() {
         "gpt-4o",
         vec![acp::SessionConfigSelectOption::new("gpt-4o", "GPT-4o"), unavailable],
     );
-    let mut ui = TestUiBuilder::new().session(|session| session.config_options(vec![option])).build();
+    let mut ui = model_ui(option).build();
     open_settings_row(&mut ui, "Model");
 
     let text = overlay_text(&mut ui);
@@ -1150,10 +909,7 @@ fn settings_picker_shows_unavailable_options_with_their_reason() {
 
 #[test]
 fn settings_picker_esc_returns_to_the_menu_without_changing_anything() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![model_select("a", &[("a", "A"), ("b", "B")])]))
-        .build();
-    open_settings_row(&mut ui, "Model");
+    let mut ui = two_model_picker();
     ui.key(key(KeyCode::Down));
 
     ui.key(key(KeyCode::Esc));
@@ -1166,10 +922,7 @@ fn settings_picker_esc_returns_to_the_menu_without_changing_anything() {
 
 #[test]
 fn settings_picker_confirming_the_current_value_sends_nothing() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![model_select("a", &[("a", "A"), ("b", "B")])]))
-        .build();
-    open_settings_row(&mut ui, "Model");
+    let mut ui = two_model_picker();
 
     ui.key(key(KeyCode::Enter));
 
@@ -1178,10 +931,7 @@ fn settings_picker_confirming_the_current_value_sends_nothing() {
 
 #[test]
 fn settings_picker_confirm_updates_the_menu_immediately() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![model_select("a", &[("a", "A"), ("b", "B")])]))
-        .build();
-    open_settings_row(&mut ui, "Model");
+    let mut ui = two_model_picker();
     ui.key(key(KeyCode::Down));
     ui.key(key(KeyCode::Enter));
 
@@ -1217,19 +967,16 @@ fn model_selector_provider_headings_have_a_blank_row_above() {
     ];
     let mut ui = model_selector_ui(model_picker("", choices(&models)));
 
-    let text = overlay_text(&mut ui);
-    let lines: Vec<&str> = text.lines().collect();
-    let heading = lines.iter().position(|line| line.contains("OpenAI")).expect("OpenAI heading");
-    assert!(heading > 0 && is_blank(lines[heading - 1]), "the first heading needs space below the header:\n{text}");
-
-    ui.type_text("anthropic");
-    let text = overlay_text(&mut ui);
-    let lines: Vec<&str> = text.lines().collect();
-    let heading = lines.iter().position(|line| line.contains("Anthropic")).expect("Anthropic heading");
-    assert!(
-        heading > 0 && is_blank(lines[heading - 1]),
-        "a heading must not run into the previous group's models:\n{text}"
-    );
+    for (query, provider) in [("", "OpenAI"), ("anthropic", "Anthropic")] {
+        ui.type_text(query);
+        let text = overlay_text(&mut ui);
+        let lines: Vec<_> = text.lines().collect();
+        let heading = lines.iter().position(|line| line.contains(provider));
+        assert!(
+            heading.is_some_and(|index| index > 0 && is_blank(lines[index - 1])),
+            "expected space above {provider}:\n{text}"
+        );
+    }
 }
 
 #[test]
@@ -1258,7 +1005,7 @@ fn model_selector_has_no_column_title_row() {
 }
 
 #[test]
-fn model_selector_header_labels_are_dimmer_than_the_text_they_label() {
+fn model_selector_header_labels_are_dimmer_than_the_text_they_label() -> Result<(), &'static str> {
     let mut ui = model_selector_ui(model_picker("anthropic:opus", choices(&[("anthropic:opus", "Anthropic / Opus")])));
     ui.type_text("op");
     ui.resize(80, 24);
@@ -1266,13 +1013,12 @@ fn model_selector_header_labels_are_dimmer_than_the_text_they_label() {
 
     let buffer = ui.backend().buffer().clone();
     let theme = Theme::default();
-    let search = row_containing(&buffer, "Model search:").expect("the search row");
-    assert_eq!(cell_fg(&buffer, search, "Model search:"), Some(theme.text_secondary));
-    assert_eq!(cell_fg(&buffer, search, "op"), Some(theme.text_primary));
-
-    let selected = row_containing(&buffer, "Selected:").expect("the selected row");
-    assert_eq!(cell_fg(&buffer, selected, "Selected:"), Some(theme.text_secondary));
-    assert_eq!(cell_fg(&buffer, selected, "Opus"), Some(theme.text_primary));
+    for (label, value) in [("Model search:", "op"), ("Selected:", "Opus")] {
+        let row = row_containing(&buffer, label).ok_or(label)?;
+        assert_eq!(cell_fg(&buffer, row, label), Some(theme.text_secondary), "{label}");
+        assert_eq!(cell_fg(&buffer, row, value), Some(theme.text_primary), "{value}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -1298,22 +1044,17 @@ fn model_selector_uses_acp_groups_as_provider_headings() {
         ],
     ));
 
-    let text = ui.viewport_text();
-    let anthropic = text.find("Anthropic").expect("Anthropic heading");
-    let opus = text.find("Opus").expect("Opus model");
-    let sonnet = text.find("Sonnet").expect("Sonnet model");
-    let openai = text.find("OpenAI").expect("OpenAI heading");
-    assert!(anthropic < opus && opus < sonnet && sonnet < openai, "models should be grouped:\n{text}");
-
-    ui.type_text("openai");
-    let text = ui.viewport_text();
-    let openai = text.find("OpenAI").expect("filtered OpenAI heading");
-    let gpt = text.find("GPT").expect("filtered GPT model");
-    assert!(openai < gpt, "the provider heading should remain above filtered models:\n{text}");
+    for (query, labels) in [("", &["Anthropic", "Opus", "Sonnet", "OpenAI"][..]), ("openai", &["OpenAI", "GPT"][..])] {
+        ui.type_text(query);
+        let text = ui.viewport_text();
+        let positions: Vec<_> = labels.iter().filter_map(|label| text.find(label)).collect();
+        assert_eq!(positions.len(), labels.len(), "expected {labels:?}:\n{text}");
+        assert!(positions.is_sorted(), "expected {labels:?} in order:\n{text}");
+    }
 }
 
 #[test]
-fn model_selector_shows_reasoning_bar_on_the_focused_row() {
+fn model_selector_shows_reasoning_bar_on_the_focused_row() -> Result<(), &'static str> {
     let with_reasoning = model_choice(
         "anthropic:opus",
         "Anthropic / Opus",
@@ -1334,7 +1075,7 @@ fn model_selector_shows_reasoning_bar_on_the_focused_row() {
     let text = ui.viewport_text();
     assert!(text.contains("default [···]"), "the focused reasoning model should show the effort bar inline:\n{text}");
     assert_capability_columns_align(&text);
-    let capability_column = capability_column_for(&text, "Opus");
+    let capability_column = capability_column_for(&text, "Opus").ok_or("Opus image capability")?;
 
     ui.key(key(KeyCode::Tab));
     let text = ui.viewport_text();
@@ -1349,7 +1090,12 @@ fn model_selector_shows_reasoning_bar_on_the_focused_row() {
     ui.key(key(KeyCode::Down));
     let text = ui.viewport_text();
     assert!(!text.contains('■'), "a model without reasoning levels shows no bar:\n{text}");
-    assert_eq!(capability_column_for(&text, "Opus"), capability_column, "columns must not move with focus:\n{text}");
+    assert_eq!(
+        capability_column_for(&text, "Opus"),
+        Some(capability_column),
+        "columns must not move with focus:\n{text}"
+    );
+    Ok(())
 }
 
 #[test]
@@ -1417,9 +1163,7 @@ fn model_selector_does_not_commit_reasoning_when_only_focus_moves() {
 
 #[test]
 fn model_selector_toggling_twice_leaves_nothing_to_commit() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![model_picker("", choices(&[("anthropic:opus", "Opus")]))]))
-        .build();
+    let mut ui = model_ui(model_picker("", choices(&[("anthropic:opus", "Opus")]))).build();
     open_settings_row(&mut ui, "Model");
 
     ui.key(key(KeyCode::Enter));
@@ -1431,14 +1175,11 @@ fn model_selector_toggling_twice_leaves_nothing_to_commit() {
 
 #[test]
 fn model_selector_preselects_the_current_value() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| {
-            session.config_options(vec![model_picker(
-                "anthropic:opus,anthropic:sonnet",
-                choices(&[("anthropic:opus", "Opus"), ("anthropic:sonnet", "Sonnet")]),
-            )])
-        })
-        .build();
+    let mut ui = model_ui(model_picker(
+        "anthropic:opus,anthropic:sonnet",
+        choices(&[("anthropic:opus", "Opus"), ("anthropic:sonnet", "Sonnet")]),
+    ))
+    .build();
     open_settings_row(&mut ui, "Model");
 
     ui.key(key(KeyCode::Esc));
@@ -1448,14 +1189,11 @@ fn model_selector_preselects_the_current_value() {
 
 #[test]
 fn model_selector_toggles_only_what_the_query_left_visible() {
-    let mut ui = TestUiBuilder::new()
-        .session(|session| {
-            session.config_options(vec![model_picker(
-                "",
-                choices(&[("anthropic:opus", "Opus"), ("openai:gpt-4o", "GPT-4o"), ("google:gemini", "Gemini")]),
-            )])
-        })
-        .build();
+    let mut ui = model_ui(model_picker(
+        "",
+        choices(&[("anthropic:opus", "Opus"), ("openai:gpt-4o", "GPT-4o"), ("google:gemini", "Gemini")]),
+    ))
+    .build();
     open_settings_row(&mut ui, "Model");
 
     ui.type_text("gpt");
@@ -1467,8 +1205,7 @@ fn model_selector_toggles_only_what_the_query_left_visible() {
 
 #[test]
 fn config_option_update_keeps_every_option_and_the_theme_row() {
-    let mut ui =
-        TestUiBuilder::new().session(|session| session.config_options(vec![model_select("a", &[("a", "A")])])).build();
+    let mut ui = model_ui(model_select("a", &[("a", "A")])).build();
     ui.run_command("/settings");
 
     ui.acp_event(config_update(vec![
@@ -1527,7 +1264,7 @@ fn configured_picker_bindings_fire_on_chords() {
 
 #[test]
 fn command_picker_still_opens_on_a_typed_slash_with_text_present() {
-    let mut ui = TestUiBuilder::new().build();
+    let mut ui = TestUi::new();
 
     ui.type_text("see ");
     ui.key(key(KeyCode::Char('/')));
@@ -1540,4 +1277,152 @@ fn command_picker_still_opens_on_a_typed_slash_with_text_present() {
     ui.key(key(KeyCode::Char('/')));
     assert!(ui.app().composer().has_completion(), "a slash on an empty composer must open the command picker");
     assert_eq!(ui.app().composer().text(), "/");
+}
+
+fn server_status_entry(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
+    McpServerStatusEntry::new(name, status)
+}
+
+fn oauth_server(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
+    McpServerStatusEntry::new(name, status).with_auth_capability(McpServerAuthCapability::OAuth)
+}
+
+fn auth_method(id: &str, name: &str) -> acp::AuthMethod {
+    acp::AuthMethod::Agent(acp::AuthMethodAgent::new(id.to_string(), name))
+}
+
+fn signed_in(labels: &[&str]) -> acp::AuthStatusResponse {
+    let accounts = labels.iter().map(|label| acp::AuthAccount::new(*label)).collect();
+    acp::AuthStatusResponse::new(acp::AuthState::Authenticated).accounts(accounts)
+}
+
+/// Walks settings down to the MCP servers pane and authenticates the selected
+/// server: the flow that makes the agent hand back an OAuth URL.
+fn authenticate_selected_oauth_server(ui: &mut TestUi) {
+    open_settings_row(ui, "MCP Servers");
+    ui.key(key(KeyCode::Enter));
+}
+
+fn deferred_server_entry(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
+    McpServerStatusEntry::new(name, status).with_deferred_tools(true)
+}
+
+fn deferred_oauth_server(name: &str, status: McpServerStatus) -> McpServerStatusEntry {
+    McpServerStatusEntry::new(name, status)
+        .with_deferred_tools(true)
+        .with_auth_capability(McpServerAuthCapability::OAuth)
+}
+
+/// Opens the settings overlay with `options` and returns what the menu draws.
+fn settings_menu_text(options: Vec<acp::SessionConfigOption>) -> String {
+    let mut ui = TestUiBuilder::new().session(|session| session.config_options(options)).build();
+    ui.run_command("/settings");
+    overlay_text(&mut ui)
+}
+
+fn assert_nothing_sent(ui: &mut TestUi, message: &str) {
+    assert!(ui.agent().config.try_recv().is_err(), "{message}: a setting changed");
+    assert!(ui.agent().mcp.try_recv().is_err(), "{message}: a server was authenticated");
+    assert!(ui.agent().login.try_recv().is_err(), "{message}: a provider was authenticated");
+    assert!(ui.applied_themes().is_empty(), "{message}: a theme was applied");
+}
+
+/// Opens the Theme picker (the first menu entry), filters it down to `name`, and
+/// confirms.
+fn select_theme(ui: &mut TestUi, name: &str) {
+    ui.key(key(KeyCode::Enter));
+    ui.type_text(name);
+    ui.key(key(KeyCode::Enter));
+}
+
+/// Runs the queued theme work, handing each batch of results back newest first —
+/// the order two saves racing on the runtime can finish in.
+fn settle_theme_tasks_newest_first(ui: &mut TestUi) {
+    loop {
+        let batch = ui.applied_themes();
+        if batch.is_empty() {
+            return;
+        }
+        for settings in batch.into_iter().rev() {
+            ui.deliver_host_result(HostCommandResult::ThemeApplied(Ok((Box::new(settings), Theme::default()))));
+        }
+    }
+}
+
+/// Draws the open overlay at a generous size and returns what it renders.
+fn overlay_text(ui: &mut TestUi) -> String {
+    ui.resize(80, 24);
+    ui.viewport_text()
+}
+
+fn model_selector_ui(option: acp::SessionConfigOption) -> TestUi {
+    let mut ui = model_ui(option).dimensions(100, 40).build();
+    open_settings_row(&mut ui, "Model");
+    ui
+}
+
+fn capability_column_for(text: &str, model: &str) -> Option<usize> {
+    let line = text.lines().find(|line| line.contains(model))?;
+    Some(line.split_once("img")?.0.chars().count())
+}
+
+fn cell_fg(buffer: &Buffer, row: u16, needle: &str) -> Option<Color> {
+    row_cells(buffer, row).get(row_text(buffer, row).find(needle)?).map(|cell| cell.fg)
+}
+
+fn is_blank(line: &str) -> bool {
+    line.trim_matches(|c: char| c.is_whitespace() || "▲▼█│".contains(c)).is_empty()
+}
+
+fn assert_capability_columns_align(text: &str) {
+    let columns: Vec<usize> =
+        text.lines().filter_map(|line| line.split_once("img")).map(|(prefix, _)| prefix.chars().count()).collect();
+    assert!(columns.len() >= 2, "expected at least two tagged rows:\n{text}");
+    let column = columns[0];
+    assert!(columns.iter().all(|&found| found == column), "capability columns should line up across rows:\n{text}");
+}
+
+fn settings_with_model() -> TestUi {
+    let mut ui = model_ui(select_option("model", "gpt-4o")).build();
+    ui.run_command("/settings");
+    ui
+}
+
+fn two_model_picker() -> TestUi {
+    let mut ui = model_ui(model_select("a", &[("a", "A"), ("b", "B")])).build();
+    open_settings_row(&mut ui, "Model");
+    ui
+}
+
+fn model_ui(option: acp::SessionConfigOption) -> TestUiBuilder {
+    TestUiBuilder::new().session(|session| session.config_options(vec![option]))
+}
+
+fn provider_ui(methods: &[(&str, &str)]) -> TestUiBuilder {
+    TestUiBuilder::new()
+        .session(|session| session.auth_methods(methods.iter().map(|&(id, name)| auth_method(id, name)).collect()))
+}
+
+fn token_prompt() -> (TestUi, ElicitationReply) {
+    let mut ui = TestUiBuilder::new().dimensions(80, 30).build();
+    ui.run_command("/settings");
+    let schema = ElicitationSchema::new().property("token", StringPropertySchema::new(), true);
+    let reply = ui.elicit(form_elicitation("linear", "Paste an API token", schema));
+    (ui, reply)
+}
+
+fn oauth_prompt(status: McpServerStatus) -> (TestUi, ElicitationReply) {
+    let mut ui = TestUiBuilder::new().dimensions(80, 30).build();
+    ui.acp_event(mcp_notification(vec![oauth_server("linear", status)]));
+    authenticate_selected_oauth_server(&mut ui);
+    let reply = ui.elicit(url_elicitation("linear", "https://linear.app/oauth", "aether-oauth"));
+    (ui, reply)
+}
+
+fn queued_theme_changes() -> TestUi {
+    let mut ui = TestUiBuilder::new().themes(&["first.json", "second.json"]).build();
+    ui.run_command("/settings");
+    select_theme(&mut ui, "first");
+    select_theme(&mut ui, "second");
+    ui
 }
