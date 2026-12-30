@@ -35,7 +35,7 @@ fn a_dropped_agent_is_reconnected_without_a_click() {
 }
 
 #[test]
-fn a_prompt_the_agent_dropped_is_sent_again_under_the_same_key_once_reconnected() {
+fn reconnecting_does_not_replay_an_unanswered_prompt() {
     run_local(async {
         let mut scene = SceneBuilder::default().restored().build();
         scene.until(|thread| thread.status() == ThreadStatus::Idle).await;
@@ -43,10 +43,13 @@ fn a_prompt_the_agent_dropped_is_sent_again_under_the_same_key_once_reconnected(
         let (sent, _unanswered) = scene.held_prompt(0).await;
 
         scene.drop_agent();
-        let (retried, _) = scene.held_prompt(1).await;
+        scene.until(|thread| thread.status() == ThreadStatus::Reconnecting).await;
+        scene.until(|thread| thread.status() == ThreadStatus::Idle).await;
 
         assert!(sent.idempotency_key.is_some());
-        assert_eq!((retried.prompt, retried.idempotency_key), (sent.prompt, sent.idempotency_key));
+        assert_eq!(scene.resumed.borrow().len(), 2);
+        assert_eq!(scene.thread.with_core(|core| core.queued_prompts().len()), Some(0));
+        assert!(scene.requests.borrow_mut()[1].held::<PromptRequest>().try_recv().is_err());
     });
 }
 

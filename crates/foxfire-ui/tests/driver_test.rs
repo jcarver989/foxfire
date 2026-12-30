@@ -1,17 +1,65 @@
+#[cfg(not(target_arch = "wasm32"))]
+use agent_client_protocol::v2::schema::Implementation;
 use agent_client_protocol::v2::schema::SessionId;
 use foxfire_acp::client::AcpEvent;
+#[cfg(not(target_arch = "wasm32"))]
+use foxfire_acp::testing::texts;
 use foxfire_acp::testing::{Channel, FakeAgent, run_local};
+use foxfire_acp::websocket::Endpoint;
+use foxfire_blocks::{diff::Diff, workspace};
+use foxfire_core::command::{Command, CommandResult, GitReviewCommand, ReviewSource};
+#[cfg(not(target_arch = "wasm32"))]
+use foxfire_core::connection::Connection;
 use foxfire_core::session_core::Input;
+#[cfg(not(target_arch = "wasm32"))]
+use foxfire_core::session_core::SessionCore;
+use foxfire_core::testing::TestWorkspace;
+use foxfire_runtime::{Block, BlockId, Client, FrameTransport, Grants, RpcServer, RuntimeError};
 use foxfire_ui::backend::{ConnectFailure, SessionEvent, SessionLink};
+#[cfg(not(target_arch = "wasm32"))]
+use foxfire_ui::driver::drive_embedded;
 use foxfire_ui::driver::{OpenedSession, drive};
+use foxfire_ui::driver::{RuntimeLease, open_runtime};
 use rouge::reactive::{Runtime, set_tokio};
 use std::future::pending;
+use std::time::Duration;
+use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::oneshot::{self, error::RecvError};
+use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinError, JoinHandle, spawn_local};
+use tokio_tungstenite::accept_async;
 
 mod support;
 use support::open;
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_embedded_link_replays_its_initial_projection_before_opening_review() -> Result<(), TestError> {
+    driven(async {
+        let cwd = std::env::current_dir()?;
+        let (client, agent) = fake_agent(FakeAgent::new(SESSION).replay_message(SESSION, "before reconnect"));
+        let mut link = drive_embedded(async move {
+            let connection = Connection::connect_to(Implementation::new("foxfire-test", "1"), client).await?;
+            Ok(connection.open(Some(SESSION.into()), cwd).await?.into())
+        });
+        let SessionEvent::Connected(config, replay) = next(&mut link).await? else {
+            return Err(TestError::NotConnected);
+        };
+        assert_eq!(config.session_response.session_id, SessionId::new(SESSION));
+        assert!(matches!(replay.first(), Some(Input::Projection(_))));
+        let mut core = SessionCore::new(*config);
+        for input in replay {
+            core.on_input(input);
+        }
+        assert_eq!(texts(core.conversation()), ["before reconnect"]);
+        assert!(matches!(next(&mut link).await?, SessionEvent::OpenReview));
+        agent.abort();
+        while !matches!(next(&mut link).await?, SessionEvent::Input(Input::Event(AcpEvent::ConnectionClosed))) {}
+        assert!(link.events.recv().await.is_none());
+        Ok(())
+    })
+}
 
 #[test]
 fn a_session_is_handed_over_before_its_review_is_found() -> Result<(), TestError> {
@@ -84,14 +132,80 @@ fn dropping_a_link_abandons_a_session_that_is_still_opening() -> Result<(), Test
     })
 }
 
+#[test]
+fn reconnect_reuses_private_review_until_lease_expiry() -> Result<(), TestError> {
+    driven(async {
+        for grace in [Duration::from_secs(30), Duration::ZERO] {
+            let repo = TestWorkspace::new().git_init().file("a", "before\n");
+            repo.commit("initial");
+            repo.write("a", "after\n");
+            let host = workspace::builder(repo.root()).await?.build()?;
+            workspace::ensure(&host.client()).await?;
+            let server = RpcServer::new(&host, grace);
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let endpoint = Endpoint::new(format!("ws://{}/blocks/v1", listener.local_addr()?));
+            let lease = RuntimeLease::default();
+            let (disconnect, mut cuts) = mpsc::channel(1);
+            let serving = tokio::spawn(async move {
+                let (_authority, grants) = watch::channel(Grants::all());
+                while let Ok((stream, _)) = listener.accept().await {
+                    let Ok(socket) = accept_async(stream).await else { break };
+                    tokio::select! {
+                        _ = cuts.recv() => (),
+                        () = server.serve(FrameTransport::from_websocket(socket), "workspace".into(), grants.clone()) => (),
+                    }
+                }
+            });
+            let open = || drive(|_| open_runtime(endpoint.clone(), lease.clone()));
+            let mut link = open();
+            let original = review_id(&mut link, host.client()).await?;
+            for _ in 0..2 {
+                disconnect.send(()).await.map_err(|_| TestError::LinkEnded)?;
+                while link.events.recv().await.is_some() {}
+                link = open();
+                let current = review_id(&mut link, host.client()).await?;
+                assert_eq!(current == original, !grace.is_zero());
+            }
+            drop(link);
+            serving.abort();
+            host.shutdown().await?;
+        }
+        Ok(())
+    })
+}
+
+async fn review_id(link: &mut SessionLink, host: Client) -> Result<BlockId, TestError> {
+    connected(link).await?;
+    loop {
+        match next(link).await? {
+            SessionEvent::OpenReview => link
+                .commands
+                .send(Command::GitReview(GitReviewCommand::Open(ReviewSource::Unavailable(
+                    "no external review".into(),
+                ))))
+                .map_err(|_| TestError::LinkEnded)?,
+            SessionEvent::Input(Input::Result(CommandResult::GitReview(state))) if state.snapshot.is_some() => break,
+            _ => (),
+        }
+    }
+    let mut ids = host.list().await?.into_iter().filter(|block| block.kind == Diff::NAME);
+    let id = ids.next().ok_or(TestError::NotConnected)?.id;
+    assert!(ids.next().is_none());
+    Ok(id)
+}
+
 #[derive(Debug, thiserror::Error)]
 enum TestError {
+    #[error(transparent)]
+    Runtime(#[from] RuntimeError),
     #[error("the link ended early")]
     LinkEnded,
     #[error("expected a connected session")]
     NotConnected,
     #[error(transparent)]
     Agent(#[from] JoinError),
+    #[error(transparent)]
+    Workspace(#[from] std::io::Error),
 }
 
 const SESSION: &str = "live";

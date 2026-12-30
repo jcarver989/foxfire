@@ -129,15 +129,12 @@ impl Files {
             return;
         };
         match event {
-            DiffReviewEvent::SubmitReview(submission) => {
-                self.thread.update_core(|core| core.submit_review(None, &submission.formatted));
-            }
             DiffReviewEvent::Cancel => self.on_dismissed.call(),
             DiffReviewEvent::CopyFormattedReview(text) => {
                 self.window.copy_text(text);
                 self.on_copied.call();
             }
-            event => self.thread.update_core(|core| core.send_review_event(None, event)),
+            event => self.thread.send_review_event(event),
         }
     }
 

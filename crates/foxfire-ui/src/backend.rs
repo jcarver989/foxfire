@@ -158,8 +158,7 @@ impl From<ConnectionError> for ConnectFailure {
         let reason = match &error {
             ConnectionError::SignInRequired(methods) => return Self::AgentSignIn(methods.clone()),
             ConnectionError::Acp(AcpClientError::AgentCrashed(_)) => Self::Retryable,
-            ConnectionError::Acp(AcpClientError::InvalidAgentCommand(_) | AcpClientError::Protocol(_))
-            | ConnectionError::MissingRemoteContract => Self::Other,
+            ConnectionError::Acp(AcpClientError::InvalidAgentCommand(_) | AcpClientError::Protocol(_)) => Self::Other,
         };
         reason(error.to_string())
     }

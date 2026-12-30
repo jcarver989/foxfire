@@ -1,6 +1,7 @@
 use crate::backend::{ConnectFailure, Opening, SessionEvent, SessionLink};
 use agent_client_protocol::v2::schema::{AuthMethodId, SessionId};
 use clankerdiff_client::{ClientError, ClientState, LookupReply};
+use clankerdiff_core::DiffReviewEvent;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::content::{first_text, prompt_title};
 use foxfire_acp::conversation::ConversationContent;
@@ -188,6 +189,10 @@ impl Thread {
         self.with_connected_core(|core| core.git_review().cloned()).flatten()
     }
 
+    pub(crate) fn send_review_event(&self, event: DiffReviewEvent) {
+        self.update_core(|core| core.send_review_event(None, event));
+    }
+
     pub fn changed_files(&self) -> Option<usize> {
         self.with_connected_core(|core| {
             core.git_review().and_then(|review| review.snapshot.as_ref().map(|snapshot| snapshot.files.len()))
@@ -326,24 +331,17 @@ impl Thread {
         self.mutate(|state| match message {
             SessionEvent::Launched(_) => unreachable!(),
             SessionEvent::Connected(config, replay) => {
-                let session_id = config.session_response.session_id.clone();
-                let interrupted = state
-                    .core
-                    .as_mut()
-                    .filter(|lost| *lost.session_id() == session_id)
-                    .map_or_default(SessionCore::take_interrupted_prompts);
-                state.session_id = Some(session_id);
+                state.session_id = Some(config.session_response.session_id.clone());
                 let core = state.core.insert(SessionCore::new(*config));
                 for input in replay {
                     core.on_input(input);
                 }
-                core.retry_prompts(interrupted);
                 state.link = Link::Connected;
                 state.attempts = 0;
             }
             SessionEvent::OpenReview => {
                 if let Some(core) = state.core.as_mut() {
-                    core.open_git_review();
+                    core.ensure_git_review();
                 }
             }
             SessionEvent::ConnectFailed(failure) => state.link = Link::Failed(failure),
