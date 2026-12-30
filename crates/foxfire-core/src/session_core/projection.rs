@@ -84,12 +84,14 @@ impl SessionCore {
     }
 
     pub(super) fn apply_projection(&mut self, update: Projection) {
+        if !self.conversation.apply_patch(update.conversation) {
+            return;
+        }
         self.projected = true;
         if let Some(mut session) = update.session {
             session.set_workspace_status(self.session.workspace_status().clone());
             self.session = session;
         }
-        self.conversation.apply_patch(update.conversation);
         self.available_commands = update.commands;
         self.prompt_suggestions = update.suggestions;
         self.foreground = update.foreground;

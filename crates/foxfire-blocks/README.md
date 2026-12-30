@@ -56,8 +56,8 @@ from the rotating runtime credential. Pass it back when reconnecting to the same
 workspace. The driver reuses private review IDs only for the same session and
 creates new instances after expiry. Recover conversation state from history;
 never resend unanswered prompts or review submissions. Use `detach` only for
-handoff; `shutdown` explicitly closes the private pair. Remote views apply changed
-transcript slots directly and use the completed-turn counter for notifications,
+handoff; `shutdown` explicitly closes the private pair. Remote views apply ACP
+conversation patches and use the completed-turn counter for notifications,
 without inferring turn boundaries from replayed history.
 
 ## Hosting an agent
@@ -72,9 +72,18 @@ attachments to 32 per prompt, 1 MiB per text item and 5 MiB in total.
 Watch state for activity and unresolved questions, including child session requests.
 
 Use `agent::TranscriptSync::attach(&handle).await?` to subscribe before reading
-history. `changed().await?` applies contiguous edits or resnapshots after a gap or
-session switch. A manual history reader must pass the returned cursor unchanged;
-if another snapshot displaces the pinned revision, restart on `stale_cursor`.
+history. Read the replica with `sync.conversation()`. `sync.changed().await?`
+applies contiguous edits or takes a fresh snapshot after a gap or session switch.
+Both `HistoryPage` and `TranscriptDelta` carry `foxfire_acp::conversation::ConversationPatch`.
+Manual readers concatenate the pages' `patch.items` in order before constructing
+the conversation. Pass the returned cursor unchanged; restart on `stale_cursor`
+if another reader displaces the pinned revision.
+
+Shared patches include plans, usage and nested tool status, but omit raw tool
+inputs, outputs, tool content and private ACP metadata. Embedded files and media
+are represented by display text. These restrictions apply to typed block calls
+as well as RPC. Conversation IDs identify generations within the runtime, not
+credentials for access to artifacts.
 
 ## Resources and reviews
 

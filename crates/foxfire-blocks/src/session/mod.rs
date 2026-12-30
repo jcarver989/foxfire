@@ -65,20 +65,20 @@ enum Outcome {
 
 enum Updates {
     Shared {
-        conversation: Option<Box<Conversation>>,
+        conversation: Option<Box<AgentUpdates>>,
         view: Box<Presentation>,
     },
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
     Embedded(native::Embedded),
 }
 
-struct Conversation {
+struct AgentUpdates {
     state: Watch<AgentState>,
     transcript: TranscriptSync,
     listing: Option<u64>,
 }
 
-impl Conversation {
+impl AgentUpdates {
     async fn attach(
         client: &Client,
         id: Option<BlockId>,
@@ -86,13 +86,23 @@ impl Conversation {
         let handle = client.attach::<Agent>(id.ok_or(RuntimeError::NotFound)?).await?;
         let state = handle.watch().await?;
         let transcript = TranscriptSync::attach(&handle).await?;
-        Ok((handle, Box::new(Self { state, transcript, listing: None })))
+        let mut agent = Box::new(Self { state, transcript, listing: None });
+        while !agent.in_sync() {
+            agent.changed().await?;
+        }
+        Ok((handle, agent))
     }
 
-    async fn changed(&mut self) -> Result<(), String> {
+    fn in_sync(&self) -> bool {
+        let state = &self.state.current().state;
+        let conversation = self.transcript.conversation();
+        state.transcript == conversation.id() && state.revision == conversation.revision()
+    }
+
+    async fn changed(&mut self) -> Result<(), TranscriptSyncError> {
         tokio::select! {
-            result = self.state.changed() => result.map(|_| ()).map_err(|e| e.to_string()),
-            result = self.transcript.changed() => result.map_err(|e| e.to_string()),
+            result = self.state.changed() => { result?; Ok(()) },
+            result = self.transcript.changed() => result,
         }
     }
 }
@@ -113,8 +123,7 @@ impl BlockSession {
             None => workspace::ensure(&client).await?,
         };
         let status = workspace.watch().await?;
-        let (agent, mut conversation, agent_error) = match Conversation::attach(&client, shared("agent/default")).await
-        {
+        let (agent, conversation, agent_error) = match AgentUpdates::attach(&client, shared("agent/default")).await {
             Ok((handle, agent)) => (Some(handle), Some(agent), None),
             Err(TranscriptSyncError::Subscribe(
                 error @ (RuntimeError::UnsupportedVersion { .. }
@@ -126,8 +135,8 @@ impl BlockSession {
         let config =
             projection::config(conversation.as_ref().map(|a| &a.state.current().state), &status.current().state);
         let mut view = Presentation::new(config.clone());
-        let initial = match &mut conversation {
-            Some(a) => view.update(&a.state.current().state, &mut a.transcript),
+        let initial = match &conversation {
+            Some(a) => view.update(&a.state.current().state, a.transcript.conversation()),
             None => view.notice(
                 NoticeLevel::Error,
                 &format!("Agent unavailable: {}", agent_error.as_deref().unwrap_or_default()),
@@ -267,8 +276,8 @@ impl SessionDriver for BlockSession {
                         self.ready.extend(self.review.agent_failed().map(Input::Result));
                         match &mut self.updates {
                             Updates::Shared {view, conversation} => {
-                                *conversation = None;
-                                return view.unavailable(&error);
+                                let agent = conversation.take().expect("only an attached agent can fail");
+                                return view.unavailable(&error, agent.transcript.into_conversation());
                             }
                             #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
                             Updates::Embedded(_) => (),
@@ -307,10 +316,9 @@ impl Updates {
                         .collect();
                     return Ok(Some(Input::Result(CommandResult::SessionsListed(Ok(sessions)))));
                 }
-                agent.changed().await?;
-                let state = &agent.state.current().state;
-                if &state.transcript == agent.transcript.transcript() && state.revision == agent.transcript.revision() {
-                    return Ok(Some(view.update(state, &mut agent.transcript)));
+                agent.changed().await.map_err(|e| e.to_string())?;
+                if agent.in_sync() {
+                    return Ok(Some(view.update(&agent.state.current().state, agent.transcript.conversation())));
                 }
             },
         }

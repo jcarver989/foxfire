@@ -20,7 +20,6 @@ pub enum EmbeddedError {
     Runtime(#[from] RuntimeError),
 }
 
-/// A native renderer needs richer conversation items than the portable transcript summary.
 /// Keep at most one patch in flight, accumulating effects until the view catches up.
 pub(crate) struct Publisher {
     pub commands: mpsc::Receiver<Extension>,

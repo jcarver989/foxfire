@@ -5,11 +5,11 @@ use super::{
 };
 use agent_client_protocol::v2::schema::{
     ContentBlock, EmbeddedResourceResource, PromptRequest, RequestPermissionOutcome, RequestPermissionResponse,
-    StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification,
+    SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification, UsageUpdate,
 };
-use foxfire_acp::conversation::ConversationContent;
-use foxfire_acp::testing::{FakeAgentRequests, running_state, spawned, tool_call};
-use foxfire_blocks::agent::Activity;
+use foxfire_acp::conversation::{ConversationContent, ConversationItem, ToolStatus};
+use foxfire_acp::testing::{FakeAgentRequests, plan_notification, running_state, spawned, thought_chunk, tool_call};
+use foxfire_blocks::agent::{Activity, AgentExt, SettingValue};
 use foxfire_blocks::diff::Diff;
 use foxfire_blocks::session::BlockSession;
 use foxfire_blocks::workspace::{Workspace, WorkspaceConfig};
@@ -21,6 +21,54 @@ use foxfire_core::session_core::{Effect, Input, SessionCore, ViewAction};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::{Block, BlockId, BlockKey, Client, RuntimeError};
 use tokio::sync::oneshot;
+
+#[tokio::test]
+async fn local_notices_keep_their_slots_across_edits_and_clear_on_session_switch() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    let agent = fixture.start("work").await?;
+    fixture.requests.turns.update(thought_chunk("real", "hello"));
+    view.until(|core| core.conversation().items().len() == 2).await;
+    assert_eq!(view.core.conversation().activity(), Activity::Thinking);
+    let first = view.core.conversation().items()[1].id();
+    view.core.notify("local");
+    view.dispatch();
+    view.until(|core| core.conversation().items().len() == 3).await;
+    let before = view.core.conversation().revision();
+    fixture.requests.turns.update(thought_chunk("real", "!"));
+    fixture.requests.turns.reply("done");
+    view.until(|core| core.conversation().items().len() == 4).await;
+    assert_eq!(view.core.conversation().changed_indices(before), [1, 3]);
+    let before = view.core.conversation().revision();
+    fixture.requests.turns.end(StopReason::EndTurn);
+    view.until(|core| !core.is_agent_busy()).await;
+    let items = view.core.conversation().items();
+    assert_eq!(items[1].id(), first);
+    assert_eq!(items[1].protocol_id(), Some("real"));
+    assert_eq!(items[1].text().as_deref(), Some("hello!"));
+    assert_eq!(items[2].text().as_deref(), Some("local"));
+    assert_eq!(items[3].text().as_deref(), Some("done"));
+    assert!(items.iter().all(|item| !item.is_open()));
+    assert_eq!(view.core.conversation().changed_indices(before), [0, 1, 3]);
+    assert_eq!(agent.history(None, None).await?.patch.items.len(), 3);
+    view.core.take_effects();
+    let before = view.core.conversation().revision();
+    agent.configure("model".into(), SettingValue::Selection("fast".into())).await?;
+    loop {
+        view.next().await;
+        if view.core.take_effects().iter().any(|effect| matches!(effect, Effect::SessionSettingsChanged(_))) {
+            break;
+        }
+    }
+    assert_eq!(view.core.conversation().changed_indices(before).len(), 0);
+    assert_eq!(view.core.session().config_options().len(), 1);
+    let generation = view.core.conversation().id();
+    agent.new_session().await?;
+    view.until(|core| core.conversation().id() != generation).await;
+    assert_eq!(view.core.conversation().items(), []);
+    view.session.shutdown().await;
+    Ok(fixture.host.shutdown().await?)
+}
 
 #[tokio::test]
 async fn repeated_session_lists_arrive_on_the_existing_watch() -> TestResult {
@@ -67,8 +115,19 @@ async fn agent_failure_withdraws_open_questions_but_keeps_the_link() -> TestResu
     ) {
         fixture.requests.turns.update(notice.update);
     }
+    view.until(|core| {
+        core.conversation()
+            .items()
+            .iter()
+            .any(|item| matches!(item.content(), ConversationContent::Tool(tool) if !tool.sub_agents.is_empty()))
+    })
+    .await;
+    let before = view.core.conversation().revision();
     let _response = fixture.requests.turns.ask(permission("child"));
     view.until(|core| core.elicitation().is_some()).await;
+    assert_eq!(view.core.conversation().activity(), Activity::RequiresAction);
+    assert!(view.core.conversation().revision() > before);
+    assert_eq!(view.core.conversation().changed_indices(before).len(), 0);
     let tool = view
         .core
         .conversation()
@@ -87,6 +146,13 @@ async fn agent_failure_withdraws_open_questions_but_keeps_the_link() -> TestResu
     }
     assert!(view.core.elicitation().is_none());
     assert!(!view.core.is_agent_busy());
+    let items = view.core.conversation().items();
+    assert!(items.iter().all(|item| !item.is_open()));
+    let ConversationContent::Tool(tool) = items[1].content() else { return Err(TestError::Ended) };
+    assert_eq!(tool.id(), "task");
+    assert_eq!(tool.status, ToolStatus::Cancelled);
+    assert_eq!(tool.sub_agents[0].status(), Some(ToolStatus::Cancelled));
+    assert!(items.last().and_then(ConversationItem::text).is_some_and(|text| text.starts_with("Agent unavailable:")));
     view.session.shutdown().await;
     Ok(fixture.host.shutdown().await?)
 }
@@ -164,6 +230,25 @@ async fn workspace_only_restores_drafts_and_rebinds_only_its_own_review() -> Tes
     assert_ne!(document(&mut replacement, &fresh).await?, original);
     replacement.shutdown().await;
     fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn session_history_and_live_edits_retain_plan_and_usage() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let mut view = SessionView::open(&fixture.client, None).await?;
+    fixture.start("work").await?;
+    let usage = UsageUpdate::new().used(10_u64).size(100_u64);
+    fixture.requests.turns.update(SessionUpdate::UsageUpdate(usage.clone()));
+    fixture.requests.turns.update(plan_notification("root", "plan", vec![]).update);
+    fixture.requests.turns.reply("done");
+    view.until(|core| core.conversation().items().len() == 2).await;
+    let restored = SessionView::open(&fixture.client, None).await?;
+    for session in [view, restored] {
+        assert_eq!(session.core.conversation().context_usage(), Some(&usage));
+        assert!(session.core.conversation().plan().is_some());
+        session.session.shutdown().await;
+    }
+    Ok(fixture.host.shutdown().await?)
 }
 
 #[tokio::test]
