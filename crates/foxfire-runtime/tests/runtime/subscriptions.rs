@@ -12,38 +12,44 @@ use crate::reference::{Changed, Counter, Gate, Read, Rejection, Set};
 
 #[tokio::test]
 async fn watches_coalesce_while_events_preserve_repeated_assignments() -> TestResult {
-    let (fixture, source) = Fixture::builder().counter(5).await?;
-    let mut watch = source.watch().await?;
-    assert_eq!((watch.current().revision, watch.current().state), (0, 5));
-    source.call(Set::now(6)).await?;
-    let mut events = source.events::<Changed>().await?;
-    assert!(poll!(events.next()).is_pending());
-    source.call(Set::now(6)).await?;
-    source.call(Set::now(7)).await?;
-    let latest = watch.changed().await?;
-    assert_eq!((latest.revision, latest.state), (2, 7));
-    let repeated = next_event(&mut events).await?;
-    let changed = next_event(&mut events).await?;
-    assert_eq!(&repeated.source, source.id());
-    assert_eq!(repeated.origin, Some(fixture.client.id()));
-    assert_eq!((repeated.revision, repeated.data.value), (1, 6));
-    assert_eq!((changed.revision, changed.data.value), (2, 7));
-    assert!(changed.sequence > repeated.sequence);
-    assert!(poll!(Box::pin(watch.changed())).is_pending());
-    source.close().await?;
-    assert!(events.next().await.is_none());
-    assert!(watch.changed().await.is_err());
+    let fixture = Fixture::builder().build()?;
+    for client in fixture.clients().await? {
+        let source = client.create::<Counter>(5).await?;
+        let mut watch = source.watch().await?;
+        assert_eq!((watch.current().revision, watch.current().state), (0, 5));
+        source.call(Set::now(6)).await?;
+        let mut events = source.events::<Changed>().await?;
+        assert!(poll!(events.next()).is_pending());
+        source.call(Set::now(6)).await?;
+        source.call(Set::now(7)).await?;
+        let latest = watch.changed().await?;
+        assert_eq!((latest.revision, latest.state), (2, 7));
+        let repeated = next_event(&mut events).await?;
+        let changed = next_event(&mut events).await?;
+        assert_eq!(&repeated.source, source.id());
+        assert_eq!(repeated.origin, Some(client.id()));
+        assert_eq!((repeated.revision, repeated.data.value), (1, 6));
+        assert_eq!((changed.revision, changed.data.value), (2, 7));
+        assert!(changed.sequence > repeated.sequence);
+        assert!(poll!(Box::pin(watch.changed())).is_pending());
+        source.close().await?;
+        assert!(events.next().await.is_none());
+        assert!(watch.changed().await.is_err());
+    }
     fixture.shutdown().await
 }
 
 #[tokio::test]
 async fn concurrent_watch_installation_cannot_miss_a_commit() -> TestResult {
-    let (fixture, source) = Fixture::builder().counter(0).await?;
-    let (watch, write) = tokio::join!(source.watch(), source.call(Set::now(1)));
-    write?;
-    let mut watch = watch?;
-    let observed = if watch.current().revision == 0 { watch.changed().await? } else { watch.current() };
-    assert_eq!((observed.revision, observed.state), (1, 1));
+    let fixture = Fixture::builder().build()?;
+    for client in fixture.clients().await? {
+        let source = client.create::<Counter>(0).await?;
+        let (watch, write) = tokio::join!(source.watch(), source.call(Set::now(1)));
+        write?;
+        let mut watch = watch?;
+        let observed = if watch.current().revision == 0 { watch.changed().await? } else { watch.current() };
+        assert_eq!((observed.revision, observed.state), (1, 1));
+    }
     fixture.shutdown().await
 }
 
@@ -98,52 +104,59 @@ async fn lag_is_terminal_and_does_not_block_a_fast_subscriber() -> TestResult {
 
 #[tokio::test]
 async fn callbacks_can_reenter_and_continue_after_domain_errors() -> TestResult {
-    let (fixture, source) = Fixture::builder().counter(0).await?;
-    let other = fixture.client.create::<Counter>(0).await?;
-    let reader = source.clone();
-    let (tx, mut received) = mpsc::unbounded_channel();
-    let mut guard = fixture
-        .client
-        .on(&source, move |event: Event<Changed>| {
-            let reader = reader.clone();
-            let tx = tx.clone();
-            async move {
-                let current = reader.call(Read { gated: false }).await?;
-                let _ = tx.send((event.data.value, current));
-                if current == 1 {
-                    return Err(CallError::Domain(Rejection::Rejected));
+    let fixture = Fixture::builder().build()?;
+    for client in fixture.clients().await? {
+        let source = client.create::<Counter>(0).await?;
+        let other = client.create::<Counter>(0).await?;
+        let reader = source.clone();
+        let (tx, mut received) = mpsc::unbounded_channel();
+        let mut guard = client
+            .on(&source, move |event: Event<Changed>| {
+                let reader = reader.clone();
+                let tx = tx.clone();
+                async move {
+                    let current = reader.call(Read { gated: false }).await?;
+                    let _ = tx.send((event.data.value, current));
+                    if current == 1 {
+                        return Err(CallError::Domain(Rejection::Rejected));
+                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-        })
-        .await?;
-    let (sibling_guard, mut sibling) = record_values(&fixture.client, &source).await?;
-    other.call(Set::now(99)).await?;
-    for value in 1..=2 {
-        source.call(Set::now(value)).await?;
-        assert_eq!(received.recv().await, Some((value, value)));
-        assert_eq!(sibling.recv().await, Some(value));
+            })
+            .await?;
+        let (sibling_guard, mut sibling) = record_values(&client, &source).await?;
+        other.call(Set::now(99)).await?;
+        for value in 1..=2 {
+            source.call(Set::now(value)).await?;
+            assert_eq!(received.recv().await, Some((value, value)));
+            assert_eq!(sibling.recv().await, Some(value));
+        }
+        drop(sibling_guard);
+        assert_eq!(sibling.recv().await, None);
+        source.close().await?;
+        guard.finished().await?;
+        guard.cancel().await;
     }
-    drop(sibling_guard);
-    assert_eq!(sibling.recv().await, None);
-    source.close().await?;
-    guard.finished().await?;
-    guard.cancel().await;
     fixture.shutdown().await
 }
 
 #[tokio::test]
 async fn explicit_cancel_joins_the_callback_and_restores_capacity() -> TestResult {
-    let (fixture, source) = Fixture::builder().limits(|limits| limits.subscriptions = 1).counter(0).await?;
-    let (guard, mut received) = record_values(&fixture.client, &source).await?;
-    assert!(matches!(source.events::<Changed>().await, Err(RuntimeError::Busy | RuntimeError::LimitExceeded)));
-    source.call(Set::now(1)).await?;
-    assert_eq!(received.recv().await, Some(1));
-    guard.cancel().await;
-    assert!(received.is_closed());
-    let mut replacement = source.events::<Changed>().await?;
-    source.call(Set::now(2)).await?;
-    assert_eq!(next_event(&mut replacement).await?.data.value, 2);
+    let fixture = Fixture::builder().limits(|limits| limits.subscriptions = 1).build()?;
+    for client in fixture.clients().await? {
+        let source = client.create::<Counter>(0).await?;
+        let (guard, mut received) = record_values(&client, &source).await?;
+        assert!(matches!(source.events::<Changed>().await, Err(RuntimeError::Busy | RuntimeError::LimitExceeded)));
+        source.call(Set::now(1)).await?;
+        assert_eq!(received.recv().await, Some(1));
+        guard.cancel().await;
+        assert!(received.is_closed());
+        let mut replacement = source.events::<Changed>().await?;
+        source.call(Set::now(2)).await?;
+        assert_eq!(next_event(&mut replacement).await?.data.value, 2);
+        drop(replacement);
+        source.close().await?;
+    }
     fixture.shutdown().await
 }
 

@@ -4,12 +4,14 @@ mod lifecycle;
 mod subscriptions;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::reference::{Controls, Counter, Rejection};
 use foxfire_runtime::prelude::*;
 use futures::StreamExt;
 use thiserror::Error;
-use tokio::task::JoinError;
+use tokio::sync::watch;
+use tokio::task::{JoinError, JoinHandle};
 
 pub(crate) type TestResult<T = ()> = Result<T, TestError>;
 
@@ -19,18 +21,18 @@ pub(crate) struct FixtureBuilder {
 }
 
 pub(crate) struct Fixture {
-    runtime: Runtime,
-    client: Client,
-    controls: Arc<Controls>,
+    pub(crate) runtime: Runtime,
+    pub(crate) client: Client,
+    pub(crate) controls: Arc<Controls>,
 }
 
 impl FixtureBuilder {
-    fn limits(mut self, configure: impl FnOnce(&mut Limits)) -> Self {
+    pub(crate) fn limits(mut self, configure: impl FnOnce(&mut Limits)) -> Self {
         configure(&mut self.limits);
         self
     }
 
-    fn build(self) -> TestResult<Fixture> {
+    pub(crate) fn build(self) -> TestResult<Fixture> {
         let controls = Arc::new(Controls::default());
         let runtime = Runtime::builder().limits(self.limits).register(controls.definition()).build()?;
         let client = runtime.client();
@@ -49,10 +51,28 @@ impl Fixture {
         FixtureBuilder::default()
     }
 
+    async fn clients(&self) -> TestResult<[Client; 2]> {
+        let server = RpcServer::new(&self.runtime, Duration::ZERO);
+        let (peer, _) = link(&server, "parity", watch::channel(Grants::all()).1);
+        Ok([self.client.clone(), Remote::connect_once(peer).await?.client()])
+    }
+
     pub(crate) async fn shutdown(self) -> TestResult {
         self.runtime.shutdown().await?;
         Ok(())
     }
+}
+
+pub(crate) fn link(
+    server: &RpcServer,
+    principal: &str,
+    grants: watch::Receiver<Grants>,
+) -> (FrameTransport, JoinHandle<()>) {
+    let (peer, transport) = FrameTransport::pair();
+    let server = server.clone();
+    let principal = principal.to_owned();
+    let task = tokio::spawn(async move { server.serve(transport, principal, grants).await });
+    (peer, task)
 }
 
 async fn next_event<T: EventType>(events: &mut Events<T>) -> TestResult<Event<T>> {
@@ -61,6 +81,12 @@ async fn next_event<T: EventType>(events: &mut Events<T>) -> TestResult<Event<T>
 
 #[derive(Debug, Error)]
 pub(crate) enum TestError {
+    #[error(transparent)]
+    Rpc(#[from] RpcError),
+    #[error(transparent)]
+    Transport(#[from] TransportError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
     #[error(transparent)]

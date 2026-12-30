@@ -9,13 +9,14 @@ use crate::reference::{Counter, Read};
 #[tokio::test]
 async fn live_catalog_matches_the_portable_definition_and_attachment_checks_identity() -> TestResult {
     let (fixture, counter) = Fixture::builder().counter(1).await?;
-    let client = &fixture.client;
-    assert_eq!(client.describe().await?.blocks, [Counter::descriptor()]);
-    assert!(matches!(client.attach::<OtherContract<1>>(*counter.id()).await, Err(RuntimeError::WrongType)));
-    assert!(matches!(
-        client.attach::<OtherContract<2>>(*counter.id()).await,
-        Err(RuntimeError::UnsupportedVersion { expected: 1, actual: 2 })
-    ));
+    for client in fixture.clients().await? {
+        assert_eq!(client.describe().await?.blocks, [Counter::descriptor()]);
+        assert!(matches!(client.attach::<OtherContract<1>>(*counter.id()).await, Err(RuntimeError::WrongType)));
+        assert!(matches!(
+            client.attach::<OtherContract<2>>(*counter.id()).await,
+            Err(RuntimeError::UnsupportedVersion { expected: 1, actual: 2 })
+        ));
+    }
     fixture.shutdown().await
 }
 
@@ -35,8 +36,8 @@ async fn session_capacity_is_shared_by_clones_and_released_on_final_drop() -> Te
 #[tokio::test]
 async fn equivalent_ensures_share_a_starting_factory_without_blocking_the_registry() -> TestResult {
     let Fixture { runtime, client: owner, controls } = Fixture::builder().build()?;
-    controls.hold_factory.store(true, Ordering::Relaxed);
     let observer = runtime.client();
+    controls.hold_factory.store(true, Ordering::Relaxed);
     let key = BlockKey::parse("counters/shared")?;
     let first = owner.ensure::<Counter>(key.clone(), 1);
     let concurrent = async {
