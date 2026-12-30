@@ -4,9 +4,9 @@ pub use client::*;
 mod server;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use server::*;
-#[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
+#[cfg(feature = "websocket")]
 mod websocket;
-#[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
+#[cfg(feature = "websocket")]
 pub use websocket::*;
 
 #[cfg(not(target_arch = "wasm32"))]

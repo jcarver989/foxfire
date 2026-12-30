@@ -77,10 +77,9 @@ or `remote.request()` and `remote.subscribe()` for catalog-driven tools.
 
 ```rust,no_run
 # #[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
-# async fn example() -> Result<(), foxfire_runtime::RpcError> {
-use foxfire_runtime::{Remote, RpcError, connect_websocket};
-let link = connect_websocket("ws://127.0.0.1:7777/blocks/v1")
-    .await.map_err(|_| RpcError::unavailable())?;
+# async fn example() -> Result<(), Box<dyn std::error::Error>> {
+use foxfire_runtime::{Remote, connect_websocket};
+let link = connect_websocket("ws://127.0.0.1:7777/blocks/v1").await?;
 let remote = Remote::connect(link, None).await?;
 let catalog = remote.client().describe().await?;
 # Ok(())
@@ -88,8 +87,9 @@ let catalog = remote.client().describe().await?;
 ```
 
 `connect_websocket` also accepts a prepared WebSocket handshake request for
-proxy-specific headers or subprotocols. Browser clients can offer protocols
-through the standard `WebSocket` constructor. The proxy handles negotiation.
+proxy-specific headers or subprotocols. In a browser it takes the URL and the
+subprotocols to offer instead, because browsers cannot set headers. The proxy
+handles negotiation.
 
 An embedding host creates one `RpcServer::new(&runtime, grace)` and shares it
 across connections. Authenticate **before** calling `serve`, supply a stable

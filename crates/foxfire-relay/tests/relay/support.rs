@@ -1,5 +1,5 @@
 use foxfire_relay::BlocksError;
-use foxfire_runtime::{RpcError, RuntimeError, TransportError};
+use foxfire_runtime::{RpcError, RuntimeError, TransportError, WebSocketError};
 use std::io;
 
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +16,8 @@ pub(crate) enum TestError {
     Blocks(#[from] BlocksError),
     #[error(transparent)]
     Transport(#[from] TransportError),
+    #[error(transparent)]
+    Connect(#[from] WebSocketError),
     #[error(transparent)]
     Rpc(#[from] RpcError),
     #[error("the connection or recorder closed")]

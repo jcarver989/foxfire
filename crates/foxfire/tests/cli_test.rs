@@ -22,9 +22,9 @@ fn runtime_commands_require_an_endpoint_and_prefer_flags_over_environment() -> i
         assert_failure(&output, "--runtime URL or FOXFIRE_RUNTIME");
     }
     let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").args(["block", "list"]).output()?;
-    assert_failure(&output, "block transport failed");
+    assert_failure(&output, "invalid runtime WebSocket URL");
     let output = foxfire().env("FOXFIRE_RUNTIME", "").args(["api", "list", "--runtime", "not-a-url"]).output()?;
-    assert_failure(&output, "block transport failed");
+    assert_failure(&output, "invalid runtime WebSocket URL");
     Ok(())
 }
 
@@ -33,9 +33,9 @@ fn attach_requires_a_runtime_and_never_falls_back_to_an_agent() -> io::Result<()
     let output = foxfire().args(["--agent", "missing-agent", "attach"]).output()?;
     assert_failure(&output, "--runtime URL or FOXFIRE_RUNTIME");
     let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").arg("attach").output()?;
-    assert_failure(&output, "block transport failed");
+    assert_failure(&output, "invalid runtime WebSocket URL");
     let output = foxfire().env("FOXFIRE_RUNTIME", "").args(["attach", "--runtime", "not-a-url"]).output()?;
-    assert_failure(&output, "block transport failed");
+    assert_failure(&output, "invalid runtime WebSocket URL");
     Ok(())
 }
 

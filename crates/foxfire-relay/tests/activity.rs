@@ -6,7 +6,7 @@ use agent_client_protocol::{
 use foxfire_acp::testing::{FakeAgent, Question};
 use foxfire_blocks::agent::{Agent, AgentError, AgentExt, Answer};
 use foxfire_runtime::{
-    BlockKey, CallError, Lifetime, Remote, RpcError, RuntimeError, TransportError, connect_websocket,
+    BlockKey, CallError, Lifetime, Remote, RpcError, RuntimeError, TransportError, WebSocketError, connect_websocket,
 };
 use libtest_mimic::{Arguments, Trial};
 use serde_json::{Value, json};
@@ -128,6 +128,8 @@ enum TestError {
     Runtime(#[from] RuntimeError),
     #[error(transparent)]
     Transport(#[from] TransportError),
+    #[error(transparent)]
+    Connect(#[from] WebSocketError),
     #[error(transparent)]
     Rpc(#[from] RpcError),
     #[error(transparent)]

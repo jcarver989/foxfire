@@ -19,7 +19,7 @@ authoring = ["dep:foxfire-runtime-macros"]
 testing = ["host"]
 client = ["foxfire-runtime-macros?/client", "dep:futures", "dep:tracing", "dep:tokio", "dep:tokio-util", "dep:wasm-bindgen-futures"]
 host = ["foxfire-runtime-macros?/host", "client", "dep:uuid", "tokio-util/join-map", "tokio/time", "dep:tokio-stream"]
-websocket = ["client", "dep:tokio-tungstenite"]
+websocket = ["client", "dep:tokio-tungstenite", "dep:gloo-net"]
 
 [dependencies]
 foxfire-runtime-macros = { workspace = true, optional = true }
@@ -47,5 +47,6 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "test-util"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+gloo-net = { version = "0.8", default-features = false, features = ["json", "websocket"], optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
 tokio = { workspace = true, optional = true, features = ["macros"] }

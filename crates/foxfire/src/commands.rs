@@ -1,6 +1,7 @@
 use clap::{Args, Subcommand};
 use foxfire_runtime::{
-    BlockId, BlockKey, Catalog, Lifetime, Remote, RpcError, RpcRequest, TransportError, connect_websocket,
+    BlockId, BlockKey, Catalog, Lifetime, Remote, RpcError, RpcRequest, TransportError, WebSocketError,
+    connect_websocket,
 };
 use serde_json::Value;
 use std::io::{self, Write};
@@ -83,6 +84,8 @@ pub(super) enum Error {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Transport(#[from] TransportError),
+    #[error(transparent)]
+    Connect(#[from] WebSocketError),
     #[error("{0}: {data}", data = .0.data)]
     Rpc(#[from] RpcError),
 }
