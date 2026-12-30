@@ -1,6 +1,6 @@
 [package]
 name = "foxfire"
-version = "0.1.15"
+version = "0.1.16"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -22,5 +22,15 @@ workspace = true
 [dependencies]
 clankerdiff-lspd = { workspace = true, features = ["daemon"] }
 clap = { workspace = true }
+foxfire-runtime = { workspace = true, features = ["websocket"] }
 foxfire-tui = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+
+[dev-dependencies]
+foxfire-blocks.workspace = true
+futures.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "process"] }
+tokio-tungstenite.workspace = true

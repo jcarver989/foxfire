@@ -2910,12 +2910,19 @@ dependencies = [
 
 [[package]]
 name = "foxfire"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "clankerdiff-lspd",
  "clap",
+ "foxfire-blocks",
+ "foxfire-runtime",
  "foxfire-tui",
+ "futures",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite 0.30.0",
 ]
 
 [[package]]
@@ -2969,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-blocks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cap-std",
  "clankerdiff-core",
@@ -3079,7 +3086,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-relay"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "agent-client-protocol",
  "chrono",
@@ -3091,7 +3098,9 @@ dependencies = [
  "clap",
  "foxfire-acp",
  "foxfire-artifacts",
+ "foxfire-blocks",
  "foxfire-core",
+ "foxfire-runtime",
  "futures",
  "serde",
  "serde_json",
@@ -3117,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "foxfire-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "derive_more",
  "foxfire-runtime-macros",
@@ -3128,6 +3137,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
+ "tokio-tungstenite 0.30.0",
  "tokio-util",
  "tracing",
  "uuid",
@@ -8115,6 +8126,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
+ "tokio",
+]
+
+[[package]]
+name = "tokio-stream"
+version = "0.1.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a3d06f0b082ba57c26b79407372e57cf2a1e28124f78e9479fe80322cf53420b"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
  "tokio",
 ]
 
