@@ -266,6 +266,9 @@ fn load_or_create(file: &SettingsFile) -> UiSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use StatusLineSegmentConfig::{Agent, Cwd, GitRef, Model, Text};
+    use serde_json::json;
+
     #[test]
     fn launcher_defaults_fill_only_missing_status_line_fields() {
         let settings = UiSettings {
@@ -282,182 +285,83 @@ mod tests {
             right: Some(vec![StatusLineSegmentConfig::Agent]),
         };
 
-        let status_line = settings.with_default_status_line(defaults).status_line.unwrap();
-
-        assert_eq!(status_line.separator.as_deref(), Some(" | "));
-        assert_eq!(status_line.left, Some(vec![StatusLineSegmentConfig::GitRef]));
-        assert_eq!(status_line.right, Some(Vec::new()));
-    }
-
-    #[test]
-    fn status_line_segments_support_tagged_objects() {
-        let settings: UiSettings = serde_json::from_str(
-            r#"{
-                "statusLine": {
-                    "left": [{"type": "cwd"}, {"type": "gitRef"}],
-                    "right": [{"type": "agent"}, {"type": "model", "maxWidth": 32}]
-                }
-            }"#,
-        )
-        .unwrap();
-
-        let status_line = settings.status_line.unwrap();
         assert_eq!(
-            status_line.left,
-            Some(vec![StatusLineSegmentConfig::Cwd { max_width: None }, StatusLineSegmentConfig::GitRef])
-        );
-        assert_eq!(
-            status_line.right,
-            Some(vec![StatusLineSegmentConfig::Agent, StatusLineSegmentConfig::Model { max_width: Some(32) }])
+            settings.with_default_status_line(defaults).status_line,
+            Some(StatusLineSettings {
+                separator: Some(" | ".into()),
+                left: Some(vec![GitRef]),
+                right: Some(Vec::new()),
+            })
         );
     }
 
     #[test]
-    fn shorthand_segment_names_are_read_as_optionless_segments() {
-        let settings: UiSettings = serde_json::from_str(
-            r#"{
-                "statusLine": {
-                    "left": ["cwd", "gitRef"],
-                    "right": ["agent", {"type": "model", "maxWidth": 32}]
-                }
-            }"#,
-        )
-        .unwrap();
-
-        let status_line = settings.status_line.unwrap();
-        assert_eq!(
-            status_line.left,
-            Some(vec![StatusLineSegmentConfig::Cwd { max_width: None }, StatusLineSegmentConfig::GitRef])
-        );
-        assert_eq!(
-            status_line.right,
-            Some(vec![StatusLineSegmentConfig::Agent, StatusLineSegmentConfig::Model { max_width: Some(32) }])
-        );
-    }
-
-    /// A settings file serde rejects is discarded whole, taking every unrelated
-    /// setting with it, so the shorthand must not cost the reader its theme.
-    #[test]
-    fn a_shorthand_status_line_does_not_discard_the_rest_of_the_file() {
-        let settings: UiSettings = serde_json::from_str(
-            r#"{
+    fn tagged_and_shorthand_segments_preserve_other_settings() -> serde_json::Result<()> {
+        let tagged = json!({
+            "left": [{"type": "cwd"}, {"type": "gitRef"}],
+            "right": [{"type": "agent"}, {"type": "model", "maxWidth": 32}]
+        });
+        let mixed = json!({"left": ["cwd", "gitRef"], "right": ["agent", {"type": "model", "maxWidth": 32}]});
+        let expected = StatusLineSettings {
+            left: Some(vec![Cwd { max_width: None }, GitRef]),
+            right: Some(vec![Agent, Model { max_width: Some(32) }]),
+            ..Default::default()
+        };
+        for status_line in [&tagged, &mixed] {
+            let settings: UiSettings = serde_json::from_value(json!({
                 "contentPadding": 4,
                 "theme": {"source": "file", "file": "nord.json"},
-                "statusLine": {"left": ["cwd"]}
-            }"#,
-        )
-        .unwrap();
-
-        assert_eq!(settings.content_padding, Some(4));
-        assert_eq!(settings.theme, ThemeSettings::File { file: "nord.json".into() });
+                "statusLine": status_line
+            }))?;
+            assert_eq!(settings.content_padding, Some(4));
+            assert_eq!(settings.theme, ThemeSettings::File { file: "nord.json".into() });
+            assert_eq!(settings.status_line.as_ref(), Some(&expected), "{status_line}");
+            assert_eq!(serde_json::to_value(settings.status_line)?, tagged);
+        }
+        Ok(())
     }
 
     #[test]
-    fn segments_always_serialize_as_objects() {
-        let settings = StatusLineSettings {
-            separator: None,
-            left: Some(vec![StatusLineSegmentConfig::Cwd { max_width: None }, StatusLineSegmentConfig::GitRef]),
-            right: None,
-        };
-
-        assert_eq!(
-            serde_json::to_value(&settings).unwrap(),
-            serde_json::json!({"left": [{"type": "cwd"}, {"type": "gitRef"}]})
-        );
+    fn status_line_preserves_segment_options_and_omits_missing_fields() -> serde_json::Result<()> {
+        for (wire, expected) in [
+            (
+                json!({"left": [{"type": "cwd"}, {"type": "gitRef"}]}),
+                StatusLineSettings { left: Some(vec![Cwd { max_width: None }, GitRef]), ..Default::default() },
+            ),
+            (
+                json!({"right": [{"type": "cwd", "maxWidth": 30}]}),
+                StatusLineSettings { right: Some(vec![Cwd { max_width: Some(30) }]), ..Default::default() },
+            ),
+            (
+                json!({"left": [{"type": "text", "value": "hello", "style": "warning"}]}),
+                StatusLineSettings {
+                    left: Some(vec![Text { value: "hello".into(), style: Some(StatusLineStyle::Warning) }]),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let settings: UiSettings = serde_json::from_value(json!({"statusLine": wire}))?;
+            assert_eq!(settings.status_line, Some(expected), "{wire}");
+            assert_eq!(serde_json::to_value(settings.status_line)?, wire);
+        }
+        Ok(())
     }
 
     #[test]
-    fn text_segment_with_style_deserializes() {
-        let settings: UiSettings = serde_json::from_str(
-            r#"{
-                "statusLine": {
-                    "left": [{"type": "text", "value": "hello", "style": "warning"}]
-                }
-            }"#,
-        )
-        .unwrap();
-
-        let status_line = settings.status_line.unwrap();
-        assert_eq!(
-            status_line.left,
-            Some(vec![StatusLineSegmentConfig::Text {
-                value: "hello".to_string(),
-                style: Some(StatusLineStyle::Warning)
-            }])
-        );
-    }
-
-    #[test]
-    fn status_line_settings_present_are_no_longer_ignored() {
-        let settings: UiSettings = serde_json::from_str(
-            r#"{"contentPadding":4,"theme":{"source":"file","file":"nord.json"},"statusLine":{"left":[{"type":"cwd"}],"right":[{"type":"agent"}]}}"#,
-        )
-        .unwrap();
-
-        assert_eq!(settings.content_padding, Some(4));
-        assert_eq!(settings.theme, ThemeSettings::File { file: "nord.json".into() });
-        assert!(settings.status_line.is_some());
-        let sl = settings.status_line.unwrap();
-        assert_eq!(sl.left, Some(vec![StatusLineSegmentConfig::Cwd { max_width: None }]));
-        assert_eq!(sl.right, Some(vec![StatusLineSegmentConfig::Agent]));
-    }
-
-    #[test]
-    fn cwd_max_width_deserializes() {
-        let settings: UiSettings = serde_json::from_str(
-            r#"{
-                "statusLine": {
-                    "right": [{"type": "cwd", "maxWidth": 30}]
-                }
-            }"#,
-        )
-        .unwrap();
-
-        let sl = settings.status_line.unwrap();
-        assert_eq!(sl.right, Some(vec![StatusLineSegmentConfig::Cwd { max_width: Some(30) }]));
-    }
-
-    #[test]
-    fn cwd_max_width_serializes_as_object() {
-        let seg = StatusLineSegmentConfig::Cwd { max_width: Some(30) };
-        let json = serde_json::to_value(&seg).unwrap();
-        assert_eq!(json, serde_json::json!({"type": "cwd", "maxWidth": 30}));
-    }
-
-    #[test]
-    fn status_line_settings_rejects_unknown_fields() {
-        let err =
-            serde_json::from_str::<UiSettings>(r#"{"statusLine": {"left": [{"type":"cwd"}], "unknownField": true}}"#)
-                .unwrap_err();
-        assert!(
-            err.to_string().contains("unknown field"),
-            "should reject unknown fields in StatusLineSettings, got: {err}"
-        );
-    }
-
-    #[test]
-    fn status_line_segment_object_rejects_unknown_fields() {
-        let err = serde_json::from_str::<UiSettings>(
-            r#"{"statusLine": {"left": [{"type": "cwd", "maxWidth": 30, "foo": 42}]}}"#,
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("unknown field") || msg.contains("did not match"),
-            "should reject unknown fields in segment objects, got: {msg}"
-        );
-    }
-
-    #[test]
-    fn invalid_status_line_style_is_rejected() {
-        let err = serde_json::from_str::<UiSettings>(
-            r#"{"statusLine": {"left": [{"type": "text", "value": "hi", "style": "notARealStyle"}]}}"#,
-        )
-        .unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("unknown variant") || msg.contains("did not match"),
-            "should reject invalid style names, got: {msg}"
-        );
+    fn rejects_unknown_status_line_fields_and_invalid_styles() {
+        for (wire, expected) in [
+            (json!({"left": [{"type": "cwd"}], "unknownField": true}), &["unknown field"][..]),
+            (json!({"left": [{"type": "cwd", "maxWidth": 30, "foo": 42}]}), &["unknown field", "did not match"]),
+            (
+                json!({"left": [{"type": "text", "value": "hi", "style": "notARealStyle"}]}),
+                &["unknown variant", "did not match"],
+            ),
+        ] {
+            let Err(error) = serde_json::from_value::<UiSettings>(json!({"statusLine": wire})) else {
+                panic!("accepted {wire}");
+            };
+            let message = error.to_string();
+            assert!(expected.iter().any(|part| message.contains(part)), "{wire}: {message}");
+        }
     }
 }
