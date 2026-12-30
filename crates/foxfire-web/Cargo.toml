@@ -14,23 +14,8 @@ crate-type = ["cdylib", "rlib"]
 [lints]
 workspace = true
 
-[dependencies]
-foxfire-shell = { workspace = true }
-
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+foxfire-shell = { workspace = true }
 rouge = { workspace = true }
 rouge-widgets = { workspace = true }
 wasm-bindgen = "0.2"
-
-[dev-dependencies]
-foxfire-ui = { workspace = true, features = ["testing"] }
-rouge = { workspace = true, features = ["persist"] }
-rouge-widgets = { workspace = true }
-foxfire-acp = { workspace = true, features = ["testing", "websocket"] }
-agent-client-protocol.workspace = true
-foxfire-blocks = { workspace = true, features = ["host"] }
-foxfire-core.workspace = true
-foxfire-runtime = { workspace = true, features = ["testing", "websocket"] }
-tempfile = { workspace = true }
-thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "net", "rt"] }

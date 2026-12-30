@@ -4,12 +4,9 @@ mod chat;
 pub mod driver;
 mod elicitation;
 mod files;
-#[cfg(feature = "testing")]
-pub mod memory;
 mod pane;
 pub mod platform;
 pub mod thread;
-pub mod thread_list;
 pub mod ui;
 
 pub use artifact_review::ArtifactReview;

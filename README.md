@@ -46,8 +46,6 @@ cargo run -p foxfire-relay -- serve --allow-origin http://localhost:8000 -- aeth
 
 Open <http://localhost:8000/?runtime=ws://127.0.0.1:7777/blocks/v1> and select the relay's thread. The relay owns the session: navigating back to Threads keeps your draft, and closing the page does not end the agent. There are no provisioning or stop controls for a relay. Use `wss://` when serving the page over HTTPS.
 
-To supply a different backend, implement `foxfire_ui::backend::HostedBackend` and pass it to `foxfire_web::web_view(backend, platform, storage)`. The third argument is a Rouge `Storage` implementation for appearance preferences. Desktop supplies a session-opening function backed by its existing agent connector; its local and Cloud configuration are unchanged.
-
 ## iOS
 
 On an Apple Silicon Mac with Xcode selected and a compatible iOS 17 or newer simulator runtime installed, run:
