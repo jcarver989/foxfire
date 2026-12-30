@@ -1,9 +1,11 @@
 mod form;
+mod link;
 
 pub use form::{
     FieldError, FieldInput, FormError, FormField, FormFieldKind, SelectOption, accept_content, form_content,
     form_fields,
 };
+pub use link::LinkCheck;
 
 use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::v2::schema::{

@@ -1,5 +1,6 @@
 use agent_client_protocol::v2::schema as acp;
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// Maximum byte length of an individual text attachment.
@@ -53,6 +54,30 @@ impl PromptAttachment {
     pub fn in_workspace(path: PathBuf, root: &Path) -> Self {
         Self { origin: AttachmentOrigin::Agent, ..Self::new(path, root) }
     }
+
+    /// How a prompt's text refers to the file.
+    pub fn mention(&self) -> String {
+        format!("@{}", self.display_name)
+    }
+
+    /// Where `text` mentions the file. A longer path that starts with this one is another file, but punctuation
+    /// around a mention is not part of its name.
+    pub fn mentions_in(&self, text: &str) -> Vec<Range<usize>> {
+        let mention = self.mention();
+        text.match_indices(&mention)
+            .map(|(start, _)| start..start + mention.len())
+            .filter(|range| {
+                let before = text[..range.start].chars().next_back();
+                let mut after = text[range.end..].chars().take_while(|c| !c.is_whitespace());
+                before.is_none_or(|c| c.is_whitespace() || OPENING.contains(&c)) && after.all(|c| CLOSING.contains(&c))
+            })
+            .collect()
+    }
+}
+
+/// The files that `text` still mentions.
+pub fn mentioned(text: &str, files: &[PromptAttachment]) -> Vec<PromptAttachment> {
+    files.iter().filter(|file| !file.mentions_in(text).is_empty()).cloned().collect()
 }
 
 pub fn attach_missing(attachments: &mut Vec<PromptAttachment>, added: impl IntoIterator<Item = PromptAttachment>) {
@@ -86,4 +111,6 @@ pub fn is_image_mime_type(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/webp")
 }
 
+const OPENING: &[char] = &['(', '[', '{', '"', '\'', '`'];
+const CLOSING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '`'];
 const AUDIO_MIME_TYPES: &[&str] = &["audio/wav", "audio/mpeg", "audio/mp3", "audio/ogg"];
