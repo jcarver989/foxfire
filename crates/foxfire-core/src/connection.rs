@@ -6,7 +6,6 @@ use agent_client_protocol::v2::schema::{
     NewSessionRequest, NewSessionResponse, ReplayFrom, ReplayFromStart, ResumeSessionRequest, SessionId, SessionInfo,
 };
 use agent_client_protocol::{Client, ConnectTo, ErrorCode};
-use foxfire_acp::aether::{RemoteServerInfo, SessionPreviewParams};
 use foxfire_acp::client::{AcpClient, AcpClientError, AcpClientHandle, connect_acp_client, initialize_request};
 use foxfire_acp::v1_adapter::V1Adapter;
 use std::path::{Path, PathBuf};
@@ -24,8 +23,6 @@ pub struct Session {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
-    #[error("the agent did not report a working directory of its own, so one must be given to open a session")]
-    MissingRemoteContract,
     /// The agent opens no session until its user signs in, with one of these methods.
     #[error("the agent needs you to sign in before it starts a session")]
     SignInRequired(Vec<AuthMethod>),
@@ -54,30 +51,6 @@ impl Connection {
         self.open_with_access(session_id, working_dir, WorkspaceAccess::Local).await
     }
 
-    pub async fn open_with_access(
-        self,
-        session_id: Option<SessionId>,
-        working_dir: PathBuf,
-        workspace_access: WorkspaceAccess,
-    ) -> Result<Session, ConnectionError> {
-        if self.remote_server().is_some() {
-            return self.open_remote(session_id).await;
-        }
-        self.start(session_id, working_dir, workspace_access).await
-    }
-
-    pub async fn open_remote(self, requested_session: Option<SessionId>) -> Result<Session, ConnectionError> {
-        let remote = self.remote_server().ok_or(ConnectionError::MissingRemoteContract)?;
-        let (selected, working_dir) = match (requested_session, remote.session_id) {
-            (Some(requested), live) if live.as_ref() != Some(&requested) => {
-                let preview = SessionPreviewParams { session_id: requested.to_string() };
-                (Some(requested), self.client.handle.request(preview).await?.cwd)
-            }
-            (requested, live) => (requested.or(live), remote.cwd),
-        };
-        self.start(selected, working_dir, WorkspaceAccess::Remote).await
-    }
-
     /// Signs in with one of the methods the agent offers, for the session about to be opened.
     pub async fn sign_in(self, method_id: AuthMethodId) -> Result<Self, ConnectionError> {
         self.client.handle.request(LoginAuthRequest::new(method_id)).await?;
@@ -88,11 +61,7 @@ impl Connection {
         Ok(list_sessions(&self.client.handle, Some(cwd)).await?)
     }
 
-    fn remote_server(&self) -> Option<RemoteServerInfo> {
-        RemoteServerInfo::from_meta(self.client.initialize_response.meta.as_ref())
-    }
-
-    async fn start(
+    pub async fn open_with_access(
         self,
         session_id: Option<SessionId>,
         working_dir: PathBuf,
@@ -116,6 +85,10 @@ impl Connection {
 impl Session {
     pub fn session_id(&self) -> &SessionId {
         &self.response.session_id
+    }
+
+    pub fn workspace_access(&self) -> WorkspaceAccess {
+        self.workspace_access
     }
 
     pub fn working_dir(&self) -> &Path {

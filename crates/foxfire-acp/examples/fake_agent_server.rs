@@ -1,5 +1,4 @@
 use agent_client_protocol::v2::schema::{ElicitationSchema, NewSessionResponse};
-use foxfire_acp::aether::RemoteServerInfo;
 use foxfire_acp::testing::{FakeAgent, Question, initialize_response};
 use foxfire_acp::websocket::WebSocketTransport;
 use futures::{SinkExt, StreamExt};
@@ -20,7 +19,6 @@ use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
 const SESSION_ID: &str = "fake-session";
 const REPLY: &str = "hello from the fake agent";
 const HISTORY: &str = "saved answer";
-const REMOTE_CWD: &str = "/fake/workspace";
 const PROTOCOL: &str = "fake-agent.v1";
 const ATTACHED_CODE: u16 = 4409;
 const ATTACHED_REASON: &str = "another client is attached";
@@ -127,8 +125,5 @@ async fn close(socket: &mut WebSocketStream<TcpStream>, code: u16, reason: &'sta
 }
 
 fn agent() -> FakeAgent {
-    FakeAgent::default()
-        .remote_server(&RemoteServerInfo { cwd: REMOTE_CWD.into(), session_id: None })
-        .new_session_response(NewSessionResponse::new(SESSION_ID))
-        .replay_message(SESSION_ID, HISTORY)
+    FakeAgent::default().new_session_response(NewSessionResponse::new(SESSION_ID)).replay_message(SESSION_ID, HISTORY)
 }

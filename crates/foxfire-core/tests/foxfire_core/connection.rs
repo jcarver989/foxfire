@@ -8,12 +8,11 @@ use agent_client_protocol::v2::schema::{
     SessionConfigId, SessionConfigOption, SessionConfigOptionValue, SessionId, SessionUpdate,
     SetSessionConfigOptionRequest, StopReason, TextContent, UpdateSessionNotification,
 };
-use foxfire_acp::aether::{AetherCapabilities, RemoteServerInfo};
+use foxfire_acp::aether::AetherCapabilities;
 use foxfire_acp::client::{AcpClientError, AcpEvent};
 use foxfire_acp::conversation::Conversation;
 use foxfire_acp::testing::{
-    FakeAgent, FakeAgentRequests, idle_notification, model_select, running_notification, session_preview, texts,
-    v1_agent,
+    FakeAgent, FakeAgentRequests, idle_notification, model_select, running_notification, texts, v1_agent,
 };
 use foxfire_core::command::RequestId;
 use foxfire_core::command::{AgentCommand, Command, CommandResult, PromptRejection, Reply};
@@ -53,7 +52,9 @@ fn connection_negotiates_v2_and_projects_optional_capabilities() {
 #[test]
 fn a_session_config_builders_agent_advertises_the_capabilities_its_config_has() {
     run_local(async {
-        for builder in [SessionCoreConfigBuilder::new(), SessionCoreConfigBuilder::new().without_extensions()] {
+        for builder in
+            [SessionCoreConfigBuilder::new().prompt_search(), SessionCoreConfigBuilder::new().without_extensions()]
+        {
             let expected = AetherCapabilities::of(&builder.build().initialize_response.capabilities);
             let connection = Connection::connect_to(client_info(), builder.agent().serve()).await.unwrap();
             let (config, mut runtime) = connection.open(None, PathBuf::from(".")).await.unwrap().into_core();
@@ -132,72 +133,39 @@ fn a_prompt_result_reports_whether_the_agent_accepted_cancelled_or_failed_it() {
 }
 
 #[test]
-fn remote_startup_rejects_missing_contract_without_creating_a_session() {
+fn refused_resume_does_not_start_a_new_conversation() -> Result<(), ConnectionError> {
     run_local(async {
-        let (agent, mut requests) =
-            FakeAgent::default().new_session_response(NewSessionResponse::new("must-not-create")).capture();
-        let connection = Connection::connect_to(client_info(), agent.serve()).await.unwrap();
-        assert!(matches!(connection.open_remote(None).await, Err(ConnectionError::MissingRemoteContract)));
+        let (agent, mut requests) = FakeAgent::default().hold::<ResumeSessionRequest>().capture();
+        let connection = Connection::connect_to(client_info(), agent.serve()).await?;
+        let open = connection.open_with_access(Some("saved".into()), "/workspace".into(), WorkspaceAccess::Remote);
+        let refuse = async {
+            let Some((_, responder)) = requests.held::<ResumeSessionRequest>().recv().await else {
+                panic!("expected a resume request");
+            };
+            responder.respond_with_error(Error::internal_error())
+        };
+        let (result, refused) = tokio::join!(open, refuse);
+        assert!(refused.is_ok());
+        assert!(matches!(result, Err(ConnectionError::Acp(AcpClientError::Protocol(_)))));
         assert!(requests.new_session.try_recv().is_err());
-        assert!(requests.resume.try_recv().is_err());
-    });
+        assert!(requests.extensions.try_recv().is_err());
+        Ok(())
+    })
 }
 
 #[test]
-fn remote_startup_unknown_explicit_session_does_not_fall_back_to_live() {
+fn explicit_resume_queues_replay_before_the_session_opens() {
     run_local(async {
-        let (agent, mut requests) = FakeAgent::default()
-            .remote_server(&RemoteServerInfo { cwd: "/remote/live".into(), session_id: Some("live".into()) })
-            .capture();
-        let connection = Connection::connect_to(client_info(), agent.serve()).await.unwrap();
-        assert!(matches!(connection.open_remote(Some("missing".into())).await, Err(ConnectionError::Acp(_))));
-        assert!(requests.new_session.try_recv().is_err());
-        assert!(requests.resume.try_recv().is_err());
-    });
-}
-
-#[test]
-fn a_remote_server_without_a_live_session_creates_one_in_its_workspace() {
-    run_local(async {
-        let cwd = PathBuf::from("/remote-only/workspace");
-        let (agent, mut requests) = FakeAgent::default()
-            .remote_server(&RemoteServerInfo { cwd: cwd.clone(), session_id: None })
-            .new_session_response(NewSessionResponse::new("created"))
-            .capture();
-        let connection = Connection::connect_to(client_info(), agent.serve()).await.unwrap();
-
-        let (config, mut runtime) = connection.open_remote(None).await.unwrap().into_core();
-
-        assert_eq!(requests.new_session.recv().await.unwrap().cwd.0, cwd);
-        assert!(requests.resume.try_recv().is_err());
-        assert_eq!(config.working_dir, cwd);
-        assert_eq!(config.session_response.session_id, SessionId::new("created"));
-        assert_eq!(config.workspace_access, WorkspaceAccess::Remote);
-        runtime.shutdown().await;
-    });
-}
-
-#[test]
-fn a_remote_server_resumes_the_selected_session_with_its_replay_queued_for_the_core() {
-    run_local(async {
-        for (advertised, requested, running) in [
-            (Some("live"), None, true),
-            (Some("live"), Some("live"), false),
-            (Some("live"), Some("saved"), true),
-            (None, Some("saved"), false),
-        ] {
-            let selected = requested.unwrap_or("live");
-            let cwd = if selected == "live" { "/remote/live" } else { "/remote/saved" };
-            let (agent, mut requests) = FakeAgent::default()
-                .remote_server(&RemoteServerInfo {
-                    cwd: "/remote/live".into(),
-                    session_id: advertised.map(SessionId::new),
-                })
-                .session_preview(session_preview("saved", "/remote/saved"))
-                .hold::<ResumeSessionRequest>()
-                .capture();
+        for running in [true, false] {
+            let selected = "saved";
+            let cwd = "/remote/saved";
+            let (agent, mut requests) = FakeAgent::default().hold::<ResumeSessionRequest>().capture();
             let connection = Connection::connect_to(client_info(), agent.serve()).await.unwrap();
-            let startup = tokio::task::spawn_local(connection.open_remote(requested.map(SessionId::new)));
+            let startup = tokio::task::spawn_local(connection.open_with_access(
+                Some(SessionId::new(selected)),
+                cwd.into(),
+                WorkspaceAccess::Remote,
+            ));
 
             let (request, responder) = requests.held::<ResumeSessionRequest>().recv().await.unwrap();
             assert_eq!(request.session_id, SessionId::new(selected));
@@ -210,7 +178,9 @@ fn a_remote_server_resumes_the_selected_session_with_its_replay_queued_for_the_c
             agent.send_notification(state).unwrap();
             responder.respond(ResumeSessionResponse::new().config_options(model_options())).unwrap();
 
-            let mut live = LiveSession::start(startup.await.unwrap().unwrap());
+            let session = startup.await.unwrap().unwrap();
+            assert_eq!(session.workspace_access(), WorkspaceAccess::Remote);
+            let mut live = LiveSession::start(session);
             assert!(requests.new_session.try_recv().is_err());
             assert_eq!(live.core.session_id(), &SessionId::new(selected));
             assert_eq!(live.core.session().working_dir(), Path::new(cwd));
@@ -275,10 +245,7 @@ fn a_prompt_the_agent_hangs_up_on_is_interrupted_rather_than_failed() {
 #[test]
 fn shutting_down_ends_the_connection_without_cancelling_or_closing_the_session() {
     run_local(async {
-        let (agent, mut requests) = FakeAgent::default()
-            .remote_server(&RemoteServerInfo { cwd: "/remote/workspace".into(), session_id: None })
-            .new_session_response(NewSessionResponse::new("new"))
-            .capture();
+        let (agent, mut requests) = FakeAgent::default().new_session_response(NewSessionResponse::new("new")).capture();
         let mut live = LiveSession::connect(agent, "/", None).await.unwrap();
         live.core.submit(None, Submission::from("keep running"));
         live.run_until(|core| !core.queued_prompts().is_empty()).await;

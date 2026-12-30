@@ -5,8 +5,8 @@ pub use fake_agent::{FakeAgent, FakeAgentRequests, HeldRequests, Question, Queue
 
 use crate::aether::{ConfigOptionMeta, SelectOptionMeta};
 use crate::aether::{
-    GitDiffEventPayload, McpNotification, PromptSearchResponse, PromptSearchResult, SessionPreviewResponse,
-    SessionPreviewRole, SessionPreviewTurn,
+    McpNotification, PromptSearchResponse, PromptSearchResult, SessionPreviewResponse, SessionPreviewRole,
+    SessionPreviewTurn,
 };
 use crate::artifact::comment::{Anchor, ArtifactComment, Target};
 use crate::artifact::{Artifact, ArtifactContent, ArtifactPayload, ArtifactSlot};
@@ -34,7 +34,6 @@ use tokio::task::{LocalSet, spawn_local};
 pub struct TestPeer {
     session_notifications: mpsc::UnboundedReceiver<UpdateSessionNotification>,
     mcp_notifications: mpsc::UnboundedReceiver<McpNotification>,
-    git_diff_notifications: mpsc::UnboundedReceiver<GitDiffEventPayload>,
     auth_status_updates: mpsc::UnboundedReceiver<AuthStatusUpdateNotification>,
     elicitation_requests: mpsc::UnboundedReceiver<CreateElicitationRequest>,
     elicitation_completions: mpsc::UnboundedReceiver<CompleteElicitationNotification>,
@@ -46,7 +45,6 @@ impl TestPeer {
     pub fn new() -> (Self, v2::Builder<Client, impl HandleDispatchFrom<Agent>, NullRun>) {
         let (session_tx, session_notifications) = mpsc::unbounded_channel();
         let (mcp_tx, mcp_notifications) = mpsc::unbounded_channel();
-        let (git_diff_tx, git_diff_notifications) = mpsc::unbounded_channel();
         let (auth_tx, auth_status_updates) = mpsc::unbounded_channel();
         let (elicitation_tx, elicitation_requests) = mpsc::unbounded_channel();
         let (completion_tx, elicitation_completions) = mpsc::unbounded_channel();
@@ -63,10 +61,6 @@ impl TestPeer {
             )
             .on_receive_notification(
                 async move |n: McpNotification, _cx| forward(&mcp_tx, n),
-                acp::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |n: GitDiffEventPayload, _cx| forward(&git_diff_tx, n),
                 acp::on_receive_notification!(),
             )
             .on_receive_notification(
@@ -102,7 +96,6 @@ impl TestPeer {
         let peer = Self {
             session_notifications,
             mcp_notifications,
-            git_diff_notifications,
             auth_status_updates,
             elicitation_requests,
             elicitation_completions,
@@ -118,10 +111,6 @@ impl TestPeer {
 
     pub async fn next_mcp_notification(&mut self) -> McpNotification {
         self.mcp_notifications.recv().await.expect("peer channel closed")
-    }
-
-    pub async fn next_git_diff_notification(&mut self) -> GitDiffEventPayload {
-        self.git_diff_notifications.recv().await.expect("peer channel closed")
     }
 
     pub async fn next_auth_status_update(&mut self) -> AuthStatusUpdateNotification {

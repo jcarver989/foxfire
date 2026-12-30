@@ -1,4 +1,4 @@
-use crate::aether::{ContextClearedParams, GitDiffEventPayload, McpNotification};
+use crate::aether::{ContextClearedParams, McpNotification};
 use crate::artifact::ArtifactPayload;
 use agent_client_protocol::Responder;
 use agent_client_protocol::v2::schema::{
@@ -12,7 +12,6 @@ pub enum AcpEvent {
     ContextCleared(ContextClearedParams),
     AuthStatusUpdated(AuthStatusUpdateNotification),
     McpNotification(McpNotification),
-    GitDiffEvent(GitDiffEventPayload),
     Artifact(ArtifactPayload),
     ElicitationRequest { params: Box<CreateElicitationRequest>, responder: Responder<CreateElicitationResponse> },
     PermissionRequest { params: Box<RequestPermissionRequest>, responder: Responder<RequestPermissionResponse> },
@@ -24,7 +23,6 @@ impl AcpEvent {
         match self {
             Self::SessionUpdate(notification) => Some(&notification.session_id),
             Self::ContextCleared(params) => Some(&params.session_id),
-            Self::GitDiffEvent(params) => Some(&params.session_id),
             Self::Artifact(params) => Some(&params.session_id),
             Self::PermissionRequest { params, .. } => Some(&params.session_id),
             Self::ElicitationRequest { params, .. } => match params.scope() {

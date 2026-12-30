@@ -25,7 +25,7 @@ impl Default for SessionCoreConfigBuilder {
             working_dir: PathBuf::from("."),
             workspace_access: WorkspaceAccess::Local,
             workspace_status: None,
-            capabilities: AetherCapabilities { workspace_status: true, ..AetherCapabilities::default() },
+            capabilities: AetherCapabilities::default(),
             prompt_capabilities: acp::PromptCapabilities::new(),
             config_options: Vec::new(),
             auth_methods: Vec::new(),
@@ -107,18 +107,10 @@ impl SessionCoreConfigBuilder {
         self
     }
 
-    pub fn git_diff(mut self) -> Self {
-        self.capabilities.git_diff = true;
-        self
-    }
-
     /// A fake agent that advertises what this session's client was told it supports.
     pub fn agent(&self) -> FakeAgent {
         let config = self.build();
-        let mut agent = FakeAgent::default().capabilities(config.initialize_response.capabilities);
-        if self.capabilities.workspace_status {
-            agent = agent.workspace_status(&config.session_response.session_id.0, config.workspace_status);
-        }
+        let agent = FakeAgent::default().capabilities(config.initialize_response.capabilities);
         let agent = agent.new_session_response(config.session_response);
         match self.auth_status.clone() {
             Some(status) => agent.auth_status(status),

@@ -1,8 +1,7 @@
 use super::{idle_notification, initialize_response, running_notification};
 use crate::aether::{
-    AetherCapabilities, AetherMeta, McpRequest, PromptSearchParams, PromptSearchResponse, RemoteServerInfo,
-    SessionPreviewParams, SessionPreviewResponse, WorkspaceListParams, WorkspaceMoveParams, WorkspaceMoveTarget,
-    WorkspaceStatusPayload, WorkspaceStatusResponse,
+    AetherCapabilities, AetherMeta, McpRequest, PromptSearchParams, PromptSearchResponse, SessionPreviewParams,
+    SessionPreviewResponse, WorkspaceListParams, WorkspaceMoveParams,
 };
 use crate::artifact_review::{ArtifactReviewDecision, ArtifactReviewElicitationMeta};
 use crate::client::replay_complete;
@@ -43,8 +42,6 @@ pub struct FakeAgent {
     signed_in: bool,
     auth_status: Option<AuthStatusResponse>,
     config_options: Vec<SessionConfigOption>,
-    workspace_statuses: HashMap<String, WorkspaceStatusResponse>,
-    session_cwds: HashMap<String, std::path::PathBuf>,
     holds: Holds,
     queue: QueuedTurns,
     replay: Vec<UpdateSessionNotification>,
@@ -110,8 +107,6 @@ impl Default for FakeAgent {
             signed_in: true,
             auth_status: None,
             config_options: Vec::new(),
-            workspace_statuses: HashMap::new(),
-            session_cwds: HashMap::new(),
             holds: Holds::default(),
             queue,
             replay: Vec::new(),
@@ -131,19 +126,8 @@ impl FakeAgent {
     /// Advertises every Aether extension, as `aether acp` does.
     pub fn aether(self) -> Self {
         self.advertise(|capabilities| {
-            *capabilities = AetherCapabilities {
-                prompt_search: true,
-                session_preview: true,
-                workspace_move: true,
-                git_diff: true,
-                workspace_status: true,
-            };
+            *capabilities = AetherCapabilities { prompt_search: true, session_preview: true, workspace_move: true };
         })
-    }
-
-    pub fn remote_server(mut self, info: &RemoteServerInfo) -> Self {
-        self.initialize.meta = Some(info.to_meta());
-        self
     }
 
     pub fn session_preview(mut self, preview: SessionPreviewResponse) -> Self {
@@ -158,10 +142,6 @@ impl FakeAgent {
     pub fn prompt_history(mut self, prompts: &[&str]) -> Self {
         self.prompt_history = prompts.iter().map(|prompt| (*prompt).to_owned()).collect();
         self.advertise(|capabilities| capabilities.prompt_search = true)
-    }
-
-    pub fn git_diff(self) -> Self {
-        self.advertise(|capabilities| capabilities.git_diff = true)
     }
 
     pub fn agent_info(mut self, info: Implementation) -> Self {
@@ -203,11 +183,6 @@ impl FakeAgent {
         let requests = self.requests.as_mut().expect("an agent holds requests before it is captured");
         requests.held.insert(TypeId::of::<T>(), Box::new(receiver));
         self
-    }
-
-    pub fn workspace_status(mut self, session_id: &str, status: WorkspaceStatusResponse) -> Self {
-        self.workspace_statuses.insert(session_id.to_owned(), status);
-        self.advertise(|capabilities| capabilities.workspace_status = true)
     }
 
     pub fn new_session_response(mut self, response: NewSessionResponse) -> Self {
@@ -526,7 +501,7 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             .if_request(async |request: NewSessionRequest, responder| self.new_session(request, responder))
             .await
             .if_request(async |request: SessionPreviewParams, responder| {
-                let advertised = self.aether_capabilities().session_preview || self.remote_info().is_some();
+                let advertised = self.aether_capabilities().session_preview;
                 self.answer_extension(advertised, request, responder, |request| {
                     self.previews.iter().find(|preview| preview.session_id == request.session_id).cloned()
                 })
@@ -545,9 +520,6 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             .await
             .if_request(async |request: WorkspaceMoveParams, responder| {
                 let advertised = self.aether_capabilities().workspace_move;
-                if advertised && let WorkspaceMoveTarget::Existing { path } = &request.target {
-                    self.session_cwds.insert(request.session_id.clone(), path.clone());
-                }
                 self.answer_extension(advertised, request, responder, |_| None)
             })
             .await
@@ -558,13 +530,6 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             .if_request(async |request: CloseSessionRequest, responder| {
                 let _ = self.recorder.close_session.send(request.clone());
                 self.answer_scripted(request, responder, |_| Some(CloseSessionResponse::new()))
-            })
-            .await
-            .if_request(async |request: WorkspaceStatusPayload, responder| {
-                let advertised = self.aether_capabilities().workspace_status;
-                self.answer_extension(advertised, request, responder, |request| {
-                    self.workspace_status_of(&request.session_id)
-                })
             })
             .await
             .if_request(async |request: AuthStatusRequest, responder| {
@@ -630,10 +595,6 @@ impl FakeAgent {
         AetherCapabilities::of(&self.initialize.capabilities)
     }
 
-    fn remote_info(&self) -> Option<RemoteServerInfo> {
-        RemoteServerInfo::from_meta(self.initialize.meta.as_ref())
-    }
-
     /// Answers an `_aether/*` request like `aether acp` when the extension is advertised, and like any other ACP
     /// agent, which does not know the method, when it is not.
     fn answer_extension<T: JsonRpcRequest>(
@@ -665,13 +626,6 @@ impl FakeAgent {
                 Ok(Handled::Yes)
             }
             None => Ok(Handled::No { message: (request, responder), retry: false }),
-        }
-    }
-
-    fn workspace_status_of(&self, session_id: &str) -> Option<WorkspaceStatusResponse> {
-        match self.session_cwds.get(session_id) {
-            Some(cwd) => Some(WorkspaceStatusResponse { display_dir: cwd.display().to_string(), git_ref: None }),
-            None => self.workspace_statuses.get(session_id).cloned(),
         }
     }
 
@@ -755,7 +709,6 @@ impl FakeAgent {
         if !self.signed_in {
             return responder.respond_with_error(acp::Error::auth_required());
         }
-        self.session_cwds.insert(request.session_id.to_string(), request.cwd.0.clone());
         let Some((request, responder)) = self.holds.hand_over(request, responder) else {
             return Ok(());
         };

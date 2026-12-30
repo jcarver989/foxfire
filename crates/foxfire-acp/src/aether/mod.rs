@@ -10,8 +10,6 @@ pub use crate::display_meta::{ToolDisplayMeta, ToolResultMeta};
 pub use crate::mcp_status::{McpServerAuthCapability, McpServerStatus, McpServerStatusEntry};
 use agent_client_protocol::v2::schema::{self as acp, Meta, SessionId};
 use agent_client_protocol::{JsonRpcNotification, JsonRpcRequest, JsonRpcResponse};
-use clankerdiff_protocol::client::ClientCommand;
-use clankerdiff_protocol::shared::{DocumentUpdate, Event};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -38,27 +36,6 @@ pub trait AetherMeta: Serialize + DeserializeOwned + Default {
     #[must_use]
     fn from_meta(meta: Option<&Meta>) -> Self {
         from_meta(meta, Some(AETHER_META_NAMESPACE))
-    }
-}
-
-/// Remote host discovery, advertised on the initialize response only.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteServerInfo {
-    pub cwd: PathBuf,
-    pub session_id: Option<SessionId>,
-}
-
-impl RemoteServerInfo {
-    #[must_use]
-    pub fn to_meta(&self) -> Meta {
-        to_meta(&RemoteInitializationMeta { remote: Some(self.clone()) }, Some(AETHER_META_NAMESPACE))
-            .unwrap_or_default()
-    }
-
-    #[must_use]
-    pub fn from_meta(meta: Option<&Meta>) -> Option<Self> {
-        from_meta::<RemoteInitializationMeta>(meta, Some(AETHER_META_NAMESPACE)).remote
     }
 }
 
@@ -204,7 +181,6 @@ impl AetherMeta for SessionDisplayMeta {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
-#[expect(clippy::struct_excessive_bools, reason = "each flag is an independent capability on the wire")]
 pub struct AetherCapabilities {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prompt_search: bool,
@@ -212,10 +188,6 @@ pub struct AetherCapabilities {
     pub session_preview: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub workspace_move: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub git_diff: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub workspace_status: bool,
 }
 
 impl AetherMeta for AetherCapabilities {}
@@ -224,46 +196,6 @@ impl AetherCapabilities {
     pub fn of(capabilities: &acp::AgentCapabilities) -> Self {
         Self::from_meta(capabilities.session.as_ref().and_then(|session| session.meta.as_ref()))
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcNotification)]
-#[notification(method = "_aether/git_diff")]
-#[serde(rename_all = "camelCase")]
-pub struct GitDiffCommandPayload {
-    pub session_id: String,
-    #[serde(flatten)]
-    pub command: ClientCommand,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcNotification)]
-#[notification(method = "_aether/git_diff_event")]
-#[serde(rename_all = "camelCase")]
-pub struct GitDiffEventPayload {
-    pub session_id: SessionId,
-    #[serde(flatten)]
-    pub event: Event<DocumentUpdate>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonRpcNotification)]
-#[notification(method = "_aether/git_diff_close")]
-#[serde(rename_all = "camelCase")]
-pub struct GitDiffClosePayload {
-    pub session_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonRpcRequest)]
-#[request(method = "_aether/workspace_status", response = WorkspaceStatusResponse)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceStatusPayload {
-    pub session_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonRpcResponse)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceStatusResponse {
-    pub display_dir: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub git_ref: Option<String>,
 }
 
 /// Server→client MCP extension notifications (relay → foxfire).
@@ -280,9 +212,4 @@ pub enum McpNotification {
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum McpRequest {
     Authenticate { session_id: String, server_name: String },
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct RemoteInitializationMeta {
-    remote: Option<RemoteServerInfo>,
 }
