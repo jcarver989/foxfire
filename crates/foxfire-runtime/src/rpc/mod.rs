@@ -1,17 +1,26 @@
 mod client;
 pub use client::*;
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 mod server;
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use server::*;
-#[cfg(feature = "websocket")]
+#[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
 mod websocket;
-#[cfg(feature = "websocket")]
+#[cfg(all(feature = "websocket", not(target_arch = "wasm32")))]
 pub use websocket::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+use futures::stream::BoxStream;
+#[cfg(target_arch = "wasm32")]
+use futures::stream::LocalBoxStream as BoxStream;
 use std::pin::Pin;
 
-use futures::{Sink, SinkExt, Stream, StreamExt, channel::mpsc, stream::BoxStream};
+#[cfg(not(target_arch = "wasm32"))]
+type FrameSink = Pin<Box<dyn Sink<String, Error = TransportError> + Send>>;
+#[cfg(target_arch = "wasm32")]
+type FrameSink = Pin<Box<dyn Sink<String, Error = TransportError>>>;
+
+use futures::{Sink, SinkExt, Stream, StreamExt, channel::mpsc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -32,10 +41,20 @@ pub struct TransportError;
 /// Independently pollable UTF-8 frame streams for one authenticated connection.
 pub struct FrameTransport {
     pub incoming: BoxStream<'static, Result<String, TransportError>>,
-    pub outgoing: Pin<Box<dyn Sink<String, Error = TransportError> + Send>>,
+    pub outgoing: FrameSink,
 }
 
 impl FrameTransport {
+    #[cfg(target_arch = "wasm32")]
+    pub fn new<T, U>(incoming: T, outgoing: U) -> Self
+    where
+        T: Stream<Item = Result<String, TransportError>> + 'static,
+        U: Sink<String, Error = TransportError> + 'static,
+    {
+        Self { incoming: incoming.boxed_local(), outgoing: Box::pin(outgoing) }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn new<T, U>(incoming: T, outgoing: U) -> Self
     where
         T: Stream<Item = Result<String, TransportError>> + Send + 'static,
@@ -210,9 +229,7 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    pub(crate) fn new(
-        mut sink: Pin<Box<dyn Sink<String, Error = TransportError> + Send>>,
-    ) -> (Self, impl Future<Output = Result<(), TransportError>> + Send) {
+    pub(crate) fn new(mut sink: FrameSink) -> (Self, impl Future<Output = Result<(), TransportError>>) {
         let (frames, mut inbox) = queue::channel(64);
         let bytes = watch::Sender::new(0);
         let writer = Self { frames, bytes: bytes.clone() };
@@ -252,7 +269,7 @@ impl Writer {
         Ok(())
     }
 
-    #[cfg(feature = "host")]
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
     pub(crate) async fn flush(&self) -> Result<(), TransportError> {
         self.bytes.subscribe().wait_for(|used| *used == 0).await.map(|_| ()).map_err(|_| TransportError)
     }

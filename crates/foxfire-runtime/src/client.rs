@@ -7,12 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::{Remote, RemoteSubscription, RpcError, RpcRequest};
 use futures::{Stream, StreamExt, TryStreamExt, future::BoxFuture, stream};
-#[cfg(not(target_arch = "wasm32"))]
 use serde::de::DeserializeOwned;
-#[cfg(not(target_arch = "wasm32"))]
 use serde_json::Value as Json;
 use thiserror::Error;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
@@ -55,14 +52,12 @@ impl Drop for Session {
 pub(crate) enum ClientSession<T = ()> {
     #[cfg_attr(any(not(feature = "host"), target_arch = "wasm32"), expect(dead_code))]
     Local(Arc<Session>, T),
-    #[cfg(not(target_arch = "wasm32"))]
     Remote(Remote),
 }
 impl<T> ClientSession<T> {
     pub(crate) fn host(&self) -> Option<&Arc<Host>> {
         match self {
             Self::Local(session, _) => session.host.as_ref(),
-            #[cfg(not(target_arch = "wasm32"))]
             Self::Remote(_) => None,
         }
     }
@@ -92,7 +87,6 @@ impl Client {
     pub fn id(&self) -> ClientId {
         match &self.session {
             ClientSession::Local(session, ()) => session.id,
-            #[cfg(not(target_arch = "wasm32"))]
             ClientSession::Remote(remote) => remote.info().session_id,
         }
     }
@@ -104,7 +98,6 @@ impl Client {
         Creation { key: Some(key), ..self.create::<T>(config) }
     }
     pub async fn attach<T: Block>(&self, id: BlockId) -> Result<BlockHandle<T>, RuntimeError> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let ClientSession::Remote(remote) = &self.session {
             return remote.handle(&remote.typed(RpcRequest::Inspect { block_id: id }).await?, Some(id));
         }
@@ -115,20 +108,17 @@ impl Client {
         let endpoint = ready.endpoint.downcast::<Sender<Command<T>>>().map_err(|_| RuntimeError::WrongType)?;
         let session = match &self.session {
             ClientSession::Local(session, ()) => ClientSession::Local(session.clone(), endpoint),
-            #[cfg(not(target_arch = "wasm32"))]
             ClientSession::Remote(_) => return Err(RuntimeError::WrongType),
         };
         Ok(BlockHandle { session, id: ready.id })
     }
     pub async fn list(&self) -> Result<Vec<BlockInfo>, RuntimeError> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let ClientSession::Remote(remote) = &self.session {
             return remote.typed(RpcRequest::List {}).await;
         }
         self.session.request(|reply| Request::List(None, reply)).await
     }
     pub async fn describe(&self) -> Result<Catalog, RuntimeError> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let ClientSession::Remote(remote) = &self.session {
             return remote.typed(RpcRequest::Describe { kind: None }).await;
         }
@@ -136,11 +126,9 @@ impl Client {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn decode<T: DeserializeOwned>(value: Json) -> Result<T, RuntimeError> {
     serde_json::from_value(value).map_err(|_| RuntimeError::WrongType)
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl Remote {
     fn handle<T: Block>(&self, info: &BlockInfo, id: Option<BlockId>) -> Result<BlockHandle<T>, RuntimeError> {
         if info.kind != T::NAME || id.is_some_and(|id| id != info.id) {
@@ -179,7 +167,6 @@ impl<T: Block> IntoFuture for Creation<T> {
     type IntoFuture = BoxFuture<'static, Self::Output>;
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
-            #[cfg(not(target_arch = "wasm32"))]
             if let ClientSession::Remote(remote) = &self.client.session {
                 let config = serde_json::to_value(self.config).map_err(|_| RuntimeError::WrongType)?;
                 let request = RpcRequest::create(T::NAME.into(), T::VERSION, config, self.key, self.lifetime);
@@ -210,7 +197,6 @@ impl<T: Block> BlockHandle<T> {
     pub(crate) async fn request<U>(&self, build: impl FnOnce(Reply<U>) -> Operation<T>) -> Result<U, RuntimeError> {
         let (session, endpoint) = match &self.session {
             ClientSession::Local(session, endpoint) => (session, endpoint),
-            #[cfg(not(target_arch = "wasm32"))]
             ClientSession::Remote(_) => return Err(RuntimeError::WrongType),
         };
         let permit = endpoint.try_reserve().map_err(|error| match error {
@@ -228,7 +214,6 @@ impl<T: Block> BlockHandle<T> {
     /// Send a request owned by this contract. Dropping the pending call signals
     /// cancellation without interrupting an active turn.
     pub async fn call<U: Method<Block = T>>(&self, request: U) -> Result<U::Output, CallError<U::Error>> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let ClientSession::Remote(remote) = &self.session {
             let args = serde_json::to_value(request).map_err(|_| RuntimeError::WrongType)?;
             let call = RpcRequest::Call { block_id: self.id, method: U::NAME.into(), args };
@@ -243,14 +228,12 @@ impl<T: Block> BlockHandle<T> {
         result.map_err(CallError::Domain)
     }
     pub async fn state(&self) -> Result<Snapshot<T::State>, RuntimeError> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let ClientSession::Remote(remote) = &self.session {
             return remote.typed(RpcRequest::State { block_id: self.id }).await;
         }
         self.request(Operation::State).await
     }
     pub async fn watch(&self) -> Result<Watch<T::State>, RuntimeError> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let ClientSession::Remote(remote) = &self.session {
             let mut sub = remote.subscribe(self.id, None).await.map_err(|e| e.runtime())?;
             let current = Arc::new(decode(sub.initial.take())?);
@@ -263,7 +246,6 @@ impl<T: Block> BlockHandle<T> {
     where
         T: Emits<U>,
     {
-        #[cfg(not(target_arch = "wasm32"))]
         if let ClientSession::Remote(remote) = &self.session {
             let sub = remote.subscribe(self.id, Some(U::NAME)).await.map_err(|e| e.runtime())?;
             let stop = CancellationToken::new();
@@ -277,7 +259,6 @@ impl<T: Block> BlockHandle<T> {
             ClientSession::Local(session, _) => {
                 self.session.request(|reply| Request::Close(session.id, self.id, reply)).await
             }
-            #[cfg(not(target_arch = "wasm32"))]
             ClientSession::Remote(remote) => remote.typed(RpcRequest::Close { block_id: self.id }).await,
         }
     }
@@ -330,7 +311,6 @@ pub enum StreamError {
     #[error("subscription failed")]
     Failed,
 }
-#[cfg(not(target_arch = "wasm32"))]
 impl From<RpcError> for StreamError {
     fn from(error: RpcError) -> Self {
         match error.runtime() {
@@ -356,7 +336,6 @@ pub struct Events<T> {
 }
 type Feed<T> = Pin<Box<dyn Stream<Item = Result<T, StreamError>> + Send + Sync>>;
 
-#[cfg(not(target_arch = "wasm32"))]
 impl RemoteSubscription {
     fn updates<T: DeserializeOwned>(self, stop: CancellationToken) -> impl Stream<Item = Result<T, StreamError>> {
         stream::try_unfold((self, stop), |(mut sub, stop)| async move {

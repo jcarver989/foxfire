@@ -52,7 +52,7 @@ pub mod __private {
     }
 }
 
-#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
+#[cfg(feature = "client")]
 mod rpc;
-#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
+#[cfg(feature = "client")]
 pub use rpc::*;

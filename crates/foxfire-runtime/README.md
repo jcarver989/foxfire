@@ -68,7 +68,7 @@ client or handle drops.
 
 ## Remote sessions
 
-On native targets, `Remote::connect` takes a `FrameTransport` and an optional
+On native and browser targets, `Remote::connect` takes a `FrameTransport` and an optional
 resume token. It completes the `runtime.info` handshake before returning.
 For one-shot automation, `Remote::connect_once(link)` requests `resumable: false`.
 It receives no resume secret and releases the session on disconnect.

@@ -42,7 +42,7 @@ impl Remote {
         let mut driver =
             Driver { connection: Arc::downgrade(&connection), writer, pending: HashMap::new(), routes: HashMap::new() };
         let mut incoming = transport.incoming;
-        tokio::spawn(async move {
+        let drive = async move {
             tokio::pin!(send);
             loop {
                 tokio::select! {
@@ -56,6 +56,12 @@ impl Remote {
                     }
                 }
             }
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        tokio::spawn(drive);
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            drive.await;
         });
         let value = connection.request(json!(hello), None).await?.0;
         let info: RuntimeInfo = serde_json::from_value(value).map_err(|_| RpcError::internal())?;
