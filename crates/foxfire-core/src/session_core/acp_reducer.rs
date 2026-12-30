@@ -66,7 +66,10 @@ impl SessionCore {
     }
 
     pub(super) fn ask(&mut self, pending: PendingElicitation) {
-        self.elicitation = Some(pending);
+        if !self.concurrent_questions {
+            self.questions.clear();
+        }
+        self.questions.push(pending);
         self.effects.push(Effect::ElicitationRequested);
     }
 

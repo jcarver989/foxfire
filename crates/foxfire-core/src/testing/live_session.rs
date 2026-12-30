@@ -1,18 +1,11 @@
 use super::{FakeGit, git_diff_agent};
-use crate::connection::{Connection, ConnectionError, Session};
-use crate::runtime::SessionRuntime;
-use crate::session_core::{Effect, SessionCore};
+use crate::connection::{Connection, ConnectionError};
+pub use crate::runtime::LiveSession;
+use crate::session_core::SessionCore;
 use agent_client_protocol::v2::schema::{Implementation, SessionId};
 use foxfire_acp::testing::{Channel, FakeAgent};
 use std::future::Future;
 use std::path::PathBuf;
-
-/// A `SessionCore` driven by a real `SessionRuntime`, the way a frontend's
-/// event loop drives them.
-pub struct LiveSession {
-    pub core: SessionCore,
-    pub runtime: SessionRuntime,
-}
 
 impl LiveSession {
     pub fn connect(
@@ -34,27 +27,14 @@ impl LiveSession {
         Ok(Self::start(connection.open(None, "/repo".into()).await?))
     }
 
-    pub fn start(session: Session) -> Self {
-        let (config, runtime) = session.into_core();
-        Self { core: SessionCore::new(config), runtime }
-    }
-
     pub async fn run_until(&mut self, done: impl Fn(&SessionCore) -> bool) {
         loop {
-            for effect in self.core.take_effects() {
-                if let Effect::Dispatch(command) = effect {
-                    self.runtime.dispatch(command);
-                }
-            }
+            self.dispatch();
             if done(&self.core) {
                 return;
             }
             let input = self.runtime.next().await;
-            self.core.on_input(input);
+            self.receive(input);
         }
-    }
-
-    pub async fn shutdown(mut self) {
-        self.runtime.shutdown().await;
     }
 }

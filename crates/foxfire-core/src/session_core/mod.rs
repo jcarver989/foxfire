@@ -36,7 +36,8 @@ pub struct SessionCore {
     foreground: ForegroundOperation,
     queued_prompts: Vec<QueuedPrompt>,
     ended_turn: Option<TurnEnd>,
-    elicitation: Option<PendingElicitation>,
+    pub(crate) questions: Vec<PendingElicitation>,
+    pub(crate) concurrent_questions: bool,
     git_review: GitReview,
     artifact_loads: Vec<(ArtifactId, Option<RequestId>)>,
     prompt_search: PromptSearchState,
@@ -104,7 +105,8 @@ impl SessionCore {
             foreground: ForegroundOperation::Idle,
             queued_prompts: Vec::new(),
             ended_turn: None,
-            elicitation: None,
+            questions: Vec::new(),
+            concurrent_questions: false,
             git_review: GitReview::Closed,
             artifact_loads: Vec::new(),
             prompt_search: PromptSearchState::default(),
@@ -140,8 +142,13 @@ impl SessionCore {
         &self.queued_prompts
     }
 
+    /// Outstanding requests, including those from child sessions.
+    pub fn questions(&self) -> impl ExactSizeIterator<Item = (ElicitationId, Option<&str>, &Elicitation)> {
+        self.questions.iter().map(|p| (p.id, p.session.as_deref(), &p.elicitation))
+    }
+
     pub fn elicitation(&self) -> Option<(ElicitationId, &Elicitation)> {
-        self.elicitation.as_ref().map(|pending| (pending.id, &pending.elicitation))
+        self.questions.last().map(|p| (p.id, &p.elicitation))
     }
 
     pub fn git_review(&self) -> Option<&Arc<ClientState>> {
@@ -190,8 +197,8 @@ impl SessionCore {
     }
 
     pub fn answer_elicitation(&mut self, id: ElicitationId, answer: ElicitationAnswer) {
-        if let Some(pending) = self.elicitation.take_if(|pending| pending.id == id) {
-            pending.answer(answer);
+        if let Some(index) = self.questions.iter().position(|p| p.id == id) {
+            self.questions.remove(index).answer(answer);
         }
     }
 
@@ -354,8 +361,9 @@ impl SessionCore {
                 }
             }
             CommandResult::ElicitationWithdrawn(request) => {
-                if self.elicitation.as_ref().is_some_and(|pending| pending.request_id == request) {
-                    self.dismiss_elicitation();
+                if let Some(index) = self.questions.iter().position(|p| p.request_id == request) {
+                    self.questions.remove(index);
+                    self.effects.push(Effect::ElicitationDismissed);
                 }
             }
             CommandResult::ArtifactLoaded { id, result } => {
@@ -391,7 +399,8 @@ impl SessionCore {
     }
 
     fn dismiss_elicitation(&mut self) {
-        if self.elicitation.take().is_some() {
+        if !self.questions.is_empty() {
+            self.questions.clear();
             self.effects.push(Effect::ElicitationDismissed);
         }
     }

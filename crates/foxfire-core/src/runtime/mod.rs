@@ -13,7 +13,8 @@ use browser_host as host;
 use native_host as host;
 
 use crate::command::{Command, CommandResult};
-use crate::session_core::Input;
+use crate::connection::Session;
+use crate::session_core::{Effect, Input, SessionCore};
 use agent::Requests;
 use agent_client_protocol::{RawJsonRpcId, RequestCancellation};
 use foxfire_acp::client::{AcpClientHandle, AcpEvent};
@@ -28,6 +29,59 @@ use futures::stream::FuturesUnordered;
 use git_review::GitReviewRuntime;
 use std::collections::VecDeque;
 use tokio::sync::mpsc::UnboundedReceiver;
+
+/// An opened session with a single owner for its reducer, requests and execution.
+pub struct LiveSession {
+    pub core: SessionCore,
+    pub runtime: SessionRuntime,
+}
+
+impl LiveSession {
+    pub fn start(session: Session) -> Self {
+        let (config, runtime) = session.into_core();
+        Self { core: SessionCore::new(config), runtime }
+    }
+
+    /// Existing single-dialog hosts replace the previous question instead.
+    pub fn concurrent_questions(mut self) -> Self {
+        self.core.concurrent_questions = true;
+        self
+    }
+
+    pub fn receive(&mut self, input: Input) {
+        let source = match &input {
+            Input::Event(event @ (AcpEvent::ElicitationRequest { .. } | AcpEvent::PermissionRequest { .. })) => {
+                event.session_id().map(ToString::to_string)
+            }
+            _ => return self.core.on_input(input),
+        };
+        let previous = self.core.questions.last().map(|q| q.id);
+        self.core.on_input(input);
+        if let Some(question) = self.core.questions.last_mut().filter(|q| Some(q.id) != previous) {
+            question.session = source;
+            question.withdrawal = self.runtime.watching.take();
+        }
+    }
+
+    /// Execute commands immediately, leaving presentation effects for the caller.
+    pub fn dispatch(&mut self) -> Vec<Effect> {
+        self.core
+            .take_effects()
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Dispatch(command) => {
+                    self.runtime.dispatch(command);
+                    None
+                }
+                other => Some(other),
+            })
+            .collect()
+    }
+
+    pub async fn shutdown(mut self) {
+        self.runtime.shutdown().await;
+    }
+}
 
 pub struct SessionRuntime {
     handle: AcpClientHandle,

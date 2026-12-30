@@ -705,6 +705,11 @@ fn a_question_the_agent_withdraws_stops_waiting_for_the_user() -> Result<(), Tes
         live.core.submit(None, Submission::from("clean up"));
         live.run_until(|core| core.elicitation().is_some()).await;
 
+        let option = acp::PermissionOption::new("allow", "Allow", acp::PermissionOptionKind::AllowOnce);
+        let _answer = requests.turns.ask(acp::RequestPermissionRequest::new("child", "Continue?", vec![option]));
+        live.run_until(|core| matches!(core.elicitation(), Some((_, Elicitation::Permission { title, .. })) if title == "Continue?")).await;
+        assert_eq!(live.core.questions().map(|(_, source, _)| source).collect::<Vec<_>>(), [Some("child")]);
+
         requests.turns.withdraw();
 
         live.run_until(|core| core.elicitation().is_none()).await;
