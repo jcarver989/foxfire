@@ -7,30 +7,14 @@ mod vars;
 
 pub use command::{CommandRemotes, Instance, InstanceState, Remotes, short_id};
 pub use inventory::{Inventory, Listed, Listing, POLL, POLL_SETTLING};
-pub use spec::{
-    Acp, AcpTarget, Action, Channel, Invocation, Lifecycle, REMOTES_FILE, RemoteSpec, RemotesFile, default_file,
-};
-
+pub use spec::{Acp, AcpTarget, Action, Channel, Invocation, Lifecycle, RemoteSpec};
 pub use vars::expand_variables;
 
 use std::io;
-use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum RemoteError {
-    #[error("could not read {path}: {source}")]
-    Read {
-        path: PathBuf,
-        #[source]
-        source: io::Error,
-    },
-    #[error("{path} is not a remotes file: {source}")]
-    Parse {
-        path: PathBuf,
-        #[source]
-        source: serde_json::Error,
-    },
     #[error("${{{0}}} is not set")]
     Variable(String),
     #[error("the `{action}` command of {remote} is empty")]

@@ -3,16 +3,7 @@ use crate::vars::expand;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RemotesFile {
-    #[serde(default)]
-    pub remotes: Vec<RemoteSpec>,
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,25 +91,6 @@ struct AcpFields {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     websocket: Option<Vec<String>>,
     cwd: String,
-}
-
-pub const REMOTES_FILE: &str = "remotes.json";
-
-#[must_use]
-pub fn default_file() -> Option<PathBuf> {
-    std::env::home_dir().map(|home| home.join(".config").join("clanker").join(REMOTES_FILE))
-}
-
-impl RemotesFile {
-    pub fn read(file: &Path) -> Result<Self, RemoteError> {
-        match fs::read_to_string(file) {
-            Ok(text) => {
-                serde_json::from_str(&text).map_err(|source| RemoteError::Parse { path: file.to_owned(), source })
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(source) => Err(RemoteError::Read { path: file.to_owned(), source }),
-        }
-    }
 }
 
 impl RemoteSpec {

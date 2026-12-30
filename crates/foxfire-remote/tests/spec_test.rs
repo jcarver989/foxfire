@@ -1,14 +1,13 @@
-use foxfire_remote::{Acp, AcpTarget, Action, Channel, Lifecycle, RemoteError, RemoteSpec, RemotesFile};
-use serde_json::json;
+use foxfire_remote::{Acp, AcpTarget, Action, Channel, Lifecycle, RemoteError, RemoteSpec};
+use serde_json::{Value, json};
 use std::error::Error;
-use std::fs;
 use std::path::PathBuf;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 #[test]
-fn a_remotes_file_names_each_remote_with_one_command_per_action() -> TestResult {
-    let file = parse(&json!({ "remotes": [
+fn a_remote_is_named_with_one_command_per_action() -> TestResult {
+    let remotes = parse(json!([
         {
             "name": "patchwave",
             "dir": "/work/patchwave/clankers",
@@ -18,9 +17,9 @@ fn a_remotes_file_names_each_remote_with_one_command_per_action() -> TestResult 
             "runtime": ["clankervm", "connect", "${ID}", "--print-endpoint"],
         },
         { "name": "devbox", "shell": ["ssh", "-t", "devbox"], "acp": { "stdio": ["ssh", "-T", "devbox", "aether", "acp"], "cwd": "/home/me/code" } },
-    ]}))?;
+    ]))?;
 
-    let [patchwave, devbox] = file.remotes.as_slice() else { panic!("two remotes") };
+    let [patchwave, devbox] = remotes.as_slice() else { panic!("two remotes") };
     assert_eq!(patchwave.name, "patchwave");
     assert!(!patchwave.is_static());
     assert!(patchwave.can(Action::List) && patchwave.can_change(Lifecycle::Stop));
@@ -144,7 +143,7 @@ fn an_agent_is_reached_over_stdio_or_where_a_command_says_in_its_cwd() -> TestRe
 #[test]
 fn external_agents_require_an_explicit_cwd() {
     for acp in [json!({"websocket": ["endpoint"]}), json!({"stdio": ["agent"]})] {
-        let error = parse(&json!({"remotes": [{"name": "box", "acp": acp}]})).expect_err("missing cwd");
+        let error = parse(json!([{"name": "box", "acp": acp}])).expect_err("missing cwd");
         assert!(error.to_string().contains("cwd"), "{error}");
     }
 }
@@ -155,8 +154,7 @@ fn an_agent_needs_exactly_one_transport() {
         json!({ "cwd": "/home/me/code" }),
         json!({ "cwd": "/work", "stdio": ["aether", "acp"], "websocket": ["endpoint"] }),
     ] {
-        let error =
-            parse(&json!({ "remotes": [{ "name": "devbox", "acp": acp }] })).expect_err("an agent is reached one way");
+        let error = parse(json!([{ "name": "devbox", "acp": acp }])).expect_err("an agent is reached one way");
 
         assert!(error.to_string().contains("exactly one"), "{error}");
     }
@@ -164,11 +162,11 @@ fn an_agent_needs_exactly_one_transport() {
 
 #[test]
 fn a_diff_server_is_reached_over_stdio_or_where_a_command_says() -> TestResult {
-    let file = parse(&json!({ "remotes": [
+    let remotes = parse(json!([
         { "name": "docker", "diff": { "stdio": ["remote", "exec", "${ID}", "clankerdiff", "serve", "--stdio"] } },
         { "name": "patchwave", "diff": { "websocket": ["endpoint", "${ID}", "diff"] } },
-    ]}))?;
-    let [docker, patchwave] = file.remotes.as_slice() else { panic!("two remotes") };
+    ]))?;
+    let [docker, patchwave] = remotes.as_slice() else { panic!("two remotes") };
 
     let Some(Channel::Stdio(stdio)) = docker.diff(Some("c1"))? else { panic!("a stdio diff server") };
     let Some(Channel::Websocket(endpoint)) = patchwave.diff(Some("mvm-1"))? else { panic!("a websocket diff server") };
@@ -183,53 +181,21 @@ fn a_diff_server_is_reached_over_stdio_or_where_a_command_says() -> TestResult {
 #[test]
 fn a_diff_server_needs_exactly_one_transport() {
     for diff in [json!({}), json!({ "stdio": ["clankerdiff"], "websocket": ["endpoint"] })] {
-        let remotes = json!({ "remotes": [{ "name": "devbox", "diff": diff }] });
-
-        parse(&remotes).expect_err("a diff server is reached one way");
+        parse(json!([{ "name": "devbox", "diff": diff }])).expect_err("a diff server is reached one way");
     }
 }
 
 #[test]
-fn a_remote_has_no_workspace() {
-    let error = parse(&json!({ "remotes": [{ "name": "devbox", "workspace": "~/code" }] }))
-        .expect_err("`workspace` is not a field");
+fn an_unknown_field_is_refused() {
+    for (field, value) in [("workspace", json!("~/code")), ("cwd", json!("/home/me/code")), ("agent", json!(["ssh"]))] {
+        let error = parse(json!([{ "name": "devbox", field: value }])).expect_err("not a field of a remote");
 
-    assert!(error.to_string().contains("workspace"), "{error}");
+        assert!(error.to_string().contains(&format!("unknown field `{field}`")), "{error}");
+    }
 }
 
-#[test]
-fn a_remote_has_no_cwd_of_its_own() {
-    let error = parse(&json!({ "remotes": [{ "name": "devbox", "cwd": "/home/me/code" }] }))
-        .expect_err("`cwd` belongs to `acp`");
-
-    assert!(error.to_string().contains("cwd"), "{error}");
-}
-
-#[test]
-fn a_missing_remotes_file_names_no_remotes() -> TestResult {
-    let dir = tempfile::tempdir()?;
-
-    assert_eq!(RemotesFile::read(&dir.path().join("remotes.json"))?, RemotesFile::default());
-    Ok(())
-}
-
-#[test]
-fn a_remotes_file_with_an_unknown_field_is_refused() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let file = dir.path().join("remotes.json");
-    fs::write(&file, json!({ "remotes": [{ "name": "devbox", "agent": ["ssh"] }] }).to_string())?;
-
-    let error = RemotesFile::read(&file).expect_err("`agent` is not a field");
-
-    assert!(matches!(error, RemoteError::Parse { .. }), "{error}");
-    Ok(())
-}
-
-fn parse(value: &serde_json::Value) -> Result<RemotesFile, Box<dyn Error>> {
-    let dir = tempfile::tempdir()?;
-    let file = dir.path().join("remotes.json");
-    fs::write(&file, value.to_string())?;
-    Ok(RemotesFile::read(&file)?)
+fn parse(remotes: Value) -> Result<Vec<RemoteSpec>, serde_json::Error> {
+    serde_json::from_value(remotes)
 }
 
 fn argv(words: &[&str]) -> Vec<String> {
