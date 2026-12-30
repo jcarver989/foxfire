@@ -11,12 +11,17 @@ pub mod content;
 #[cfg(feature = "client")]
 pub mod conversation;
 pub mod display_meta;
+pub mod elicitation;
 #[cfg(feature = "protocol")]
 pub mod enqueue_prompt;
 #[cfg(feature = "protocol")]
 pub mod mcp_status;
 mod meta;
+#[cfg(all(feature = "client", not(target_arch = "wasm32")))]
+pub mod process;
 pub mod reasoning;
+mod status;
+pub use status::{Activity, ToolStatus};
 
 #[cfg(feature = "websocket")]
 pub mod websocket;

@@ -24,7 +24,7 @@ impl ArtifactReviewDecision {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(tag = "decision", rename_all = "lowercase", try_from = "ReviewForm")]
 pub enum ArtifactReviewSubmission {
     Approved,
@@ -47,7 +47,7 @@ impl std::fmt::Display for ArtifactReviewDecision {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactReviewElicitationMeta {
     pub ui: String,
@@ -70,7 +70,7 @@ impl ArtifactReviewElicitationMeta {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ReviewForm {
     decision: ArtifactReviewDecision,

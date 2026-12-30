@@ -220,7 +220,7 @@ impl Doing {
             Activity::Thinking => Self::Thinking,
             Activity::Responding => Self::Writing,
             Activity::RequiresAction => Self::Waiting,
-            Activity::Working | Activity::Idle => Self::Working,
+            Activity::Switching | Activity::Working | Activity::Idle => Self::Working,
         }
     }
 

@@ -55,7 +55,7 @@ impl From<Activity> for ProgressPhase {
             Activity::Thinking => Self::Thinking,
             Activity::Responding => Self::Responding,
             Activity::RequiresAction => Self::RequiresAction,
-            Activity::Working => Self::Working,
+            Activity::Switching | Activity::Working => Self::Working,
             Activity::Compacting => Self::Compacting,
         }
     }

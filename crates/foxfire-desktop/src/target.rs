@@ -1,8 +1,9 @@
 use crate::agents::{AgentProfile, AgentTransport, CommandLine, EndpointSource, expand_command_line, expand_endpoint};
 use crate::variables::VarError;
 use agent_client_protocol::v2::schema::{AuthMethodId, Implementation};
-use agent_client_protocol::{self as acp, Agent, ByteStreams, Client, ConnectTo, DynConnectTo};
+use agent_client_protocol::{Client, DynConnectTo};
 use clankerdiff_client::ConnectionHeader;
+use foxfire_acp::process::AgentProcess;
 use foxfire_acp::websocket::{self, Endpoint};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_artifacts::store::{StoreError, TmpDir};
@@ -19,11 +20,10 @@ use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::Command;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::{Instant, sleep_until, timeout_at};
 use tokio_tungstenite::tungstenite;
-use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionTarget {
@@ -249,16 +249,9 @@ impl AgentConnector {
 impl Transport for ProcessTransport {
     fn stdio<'a>(&'a self, line: &'a CommandLine, dir: &'a Path) -> TransportFuture<'a, DynConnectTo<Client>> {
         Box::pin(async move {
-            let mut child = command(line, dir)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()
+            let agent = AgentProcess::spawn(&mut command(line, dir))
                 .map_err(|source| ConnectError::Spawn { program: line.command().display().to_string(), source })?;
-            let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-                unreachable!("both pipes were requested at spawn");
-            };
-            Ok(DynConnectTo::new(AgentProcess { child, stdin, stdout }))
+            Ok(DynConnectTo::new(agent))
         })
     }
 
@@ -324,12 +317,6 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 const FIRST_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
 
-struct AgentProcess {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: ChildStdout,
-}
-
 impl From<ConnectError> for ConnectFailure {
     fn from(error: ConnectError) -> Self {
         match error {
@@ -338,13 +325,6 @@ impl From<ConnectError> for ConnectFailure {
             ConnectError::WebSocketHandshakeTimeout => Self::Retryable(error.to_string()),
             error => Self::Other(error.to_string()),
         }
-    }
-}
-
-impl ConnectTo<Client> for AgentProcess {
-    async fn connect_to(self, client: impl ConnectTo<Agent>) -> Result<(), acp::Error> {
-        let Self { child: _child, stdin, stdout } = self;
-        ConnectTo::<Client>::connect_to(ByteStreams::new(stdin.compat_write(), stdout.compat()), client).await
     }
 }
 

@@ -23,14 +23,7 @@ pub struct ToolCall {
     protocol: Box<acp::ToolCallUpdate>,
 }
 
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolStatus {
-    Running,
-    Success,
-    Cancelled,
-    Failed,
-}
+pub use crate::ToolStatus;
 
 impl ToolCall {
     pub fn id(&self) -> &str {

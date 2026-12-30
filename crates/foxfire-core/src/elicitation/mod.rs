@@ -8,42 +8,17 @@ use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::schema::IndexMap;
 use agent_client_protocol::v2::schema::{
     CancelledPermissionOutcome, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
-    PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest, SelectedPermissionOutcome,
+    RequestPermissionOutcome, SelectedPermissionOutcome,
 };
 pub use foxfire_acp::artifact_review::{ArtifactReviewElicitationMeta, ArtifactReviewSubmission};
+use futures::future::AbortHandle;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub enum Elicitation {
-    Form {
-        source: String,
-        message: String,
-        fields: Vec<FormField>,
-    },
-    Url {
-        source: String,
-        message: String,
-        url: String,
-    },
-    ArtifactReview(ArtifactReviewElicitationMeta),
-    /// The agent asks before it acts, offering the choices it understands.
-    Permission {
-        title: String,
-        description: Option<String>,
-        options: Vec<PermissionChoice>,
-    },
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-pub struct PermissionChoice {
-    pub id: String,
-    pub name: String,
-    pub kind: PermissionOptionKind,
-}
+pub use foxfire_acp::elicitation::{Elicitation, PermissionChoice, PermissionKind};
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ElicitationId(u64);
+pub struct ElicitationId(pub u64);
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum ElicitationAnswer {
@@ -58,35 +33,6 @@ impl ElicitationId {
     pub fn next() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
-impl Elicitation {
-    pub fn question(&self) -> String {
-        match self {
-            Self::Form { message, .. } | Self::Url { message, .. } => message.clone(),
-            Self::ArtifactReview(review) => format!("Review {}", review.title),
-            Self::Permission { title, .. } => title.clone(),
-        }
-    }
-
-    pub fn permission(request: &RequestPermissionRequest) -> Self {
-        let options = request
-            .options
-            .iter()
-            .map(|option| PermissionChoice {
-                id: option.option_id.to_string(),
-                name: option.name.clone(),
-                kind: option.kind.clone(),
-            })
-            .collect();
-        Self::Permission { title: request.title.clone(), description: request.description.clone(), options }
-    }
-}
-
-impl PermissionChoice {
-    pub fn allows(&self) -> bool {
-        matches!(self.kind, PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways)
     }
 }
 
@@ -128,6 +74,8 @@ pub struct PendingElicitation {
     pub(crate) id: ElicitationId,
     pub(crate) elicitation: Elicitation,
     pub request_id: RawJsonRpcId,
+    pub(crate) session: Option<String>,
+    pub(crate) withdrawal: Option<AbortHandle>,
     reply: Option<Box<dyn FnOnce(ElicitationAnswer) + Send>>,
 }
 
@@ -137,7 +85,14 @@ impl PendingElicitation {
         elicitation: Elicitation,
         reply: impl FnOnce(ElicitationAnswer) + Send + 'static,
     ) -> Self {
-        Self { id: ElicitationId::next(), elicitation, request_id, reply: Some(Box::new(reply)) }
+        Self {
+            session: None,
+            withdrawal: None,
+            id: ElicitationId::next(),
+            elicitation,
+            request_id,
+            reply: Some(Box::new(reply)),
+        }
     }
 
     pub fn answer(mut self, answer: ElicitationAnswer) {
@@ -149,6 +104,9 @@ impl PendingElicitation {
 
 impl Drop for PendingElicitation {
     fn drop(&mut self) {
+        if let Some(watch) = self.withdrawal.take() {
+            watch.abort();
+        }
         if let Some(reply) = self.reply.take() {
             reply(ElicitationAnswer::Cancel);
         }
