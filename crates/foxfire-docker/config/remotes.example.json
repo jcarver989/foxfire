@@ -3,7 +3,7 @@
     {
       "name": "foxfire",
       "dir": "~/code/foxfire",
-      "env": { "PATH": "/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:/usr/bin:/bin" },
+      "env": { "PATH": "$HOME/.docker/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:/usr/bin:/bin:/Applications/Docker.app/Contents/Resources/bin" },
       "list": ["~/.cargo/bin/foxfire-docker", "list", "$NAME"],
       "launch": ["~/.cargo/bin/foxfire-docker", "launch", "$NAME", "--env-file", "$HOME/.foxfire/agent.env"],
       "suspend": ["docker", "container", "stop", "$ID"],
@@ -16,7 +16,7 @@
     {
       "name": "rouge",
       "dir": "~/code/rouge",
-      "env": { "PATH": "/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:/usr/bin:/bin" },
+      "env": { "PATH": "$HOME/.docker/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:/usr/bin:/bin:/Applications/Docker.app/Contents/Resources/bin" },
       "list": ["~/.cargo/bin/foxfire-docker", "list", "$NAME"],
       "launch": ["~/.cargo/bin/foxfire-docker", "launch", "$NAME", "--env-file", "$HOME/.foxfire/agent.env"],
       "suspend": ["docker", "container", "stop", "$ID"],
