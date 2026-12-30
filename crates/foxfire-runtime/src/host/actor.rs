@@ -39,7 +39,8 @@ pub enum SpawnError {
     LimitExceeded,
 }
 
-type Completion<T> = Box<dyn FnOnce(&mut T, &mut Context<T>) + Send>;
+/// Commit an external input or completed task as a single actor turn.
+pub type Completion<T> = Box<dyn FnOnce(&mut T, &mut Context<T>) + Send>;
 type TaskResult<T> = (Option<ClientId>, Completion<T>);
 
 struct Topic {
@@ -220,24 +221,39 @@ pub(super) async fn run<T: Instance>(
     let mut mailbox = launch.publish::<T::Contract>();
     let turns = async {
         while !launch.stop.is_cancelled() {
-            tokio::select! {
+            let (origin, complete) = tokio::select! {
+                input = actor.next_turn() => {
+                    let Some(complete) = input else {
+                        launch.stop.cancel();
+                        break;
+                    };
+                    (None, complete)
+                }
                 Some(done) = cx.tasks.join_next() => {
-                    let Ok((origin, complete)) = done else { break };
-                    cx.origin = origin;
-                    cx.cancellation = launch.stop.child_token();
-                    complete(&mut actor, &mut cx);
-                    if cx.finish(true).is_err() { break; }
+                    let Ok(result) = done else { break };
+                    result
                 }
                 message = mailbox.recv() => {
                     let Some(command) = message else { break };
                     cx.execute(&mut actor, command, &methods).await;
+                    continue;
                 }
+            };
+            cx.origin = origin;
+            cx.cancellation = launch.stop.child_token();
+            complete(&mut actor, &mut cx);
+            if cx.finish(true).is_err() {
+                break;
             }
         }
     };
     // Only instance shutdown may interrupt a turn. Even a panicking turn must join its children.
     let turns = AssertUnwindSafe(turns).catch_unwind();
-    let _ = launch.stop.run_until_cancelled(turns).await;
+    let result = launch.stop.run_until_cancelled(turns).await;
     drop(mailbox);
     cx.tasks.shutdown().await;
+    drop(cx);
+    if !matches!(result, Some(Err(_))) {
+        actor.shutdown().await;
+    }
 }

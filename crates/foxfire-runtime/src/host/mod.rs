@@ -13,7 +13,7 @@ use futures::future::BoxFuture;
 
 use crate::client::Contract;
 use crate::{Block, Method, RuntimeError};
-pub use actor::{Context, SpawnError};
+pub use actor::{Completion, Context, SpawnError};
 use actor::{Dispatch, Handler};
 
 pub use registry::{Runtime, RuntimeBuilder};
@@ -41,6 +41,18 @@ impl Default for Limits {
 pub trait Instance: Sized + Send + 'static {
     type Contract: Block;
     fn initial_state(&self) -> <Self::Contract as Block>::State;
+
+    /// Await an unsolicited input from an instance-owned resource. This wait must
+    /// be cancellation safe: a mailbox turn or task completion can win the race.
+    /// Return `None` when the resource ends to retire this instance.
+    fn next_turn(&mut self) -> impl Future<Output = Option<Completion<Self>>> + Send {
+        std::future::pending()
+    }
+
+    /// Release owned resources after admission stops and child tasks have joined.
+    fn shutdown(self) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
 }
 
 type Config<T> = <<T as Instance>::Contract as Block>::Config;
