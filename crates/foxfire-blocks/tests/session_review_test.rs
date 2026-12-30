@@ -8,13 +8,13 @@ use clankerdiff_client::{
     RepositoryAction, ReviewTarget,
 };
 use clankerdiff_core::{DiffSide, LineAnchor, Review, ReviewSubmission, SourcePath};
-use foxfire_blocks::diff::{Diff, DiffError, DiffExt, LiveRequest};
+use foxfire_blocks::diff::{Diff, DiffView, LiveRequest};
 use foxfire_blocks::file_tree::FileTree;
 use foxfire_blocks::session::ReviewDriver;
 use foxfire_blocks::workspace;
 use foxfire_core::command::{CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource};
 use foxfire_core::testing::TestWorkspace;
-use foxfire_runtime::{Block, CallError, RuntimeError};
+use foxfire_runtime::{Block, RuntimeError};
 use futures::FutureExt;
 use thiserror::Error;
 
@@ -55,7 +55,11 @@ async fn live_reviews_have_private_targets_and_support_navigation_and_comments()
     }
     let tree = client.list().await?.into_iter().find(|info| info.kind == FileTree::NAME).ok_or(Error::Missing)?;
     let tree = client.attach::<FileTree>(tree.id).await?;
-    assert_eq!(tree.state().await?.state.selected.as_ref().ok_or(Error::Missing)?.as_str(), "file");
+    assert!(tree.state().await?.state.selected.is_none());
+    let diff = client.list().await?.into_iter().find(|info| info.kind == Diff::NAME).ok_or(Error::Missing)?;
+    let state = client.attach::<Diff>(diff.id).await?.state().await?;
+    assert!(matches!(state.state.view, DiffView::Empty));
+    assert!(serde_json::to_value(&state.state)?["live"].is_number());
     second.dispatch(open);
     document(&mut second, |_| true).await;
     assert_eq!(client.list().await?.len(), 4);
@@ -89,11 +93,9 @@ async fn repository_actions_require_the_embedded_driver_and_preserve_the_origin(
     let mut review = ReviewDriver::new(client.clone());
     review.dispatch(GitReviewCommand::Open(ReviewSource::Local(repo.root().to_owned())));
     document(&mut review, |_| true).await;
-    let diff = client.list().await?.into_iter().find(|info| info.kind == Diff::NAME).ok_or(Error::Missing)?;
-    let diff = client.attach::<Diff>(diff.id).await?;
     let event = DiffReviewEvent::RepositoryAction(RepositoryAction::StageAll);
-    let wire: LiveRequest = serde_json::from_value(serde_json::json!({"embedded": true, "event": event}))?;
-    assert!(matches!(diff.review(wire).await, Err(CallError::Domain(DiffError::Unavailable))));
+    let wire = serde_json::json!({"embedded": true, "event": event});
+    assert!(serde_json::from_value::<LiveRequest>(wire).is_err());
     assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "");
     let origin = Some(RequestId::default());
     review.dispatch(GitReviewCommand::Event(origin, event));

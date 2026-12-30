@@ -1,9 +1,14 @@
 //! Application-level composition. Neither block needs to know about the other.
 
-use foxfire_runtime::{BlockHandle, BlockId, CallError, Client, Events, Lifetime, RuntimeError, Watch};
-use futures::StreamExt;
+use clankerdiff_client::ClientState;
+#[cfg(feature = "session")]
+use foxfire_runtime::BlockId;
+use foxfire_runtime::{BlockHandle, CallError, Client, Event, Lifetime, RuntimeError, Subscription, Watch};
+use std::sync::Arc;
 
-use crate::diff::{Diff, DiffConfig, DiffError, DiffExt, DiffState, DiffView, DocumentRevision, Side};
+use crate::diff::{
+    Diff, DiffConfig, DiffError, DiffExt, DiffState, DiffView, DocumentRevision, LivePage, LiveRevision, Side,
+};
 use crate::file_tree::{FileTree, TreeConfig};
 use crate::files::{FileSelected, RepoPath};
 
@@ -21,6 +26,31 @@ pub async fn wait_for_document(
             _ => {
                 watch.changed().await.map_err(|_| RuntimeError::Closed)?;
             }
+        }
+    }
+}
+
+/// Assemble one renderer publication. On `StaleDocument`, retry with the latest watched revision.
+pub async fn read_live(
+    diff: &BlockHandle<Diff>,
+    revision: LiveRevision,
+) -> Result<Arc<ClientState>, CallError<DiffError>> {
+    let mut text = String::new();
+    loop {
+        let offset = text.len() as u64;
+        match diff.live_page(revision, offset).await? {
+            LivePage::Complete(model) if offset == 0 => return Ok(model),
+            LivePage::Fragment(page) => {
+                text.push_str(&page.text);
+                match page.next {
+                    Some(next) if next == text.len() as u64 && next > offset => (),
+                    None => {
+                        return serde_json::from_str(&text).map_err(|_| CallError::Domain(DiffError::LoadFailed));
+                    }
+                    _ => return Err(CallError::Domain(DiffError::InvalidPage)),
+                }
+            }
+            LivePage::Complete(_) => return Err(CallError::Domain(DiffError::InvalidPage)),
         }
     }
 }
@@ -46,6 +76,7 @@ pub async fn follow_selection(
     }
 }
 
+#[cfg(feature = "session")]
 /// The private instances of an open review, without connection-specific handles.
 #[derive(Clone, Copy, Debug)]
 pub struct ReviewLease {
@@ -69,10 +100,12 @@ impl ReviewPair {
         Ok(Self { tree, diff: diff? })
     }
 
+    #[cfg(feature = "session")]
     pub(crate) fn lease(&self) -> ReviewLease {
         ReviewLease { tree: *self.tree.id(), diff: *self.diff.id() }
     }
 
+    #[cfg(feature = "session")]
     pub(crate) async fn resume(client: &Client, ids: ReviewLease) -> Result<Self, RuntimeError> {
         let (tree, diff) = tokio::join!(client.attach::<FileTree>(ids.tree), client.attach::<Diff>(ids.diff));
         match (tree, diff) {
@@ -85,14 +118,20 @@ impl ReviewPair {
         Self::create(client).await
     }
 
-    pub(crate) async fn follow(self, mut events: Events<FileSelected>) -> Result<(), String> {
-        while let Some(event) = events.next().await {
-            let event = event.map_err(|e| e.to_string())?;
-            let _ = activate(&self.diff, event.data).await;
-        }
-        Err(RuntimeError::Closed.to_string())
+    pub(crate) async fn follow(&self, client: &Client) -> Result<Subscription, RuntimeError> {
+        let diff = self.diff.clone();
+        client
+            .on(&self.tree, move |event: Event<FileSelected>| {
+                let target = diff.clone();
+                async move {
+                    let selected = event.data;
+                    target.open(selected.path, selected.line.map_or(1, u32::from), Side::New).await
+                }
+            })
+            .await
     }
 
+    #[cfg(feature = "session")]
     pub(crate) async fn close(self) -> Result<(), RuntimeError> {
         close_pair(&self.tree, &self.diff).await
     }
@@ -103,47 +142,28 @@ async fn close_pair(tree: &BlockHandle<FileTree>, diff: &BlockHandle<Diff>) -> R
     tree.and(diff)
 }
 
-async fn activate(diff: &BlockHandle<Diff>, selected: FileSelected) -> Result<(), CallError<DiffError>> {
-    diff.open(selected.path, selected.line.map_or(1, u32::from), Side::New).await
+/// Session-owned views connected by a guard for future file activations.
+/// Drop just `selection` to leave both instances usable but unlinked.
+pub struct CodeReview {
+    pub tree: BlockHandle<FileTree>,
+    pub diff: BlockHandle<Diff>,
+    pub selection: Subscription,
 }
 
-#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-pub use native::CodeReview;
-
-#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-mod native {
-    use super::{BlockHandle, Client, Diff, FileSelected, FileTree, ReviewPair, RuntimeError, activate, close_pair};
-    use foxfire_runtime::{Event, Subscription};
-
-    /// Session-owned views connected by a guard for future file activations.
-    /// Drop just `selection` to leave both instances usable but unlinked.
-    pub struct CodeReview {
-        pub tree: BlockHandle<FileTree>,
-        pub diff: BlockHandle<Diff>,
-        pub selection: Subscription,
+impl CodeReview {
+    /// Create a private pair and subscribe before returning either handle.
+    pub async fn create(client: &Client) -> Result<Self, RuntimeError> {
+        let pair = ReviewPair::create(client).await?;
+        let selection = pair.follow(client).await;
+        if selection.is_err() {
+            let _ = close_pair(&pair.tree, &pair.diff).await;
+        }
+        Ok(Self { tree: pair.tree, diff: pair.diff, selection: selection? })
     }
 
-    impl CodeReview {
-        /// Create a private pair and subscribe before returning either handle.
-        pub async fn create(client: &Client) -> Result<Self, RuntimeError> {
-            let ReviewPair { tree, diff } = ReviewPair::create(client).await?;
-            let target = diff.clone();
-            let selection = client
-                .on(&tree, move |event: Event<FileSelected>| {
-                    let target = target.clone();
-                    async move { activate(&target, event.data).await }
-                })
-                .await;
-            if selection.is_err() {
-                let _ = close_pair(&tree, &diff).await;
-            }
-            Ok(Self { tree, diff, selection: selection? })
-        }
-
-        /// Stop the callback and release both session leases promptly.
-        pub async fn close(self) -> Result<(), RuntimeError> {
-            self.selection.cancel().await;
-            close_pair(&self.tree, &self.diff).await
-        }
+    /// Stop the callback and release both session leases promptly.
+    pub async fn close(self) -> Result<(), RuntimeError> {
+        self.selection.cancel().await;
+        close_pair(&self.tree, &self.diff).await
     }
 }

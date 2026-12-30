@@ -1,6 +1,8 @@
 //! Independent, revision-pinned views of a workspace review.
 
-use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent, LookupReply};
+use clankerdiff_client::{
+    BaseSelection as GitBase, ClientError, ClientState, DiffReviewEvent, Lookup, LookupReply, ReviewTarget,
+};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -55,43 +57,36 @@ pub struct DocumentRevision(u64);
 pub struct DiffState {
     pub base: BaseSelection,
     pub view: DiffView,
-    /// Latest immutable renderer model, only populated for live reviews.
+    /// Latest renderer publication, read separately from the watch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<serde_json::Value>")]
-    pub live: Option<LiveState>,
+    pub live: Option<LiveRevision>,
 }
 
-/// A publication preserves Clankerdiff's shared document and file identities.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct LiveState(pub Arc<ClientState>);
+/// Opaque identifier scoped to one publication in one view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LiveRevision(u64);
 
-impl PartialEq for LiveState {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-impl Eq for LiveState {}
-
-/// Only the embedded host may perform Git writes.
+/// Small publications preserve the renderer's shared identities locally.
+/// Larger ones use consecutive UTF-8 fragments of the same `ClientState` JSON.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-pub struct LiveRequest {
-    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    #[serde(skip)]
-    embedded: bool,
-    #[schemars(with = "serde_json::Value")]
-    event: Option<DiffReviewEvent>,
+pub enum LivePage {
+    Complete(#[schemars(with = "serde_json::Value")] Arc<ClientState>),
+    Fragment(DocumentPage),
 }
 
-#[cfg(feature = "client")]
-impl LiveRequest {
-    pub(crate) fn new(event: Option<DiffReviewEvent>) -> Self {
-        Self {
-            #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-            embedded: true,
-            event,
-        }
-    }
+/// Live reads and navigation cannot express repository mutations.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum LiveRequest {
+    Start,
+    Lookup(#[schemars(with = "serde_json::Value")] Lookup),
+    SetBase(#[schemars(with = "serde_json::Value")] GitBase),
+    SetTarget(#[schemars(with = "serde_json::Value")] ReviewTarget),
+    Refresh,
 }
+
+/// Privileged repository and review lifecycle operations.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LiveWrite(#[schemars(with = "serde_json::Value")] pub DiffReviewEvent);
 
 /// Result of a live review command, retaining the renderer's lookup token.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -147,10 +142,14 @@ pub enum DiffError {
 }
 
 /// Inspect patches or drive an embedded Git review.
-#[block(name = "foxfire.diff", version = 1, config = DiffConfig, state = DiffState)]
+#[block(name = "foxfire.diff", version = 2, config = DiffConfig, state = DiffState)]
 pub trait Diff {
     /// Start or interact with this instance's embedded review.
     fn review(request: LiveRequest) -> Result<LiveReply, DiffError>;
+    /// Read the current publication from byte zero or the previous page's cursor.
+    fn live_page(revision: LiveRevision, offset: u64) -> Result<LivePage, DiffError>;
+    /// Apply a privileged action. Read-only hosts must deny this method.
+    fn repository_action(request: LiveWrite) -> Result<LiveReply, DiffError>;
     /// Accept a selection; watch the view for completion.
     fn open(path: RepoPath, line: u32, side: Side) -> Result<(), DiffError>;
     /// Switch comparisons and reload any selection.

@@ -6,7 +6,6 @@ mod suite;
 use foxfire_blocks::session::BlockSession;
 use foxfire_blocks::workspace;
 use foxfire_core::command::{Command, GitReviewCommand, ReviewSource};
-use foxfire_core::runtime::SessionDriver;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::Lifetime;
 use foxfire_runtime::{Block, Catalog, Client, FrameTransport, Grants, Remote, RpcServer, Runtime};
@@ -40,7 +39,8 @@ async fn empty_object_config_ensures_the_same_workspace_as_rust() -> TestResult 
 async fn reconnect_rebinds_private_review_across_distinct_transports() -> TestResult {
     let repo = TestWorkspace::new().git_init().file("file", "original\n");
     repo.commit("initial");
-    repo.write("file", "changed\n");
+    // Exercise multi-page renderer reads on both initial attach and resume.
+    repo.write("file", "changed 🦊\n".repeat(7000));
     let host = workspace::builder(repo.root()).await?.build()?;
     let server = RpcServer::new(&host, Duration::from_secs(60));
     let mut token = None;

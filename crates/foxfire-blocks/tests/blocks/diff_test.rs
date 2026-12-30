@@ -1,5 +1,37 @@
 use super::*;
-use foxfire_blocks::diff::{self, BaseSelection, Repository};
+use clankerdiff_client::DiffScope;
+use foxfire_blocks::diff::{self, BaseSelection, LivePage, LiveRequest, Repository};
+
+#[tokio::test]
+async fn live_publications_are_small_and_reads_are_view_pinned() -> TestResult {
+    let fixture = Fixture::open(repository()).await?;
+    let first = fixture.diff().await?;
+    let other = fixture.diff().await?;
+    first.review(LiveRequest::Start).await?;
+    other.review(LiveRequest::Start).await?;
+    let mut watch = first.watch().await?;
+    let old = loop {
+        let state = &watch.current().state;
+        let revision = state.live.ok_or(TestError::Ended)?;
+        assert!(serde_json::to_vec(state)?.len() < 128);
+        assert!(matches!(other.live_page(revision, 0).await, Err(CallError::Domain(DiffError::StaleDocument))));
+        match first.live_page(revision, 0).await {
+            Ok(LivePage::Complete(model)) if model.snapshot.as_ref().is_some_and(|doc| doc.files.len() == 2) => {
+                break revision;
+            }
+            Ok(_) | Err(CallError::Domain(DiffError::StaleDocument)) => {
+                watch.changed().await?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    first.review(LiveRequest::SetTarget(DiffScope::Staged.into())).await?;
+    while watch.current().state.live == Some(old) {
+        watch.changed().await?;
+    }
+    assert!(matches!(first.live_page(old, 0).await, Err(CallError::Domain(DiffError::StaleDocument))));
+    fixture.shutdown().await
+}
 
 #[tokio::test]
 async fn document_pages_are_utf8_bounded_and_pinned_to_one_load() -> TestResult {

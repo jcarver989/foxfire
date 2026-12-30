@@ -1,6 +1,6 @@
 use super::{
     BaseSelection, ChangedFilesPage, Diff, DiffConfig, DiffError, DiffState, DiffTarget, DiffView, DocumentPage,
-    DocumentRevision, LiveReply, LiveRequest, LiveState, RepoPath, Side,
+    DocumentRevision, LivePage, LiveReply, LiveRequest, LiveRevision, LiveWrite, RepoPath, Side,
 };
 use clankerdiff_client::{
     ClientError, ClientOptions, ClientState, ClientSubscription, ConnectionState, DiffClient, DiffReviewEvent,
@@ -150,6 +150,8 @@ pub struct DiffActor {
     load: Option<(DocumentRevision, oneshot::Sender<()>)>,
     document: Option<(DocumentRevision, String)>,
     live: Option<(DiffClient, DiffServer)>,
+    publication: Option<Arc<ClientState>>,
+    encoded: Option<String>,
 }
 
 impl Instance for DiffActor {
@@ -160,6 +162,16 @@ impl Instance for DiffActor {
 }
 
 impl DiffActor {
+    fn publish(&mut self, state: Arc<ClientState>, cx: &mut Context<Self>) {
+        let changed = self.publication.as_ref().is_none_or(|old| !old.same_snapshot(&state));
+        self.publication = Some(state);
+        self.encoded = None;
+        cx.state_mut().live = Some(LiveRevision(NEXT_DOCUMENT.fetch_add(1, Ordering::Relaxed)));
+        if changed {
+            let _ = self.request(cx.state().view.target(), cx);
+        }
+    }
+
     fn follow(mut updates: ClientSubscription, cx: &mut Context<Self>) -> Result<(), DiffError> {
         cx.spawn(async move { (updates.changed().await, updates) }, |actor, (result, updates), cx| {
             let state = result
@@ -170,11 +182,7 @@ impl DiffActor {
                 .unwrap_or_else(|error| {
                     Arc::new(ClientState { connection: ConnectionState::Failed(error), ..ClientState::default() })
                 });
-            let changed = cx.state().live.as_ref().is_none_or(|old| !old.0.same_snapshot(&state));
-            cx.state_mut().live = Some(LiveState(state));
-            if changed {
-                let _ = actor.request(cx.state().view.target(), cx);
-            }
+            actor.publish(state, cx);
         })
         .map_err(|_| DiffError::Busy)
     }
@@ -187,9 +195,8 @@ impl DiffActor {
         // Reserve a unique generation even for a reopen. Only publish it on success.
         let revision = DocumentRevision(NEXT_DOCUMENT.fetch_add(1, Ordering::Relaxed));
         // FileSelected must use the renderer's exact target, including a commit or branch.
-        if let Some(live) = &cx.state().live {
+        if let Some(live) = &self.publication {
             let result = live
-                .0
                 .snapshot
                 .as_deref()
                 .ok_or(DiffError::Unavailable)
@@ -260,27 +267,7 @@ impl DiffView {
 #[block_impl(super::Diff)]
 impl DiffActor {
     async fn review(&mut self, request: LiveRequest, cx: &mut Context<Self>) -> Result<LiveReply, DiffError> {
-        if !request.embedded
-            && !matches!(
-                request.event,
-                None | Some(
-                    DiffReviewEvent::Lookup(_)
-                        | DiffReviewEvent::SetBase(_)
-                        | DiffReviewEvent::SetTarget(_)
-                        | DiffReviewEvent::Refresh
-                )
-            )
-        {
-            return Err(DiffError::Unavailable);
-        }
-        if let Some(event) = request.event {
-            let (client, _) = self.live.as_ref().ok_or(DiffError::Unavailable)?;
-            return Ok(match event {
-                DiffReviewEvent::Lookup(lookup) => LiveReply::Lookup(client.lookup(lookup).await),
-                event => LiveReply::Action(client.handle(event).await),
-            });
-        }
-        if self.live.is_none() {
+        if matches!(request, LiveRequest::Start) && self.live.is_none() {
             // The live engine serves a whole repository, never widen a subtree grant.
             let repo =
                 self.repository.as_ref().filter(|r| r.prefix.as_os_str().is_empty()).ok_or(DiffError::Unavailable)?;
@@ -291,10 +278,48 @@ impl DiffActor {
                 .await
                 .map_err(|_| DiffError::LoadFailed)?;
             Self::follow(client.subscribe(), cx)?;
-            cx.state_mut().live = Some(LiveState(client.state()));
+            self.publish(client.state(), cx);
             self.live = Some((client, server));
         }
-        Ok(LiveReply::Action(Ok(())))
+        let (client, _) = self.live.as_ref().ok_or(DiffError::Unavailable)?;
+        let event = match request {
+            LiveRequest::Start => return Ok(LiveReply::Action(Ok(()))),
+            LiveRequest::Lookup(lookup) => return Ok(LiveReply::Lookup(client.lookup(lookup).await)),
+            LiveRequest::SetBase(base) => DiffReviewEvent::SetBase(base),
+            LiveRequest::SetTarget(target) => DiffReviewEvent::SetTarget(target),
+            LiveRequest::Refresh => DiffReviewEvent::Refresh,
+        };
+        Ok(LiveReply::Action(client.handle(event).await))
+    }
+
+    async fn repository_action(&mut self, request: LiveWrite) -> Result<LiveReply, DiffError> {
+        let (client, _) = self.live.as_ref().ok_or(DiffError::Unavailable)?;
+        match request.0 {
+            event @ (DiffReviewEvent::RepositoryAction(_)
+            | DiffReviewEvent::SubmitReview(_)
+            | DiffReviewEvent::Cancel) => Ok(LiveReply::Action(client.handle(event).await)),
+            _ => Err(DiffError::Unavailable),
+        }
+    }
+
+    fn live_page(
+        &mut self,
+        revision: LiveRevision,
+        offset: u64,
+        cx: &mut Context<Self>,
+    ) -> Result<LivePage, DiffError> {
+        if cx.state().live != Some(revision) {
+            return Err(DiffError::StaleDocument);
+        }
+        let state = self.publication.as_ref().ok_or(DiffError::StaleDocument)?;
+        if self.encoded.is_none() {
+            self.encoded = Some(serde_json::to_string(state).map_err(|_| DiffError::LoadFailed)?);
+        }
+        let text = self.encoded.as_deref().ok_or(DiffError::LoadFailed)?;
+        if text.len() <= 65536 {
+            return if offset == 0 { Ok(LivePage::Complete(state.clone())) } else { Err(DiffError::InvalidPage) };
+        }
+        page(text, offset, 65536).map(LivePage::Fragment)
     }
 
     fn open(&mut self, path: RepoPath, line: u32, side: Side, cx: &mut Context<Self>) -> Result<(), DiffError> {
@@ -332,13 +357,17 @@ impl DiffActor {
     fn document(&self, revision: DocumentRevision, offset: u64, limit: u32) -> Result<DocumentPage, DiffError> {
         let (_, text) =
             self.document.as_ref().filter(|(current, _)| *current == revision).ok_or(DiffError::StaleDocument)?;
-        let start = usize::try_from(offset).map_err(|_| DiffError::InvalidPage)?;
-        if !(4..=65536).contains(&limit) || !text.is_char_boundary(start) {
-            return Err(DiffError::InvalidPage);
-        }
-        let end = text.floor_char_boundary(start.saturating_add(limit as usize));
-        Ok(DocumentPage { text: text[start..end].to_owned(), next: (end < text.len()).then_some(end as u64) })
+        page(text, offset, limit)
     }
+}
+
+fn page(text: &str, offset: u64, limit: u32) -> Result<DocumentPage, DiffError> {
+    let start = usize::try_from(offset).map_err(|_| DiffError::InvalidPage)?;
+    if !(4..=65536).contains(&limit) || !text.is_char_boundary(start) {
+        return Err(DiffError::InvalidPage);
+    }
+    let end = text.floor_char_boundary(start.saturating_add(limit as usize));
+    Ok(DocumentPage { text: text[start..end].to_owned(), next: (end < text.len()).then_some(end as u64) })
 }
 
 #[cfg(test)]

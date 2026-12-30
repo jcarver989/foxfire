@@ -4,20 +4,17 @@ use std::collections::VecDeque;
 use std::future::pending;
 use std::sync::Arc;
 
-use clankerdiff_client::{ClientError, ClientState, ConnectionState, DiffReviewEvent, LookupReply, LookupRequest};
-use clankerdiff_core::SourcePath;
+use clankerdiff_client::{ClientError, ClientState, ConnectionState, DiffReviewEvent, LookupReply};
 use foxfire_core::command::{CommandResult, GitReviewCommand, Reply, RequestId, ReviewSource};
-use foxfire_runtime::{CallError, Client, Events, RuntimeError, Watch};
+use foxfire_runtime::{CallError, Client, RuntimeError, Subscription, Watch};
 use futures::future::BoxFuture;
 use futures::stream::{FuturesUnordered, StreamExt};
 
-use crate::code_review::{ReviewLease, ReviewPair};
-use crate::diff::{DiffError, DiffExt, DiffState, LiveReply, LiveRequest};
-use crate::file_tree::FileTreeExt;
-use crate::files::{FileSelected, RepoPath};
+use crate::code_review::{ReviewLease, ReviewPair, read_live};
+use crate::diff::{DiffError, DiffExt, DiffState, LiveReply, LiveRequest, LiveRevision, LiveWrite};
 
 type Request = (Option<RequestId>, DiffReviewEvent);
-type Streams = (Events<FileSelected>, Watch<DiffState>);
+type Streams = (Subscription, Watch<DiffState>);
 type Closing = FuturesUnordered<BoxFuture<'static, ()>>;
 
 /// A private pair of session-owned blocks per open review.
@@ -48,7 +45,9 @@ enum Phase {
 struct Live {
     pair: ReviewPair,
     watch: Watch<DiffState>,
-    follow: BoxFuture<'static, Result<(), String>>,
+    requested: Option<LiveRevision>,
+    read: Option<BoxFuture<'static, Result<Arc<ClientState>, CallError<DiffError>>>>,
+    selection: Subscription,
     action: Option<BoxFuture<'static, CommandResult>>,
 }
 
@@ -201,12 +200,18 @@ impl Session {
                         Err(error) => return self.fail(error.to_string(), None),
                     };
                     self.lease = Some(pair.lease());
-                    self.phase = Phase::Subscribing(pair.clone(), Box::pin(subscribe(pair)));
+                    self.phase = Phase::Subscribing(pair.clone(), Box::pin(subscribe(client.clone(), pair)));
                 }
                 Phase::Subscribing(pair, setup) => match setup.await {
-                    Ok((events, watch)) => {
-                        let follow = Box::pin(pair.clone().follow(events));
-                        self.phase = Phase::Live(Box::new(Live { pair: pair.clone(), watch, follow, action: None }));
+                    Ok((selection, watch)) => {
+                        self.phase = Phase::Live(Box::new(Live {
+                            pair: pair.clone(),
+                            watch,
+                            selection,
+                            action: None,
+                            requested: None,
+                            read: None,
+                        }));
                     }
                     Err(error) => {
                         let pair = pair.clone();
@@ -218,11 +223,12 @@ impl Session {
                     }
                 },
                 Phase::Live(live) => {
-                    if let Some(model) = &live.watch.current().state.live
-                        && !self.last.as_ref().is_some_and(|last| Arc::ptr_eq(last, &model.0))
+                    if let Some(revision) = live.watch.current().state.live
+                        && live.requested != Some(revision)
                     {
-                        self.last = Some(model.0.clone());
-                        return publication(&model.0, remote);
+                        live.requested = Some(revision);
+                        let diff = live.pair.diff.clone();
+                        live.read = Some(Box::pin(async move { read_live(&diff, revision).await }));
                     }
                     if live.action.is_none()
                         && let Some((origin, event)) = requests.pop_front()
@@ -232,7 +238,21 @@ impl Session {
                             Some(Box::pin(async move { CommandResult::Reply(origin, handle(&pair, event).await) }));
                     }
                     let error = tokio::select! {
-                        result = &mut live.follow => result.err().unwrap_or_else(|| RuntimeError::Closed.to_string()),
+                        result = async { live.read.as_mut().expect("pending read").await }, if live.read.is_some() => {
+                            live.read = None;
+                            match result {
+                                Ok(model) => {
+                                    self.last = Some(model.clone());
+                                    return publication(&model, remote);
+                                }
+                                Err(CallError::Domain(DiffError::StaleDocument)) => continue,
+                                Err(error) => error.to_string(),
+                            }
+                        }
+                        result = live.selection.finished() => match result {
+                            Ok(()) => RuntimeError::Closed.to_string(),
+                            Err(error) => error.to_string(),
+                        },
                         update = live.watch.changed() => match update {
                             Ok(_) => continue,
                             Err(error) => error.to_string(),
@@ -283,14 +303,14 @@ fn rejection(remote: Option<bool>, event: &DiffReviewEvent) -> Option<Reply> {
     Some(Reply::GitReviewAction(Err(ClientError::Transport(message.into()))))
 }
 
-async fn subscribe(review: ReviewPair) -> Result<Streams, CallError<DiffError>> {
+async fn subscribe(client: Client, review: ReviewPair) -> Result<Streams, CallError<DiffError>> {
     let result = async {
-        let events = review.tree.events::<FileSelected>().await?;
+        let selection = review.follow(&client).await?;
         let watch = review.diff.watch().await?;
         if watch.current().state.live.is_none() {
-            review.diff.review(LiveRequest::new(None)).await?;
+            review.diff.review(LiveRequest::Start).await?;
         }
-        Ok((events, watch))
+        Ok((selection, watch))
     }
     .await;
     if result.is_err()
@@ -302,14 +322,14 @@ async fn subscribe(review: ReviewPair) -> Result<Streams, CallError<DiffError>> 
 }
 
 async fn handle(review: &ReviewPair, event: DiffReviewEvent) -> Reply {
-    if let DiffReviewEvent::Lookup(lookup) = &event
-        && let LookupRequest::Source(SourcePath::Repo(path)) = &lookup.request
-        && let Ok(path) = RepoPath::parse(path.as_str())
-    {
-        // A deleted file or a historical path can still have a source answer.
-        let _ = review.tree.select(path).await;
-    }
-    match review.diff.review(LiveRequest::new(Some(event.clone()))).await {
+    let result = match event.clone() {
+        DiffReviewEvent::Lookup(lookup) => review.diff.review(LiveRequest::Lookup(lookup)).await,
+        DiffReviewEvent::SetBase(base) => review.diff.review(LiveRequest::SetBase(base)).await,
+        DiffReviewEvent::SetTarget(target) => review.diff.review(LiveRequest::SetTarget(target)).await,
+        DiffReviewEvent::Refresh => review.diff.review(LiveRequest::Refresh).await,
+        action => review.diff.repository_action(LiveWrite(action)).await,
+    };
+    match result {
         Ok(LiveReply::Lookup(reply)) => Reply::GitReviewLookup(reply),
         Ok(LiveReply::Action(reply)) => Reply::GitReviewAction(reply),
         Err(_) => disconnected(event),
