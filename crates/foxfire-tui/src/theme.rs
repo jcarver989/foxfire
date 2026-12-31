@@ -1,6 +1,6 @@
 use crate::settings::{ThemeSettings, load_theme_file};
-use clankerdiff_ratatui::theme::{ReviewTheme, SelectionState, ThemeError, ThemeId};
-use clankerdiff_ratatui::{RatatuiUiTheme, composite_color, layered_style};
+use foxfire_review_ratatui::theme::{ReviewTheme, SelectionState, ThemeError, ThemeId};
+use foxfire_review_ratatui::{RatatuiUiTheme, composite_color, layered_style};
 use ratatui::style::{Color, Style};
 use std::path::Path;
 use std::sync::Arc;

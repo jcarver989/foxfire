@@ -1,6 +1,6 @@
 use super::support::*;
-use clankerdiff_ratatui::theme::{ReviewTheme, Rgba, SelectionState as ThemeSelectionState, ThemeError};
-use clankerdiff_ratatui::{RatatuiUiTheme, composite_color, layered_style};
+use foxfire_review_ratatui::theme::{ReviewTheme, Rgba, SelectionState as ThemeSelectionState, ThemeError};
+use foxfire_review_ratatui::{RatatuiUiTheme, composite_color, layered_style};
 use foxfire_tui::view::{list_view::ListView, selection::SelectionState};
 use ratatui::{layout::Rect, text::Line, widgets::StatefulWidget};
 

@@ -2,7 +2,7 @@ use crate::theme::Theme;
 use crate::view::selection::{SelectionState, scroll_into_view};
 use crate::view::widgets::{MODAL_HORIZONTAL_PADDING, render_vertical_scrollbar, rows_and_track};
 use crate::view::wrap::fit_line;
-use clankerdiff_ratatui::theme::SelectionState as ThemeSelectionState;
+use foxfire_review_ratatui::theme::SelectionState as ThemeSelectionState;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;

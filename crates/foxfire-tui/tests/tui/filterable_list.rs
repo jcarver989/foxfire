@@ -1,4 +1,4 @@
-use clankerdiff_ui_core::PickerOption;
+use foxfire_review_ui::PickerOption;
 use foxfire_tui::theme::Theme;
 use foxfire_tui::view::filterable_list::FilterableList;
 use foxfire_tui::view::selection::Direction;

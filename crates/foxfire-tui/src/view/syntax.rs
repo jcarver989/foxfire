@@ -1,5 +1,5 @@
 use crate::theme::Theme;
-use clankerdiff_ratatui::highlighted_line;
+use foxfire_review_ratatui::highlighted_line;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use rouge_syntax::{HighlightLine, analyze};

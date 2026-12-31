@@ -1,7 +1,7 @@
-use clankerdiff_ratatui::{MarkdownCommitError, MarkdownStreamError};
 use foxfire_artifacts::store::StoreError;
 use foxfire_blocks::session::EmbeddedError;
 use foxfire_core::connection::ConnectionError;
+use foxfire_review_ratatui::{MarkdownCommitError, MarkdownStreamError};
 use std::io;
 use thiserror::Error;
 

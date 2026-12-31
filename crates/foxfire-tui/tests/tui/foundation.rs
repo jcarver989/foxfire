@@ -1,7 +1,7 @@
 use super::support::*;
-use clankerdiff_ratatui::theme::{ReviewTheme, Rgba};
-use clankerdiff_ratatui::{RatatuiTheme, composite_color};
 use foxfire_acp::content::map_content_blocks_to_text;
+use foxfire_review_ratatui::theme::{ReviewTheme, Rgba};
+use foxfire_review_ratatui::{RatatuiTheme, composite_color};
 use foxfire_tui::surfaces::composer::ComposerOutcome;
 use foxfire_tui::surfaces::picker::CompletionOverlay;
 use foxfire_tui::theme::ThemeLoadError;

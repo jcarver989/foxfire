@@ -1,7 +1,7 @@
 use super::support::*;
-use clankerdiff_ratatui::composite_color;
-use clankerdiff_ratatui::theme::{ReviewTheme, Rgba, ThemeError};
 use foxfire_core::session_model::WorkspaceStatus;
+use foxfire_review_ratatui::composite_color;
+use foxfire_review_ratatui::theme::{ReviewTheme, Rgba, ThemeError};
 use foxfire_tui::settings::{StatusLineSegmentConfig as Segment, StatusLineSettings, StatusLineStyle};
 
 const CWD: Segment = Segment::Cwd { max_width: None };

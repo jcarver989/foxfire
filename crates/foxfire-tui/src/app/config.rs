@@ -3,8 +3,8 @@ use crate::command::HostCommand;
 use crate::settings::overlay::{SettingsChange, SettingsMenuEntry, THEME_CONFIG_ID};
 use crate::settings::{ThemeFile, ThemeSettings, UiSettings};
 use crate::theme::{Theme, ThemeApplicationError};
-use clankerdiff_ratatui::theme::ReviewTheme;
 use foxfire_core::session_config_view::{LocalConfigSelect, LocalConfigValue};
+use foxfire_review_ratatui::theme::ReviewTheme;
 
 impl App {
     /// Themes are loaded and persisted by the host. Only one change runs
