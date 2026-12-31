@@ -1,6 +1,6 @@
 //! Independent, revision-pinned views of a workspace review.
 
-use clankerdiff_client::{
+use foxfire_review::{
     BaseSelection as GitBase, ClientError, ClientState, DiffReviewEvent, Lookup, LookupReply, ReviewTarget,
 };
 use std::num::NonZeroU32;

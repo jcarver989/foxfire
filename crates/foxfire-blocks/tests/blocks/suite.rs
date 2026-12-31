@@ -24,7 +24,6 @@ use agent_client_protocol::v2::schema::{
     AgentCapabilities, Implementation, NewSessionResponse, PromptCapabilities, PromptImageCapabilities, PromptRequest,
     RequestPermissionOutcome, RequestPermissionResponse, SessionCapabilities, SessionInfo,
 };
-use clankerdiff_client::ConnectionState;
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, model_select};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_blocks::agent::{Agent, AgentError, AgentExt, AgentHost, TranscriptDetail, TranscriptSyncError};
@@ -45,6 +44,7 @@ use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
 use foxfire_core::session_core::{Effect, SessionView, SessionViewConfig, ViewInput};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_core::testing::TestWorkspace;
+use foxfire_review::ConnectionState;
 use foxfire_runtime::WatchError;
 use foxfire_runtime::{BlockHandle, CallError, Client, RpcError, Runtime, RuntimeError, StreamError};
 #[cfg(unix)]

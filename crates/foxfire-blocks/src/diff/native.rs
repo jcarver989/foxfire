@@ -2,12 +2,12 @@ use super::{
     BaseSelection, ChangedFilesPage, Diff, DiffConfig, DiffError, DiffState, DiffTarget, DiffView, DocumentPage,
     DocumentRevision, LivePage, LiveReply, LiveRequest, LiveRevision, LiveWrite, RepoPath, Side,
 };
-use clankerdiff_client::{
-    ClientError, ClientOptions, ClientState, ClientSubscription, ConnectionState, DiffClient, DiffReviewEvent,
+use clankerdiff_core::{
+    BaseSelection as GitBase, DiffDocument, DiffScope, FileDiff, LookupReply, PatchLineKind, ReviewTarget, capabilities,
 };
-use clankerdiff_core::{BaseSelection as GitBase, DiffDocument, DiffScope, FileDiff, PatchLineKind, ReviewTarget};
+use clankerdiff_engine::{EngineError, EngineOptions, RepositoryEngine};
 use clankerdiff_git::{GitError, GitRepository, ReviewStack};
-use clankerdiff_server::{DiffServer, ServerOptions};
+use foxfire_review::{ClientError, ClientState, ConnectionState, DiffReviewEvent, RemoteError, RemoteErrorCode};
 use foxfire_runtime::{Context, Definition, Factory, Instance, RuntimeError, block_impl};
 use std::fmt::Write;
 use std::num::NonZeroU32;
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::fs::canonicalize;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot, watch};
 
 static NEXT_DOCUMENT: AtomicU64 = AtomicU64::new(1);
 
@@ -143,6 +143,71 @@ fn validate_base(base: &BaseSelection) -> Result<(), DiffError> {
     Ok(())
 }
 
+struct Command {
+    event: DiffReviewEvent,
+    reply: oneshot::Sender<LiveReply>,
+}
+
+fn current(engine: &mut RepositoryEngine) -> Arc<ClientState> {
+    let state = engine.current();
+    Arc::new(ClientState {
+        error: state.error_message().map(|message| RemoteError::new(RemoteErrorCode::Git, message)),
+        ..ClientState::connected(state.snapshot, state.files)
+    })
+}
+
+async fn dispatch(engine: &mut RepositoryEngine, event: DiffReviewEvent) -> LiveReply {
+    let result = match event {
+        DiffReviewEvent::Lookup(lookup) => {
+            let answer = engine.lookup(lookup.request.clone()).await.map_err(|error| error.to_string());
+            return LiveReply::Lookup(LookupReply::new(lookup, answer));
+        }
+        DiffReviewEvent::SetTarget(target) => engine.select(target).await,
+        DiffReviewEvent::SetBase(base) => engine.set_base(base).await,
+        DiffReviewEvent::Refresh => engine.refresh().await,
+        DiffReviewEvent::RepositoryAction(action) => engine.apply(action).await,
+        // Session owns submission and cancellation, not the repository.
+        DiffReviewEvent::SubmitReview(_) | DiffReviewEvent::Cancel => Ok(()),
+        DiffReviewEvent::CopyFormattedReview(_) => unreachable!("clipboard events are local"),
+    };
+    LiveReply::Action(result.map_err(|error| {
+        let code = match error {
+            EngineError::Stopped => return ClientError::Disconnected,
+            EngineError::Git(_) => RemoteErrorCode::Git,
+            EngineError::Watch(_) | EngineError::Handle(_) => RemoteErrorCode::Watcher,
+        };
+        ClientError::Remote(RemoteError::new(code, error.to_string()))
+    }))
+}
+
+async fn run_engine(
+    mut engine: RepositoryEngine,
+    mut commands: mpsc::Receiver<Command>,
+    updates: watch::Sender<Arc<ClientState>>,
+) {
+    loop {
+        tokio::select! {
+            command = commands.recv() => {
+                let Some(command) = command else { break };
+                let reply = dispatch(&mut engine, command.event).await;
+                let _ = command.reply.send(reply);
+            }
+            result = engine.changed() => {
+                if result.is_err() { break; }
+            }
+        }
+        // select() replaces the subscription without signaling changed().
+        let state = current(&mut engine);
+        updates.send_if_modified(|old| {
+            if *old == state {
+                return false;
+            }
+            *old = state;
+            true
+        });
+    }
+}
+
 /// Per-view host state.
 #[derive(Default)]
 pub struct DiffActor {
@@ -150,7 +215,7 @@ pub struct DiffActor {
     initial: BaseSelection,
     load: Option<(DocumentRevision, oneshot::Sender<()>)>,
     document: Option<(DocumentRevision, String)>,
-    live: Option<(DiffClient, DiffServer)>,
+    live: Option<mpsc::Sender<Command>>,
     publication: Option<Arc<ClientState>>,
     encoded: Option<String>,
 }
@@ -173,19 +238,31 @@ impl DiffActor {
         }
     }
 
-    fn follow(mut updates: ClientSubscription, cx: &mut Context<Self>) -> Result<(), DiffError> {
-        cx.spawn(async move { (updates.changed().await, updates) }, |actor, (result, updates), cx| {
-            let state = result
-                .and_then(|state| {
-                    Self::follow(updates, cx).map_err(|_| ClientError::Disconnected)?;
-                    Ok(state)
-                })
-                .unwrap_or_else(|error| {
-                    Arc::new(ClientState { connection: ConnectionState::Failed(error), ..ClientState::default() })
-                });
-            actor.publish(state, cx);
+    fn follow(mut updates: watch::Receiver<Arc<ClientState>>, cx: &mut Context<Self>) -> Result<(), DiffError> {
+        cx.spawn(async move { (updates.changed().await, updates) }, |actor, (result, mut updates), cx| {
+            let state = updates.borrow_and_update().clone();
+            if result.is_ok() && Self::follow(updates, cx).is_ok() {
+                actor.publish(state, cx);
+            } else {
+                actor.live = None;
+                actor.publish(
+                    Arc::new(ClientState {
+                        connection: ConnectionState::Failed(ClientError::Disconnected),
+                        capabilities: capabilities(false, state.snapshot.as_deref()),
+                        ..(*state).clone()
+                    }),
+                    cx,
+                );
+            }
         })
         .map_err(|_| DiffError::Busy)
+    }
+
+    async fn command(&self, event: DiffReviewEvent) -> Result<LiveReply, DiffError> {
+        let commands = self.live.as_ref().ok_or(DiffError::Unavailable)?;
+        let (reply, response) = oneshot::channel();
+        commands.send(Command { event, reply }).await.map_err(|_| DiffError::Unavailable)?;
+        response.await.map_err(|_| DiffError::Unavailable)
     }
 
     fn request(&mut self, target: Option<DiffTarget>, cx: &mut Context<Self>) -> Result<(), DiffError> {
@@ -272,33 +349,32 @@ impl DiffActor {
             // The live engine serves a whole repository, never widen a subtree grant.
             let repo =
                 self.repository.as_ref().filter(|r| r.prefix.as_os_str().is_empty()).ok_or(DiffError::Unavailable)?;
-            let server =
-                DiffServer::open(repo.git.root(), ServerOptions::default()).await.map_err(|_| DiffError::LoadFailed)?;
-            let transport = server.connect().map_err(|_| DiffError::LoadFailed)?;
-            let client = DiffClient::from_transport(transport, ClientOptions::default())
+            let mut engine = RepositoryEngine::open(repo.git.root(), EngineOptions::default())
                 .await
                 .map_err(|_| DiffError::LoadFailed)?;
-            Self::follow(client.subscribe(), cx)?;
-            self.publish(client.state(), cx);
-            self.live = Some((client, server));
+            let initial = current(&mut engine);
+            let (updates, receiver) = watch::channel(initial.clone());
+            let (commands, requests) = mpsc::channel(1);
+            cx.spawn(run_engine(engine, requests, updates), |_, (), _| {}).map_err(|_| DiffError::Busy)?;
+            Self::follow(receiver, cx)?;
+            self.publish(initial, cx);
+            self.live = Some(commands);
         }
-        let (client, _) = self.live.as_ref().ok_or(DiffError::Unavailable)?;
         let event = match request {
             LiveRequest::Start => return Ok(LiveReply::Action(Ok(()))),
-            LiveRequest::Lookup(lookup) => return Ok(LiveReply::Lookup(client.lookup(lookup).await)),
+            LiveRequest::Lookup(lookup) => DiffReviewEvent::Lookup(lookup),
             LiveRequest::SetBase(base) => DiffReviewEvent::SetBase(base),
             LiveRequest::SetTarget(target) => DiffReviewEvent::SetTarget(target),
             LiveRequest::Refresh => DiffReviewEvent::Refresh,
         };
-        Ok(LiveReply::Action(client.handle(event).await))
+        self.command(event).await
     }
 
     async fn repository_action(&mut self, request: LiveWrite) -> Result<LiveReply, DiffError> {
-        let (client, _) = self.live.as_ref().ok_or(DiffError::Unavailable)?;
         match request.0 {
             event @ (DiffReviewEvent::RepositoryAction(_)
             | DiffReviewEvent::SubmitReview(_)
-            | DiffReviewEvent::Cancel) => Ok(LiveReply::Action(client.handle(event).await)),
+            | DiffReviewEvent::Cancel) => self.command(event).await,
             _ => Err(DiffError::Unavailable),
         }
     }

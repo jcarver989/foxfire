@@ -1,6 +1,6 @@
 //! Application-level composition. Neither block needs to know about the other.
 
-use clankerdiff_client::ClientState;
+use foxfire_review::ClientState;
 use foxfire_runtime::{BlockHandle, CallError, Client, Event, Lifetime, RuntimeError, Subscription, Watch};
 use std::sync::Arc;
 

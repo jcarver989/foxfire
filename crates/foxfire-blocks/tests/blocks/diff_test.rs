@@ -1,6 +1,7 @@
 use super::*;
-use clankerdiff_client::DiffScope;
-use foxfire_blocks::diff::{self, BaseSelection, LivePage, LiveRequest, Repository};
+use clankerdiff_core::SourcePath;
+use foxfire_blocks::diff::{self, BaseSelection, LivePage, LiveReply, LiveRequest, LiveWrite, Repository};
+use foxfire_review::{DiffReviewEvent, DiffScope, Lookup, LookupReply, LookupRequest};
 
 #[tokio::test]
 async fn live_publications_are_small_and_reads_are_view_pinned() -> TestResult {
@@ -25,11 +26,46 @@ async fn live_publications_are_small_and_reads_are_view_pinned() -> TestResult {
             Err(error) => return Err(error.into()),
         }
     };
-    first.review(LiveRequest::SetTarget(DiffScope::Staged.into())).await?;
+    assert!(matches!(
+        first.repository_action(LiveWrite(DiffReviewEvent::Refresh)).await,
+        Err(CallError::Domain(DiffError::Unavailable))
+    ));
+    let lookup =
+        Lookup { token: 42, request: LookupRequest::Source(SourcePath::External { id: 1, display: "missing".into() }) };
+    assert!(matches!(
+        first.review(LiveRequest::Lookup(lookup)).await?,
+        LiveReply::Lookup(LookupReply::Source { token: 42, result: Err(_), .. })
+    ));
+    assert!(matches!(first.review(LiveRequest::SetTarget(DiffScope::Staged.into())).await?, LiveReply::Action(Ok(()))));
     while watch.current().state.live == Some(old) {
         watch.changed().await?;
     }
     assert!(matches!(first.live_page(old, 0).await, Err(CallError::Domain(DiffError::StaleDocument))));
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn live_patch_follows_worktree_changes_without_refresh() -> TestResult {
+    let fixture = Fixture::open(repository()).await?;
+    let diff = fixture.diff().await?;
+    diff.review(LiveRequest::Start).await?;
+    diff.open(RepoPath::parse("a")?, 1, Side::New).await?;
+    let initial = ready(&diff, "a").await?;
+    let mut watch = diff.watch().await?;
+    fixture.repo.write("a", "updated\n");
+    loop {
+        if let DiffView::Ready { document, .. } = watch.current().state.view
+            && document != initial
+        {
+            match diff.document(document, 0, 1024).await {
+                Ok(page) if page.text.contains("+updated") => break,
+                Ok(_) | Err(CallError::Domain(DiffError::StaleDocument)) => (),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        watch.changed().await?;
+    }
+    assert!(matches!(diff.document(initial, 0, 1024).await, Err(CallError::Domain(DiffError::StaleDocument))));
     fixture.shutdown().await
 }
 
@@ -101,6 +137,7 @@ async fn subdirectory_cannot_select_siblings_or_follow_links() -> TestResult {
     let runtime = Runtime::builder().register(diff::definition(Repository::open(&root).await)).build()?;
     let fixture = Fixture::connect(dir, runtime).await?;
     let diff = fixture.diff().await?;
+    assert!(matches!(diff.review(LiveRequest::Start).await, Err(CallError::Domain(DiffError::Unavailable))));
     let files = diff.changed_files(0, 10).await?.paths;
     assert!(files.iter().all(|path| matches!(path.as_str(), "local" | "link")));
     assert!(files.contains(&RepoPath::parse("local")?));
