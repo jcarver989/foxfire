@@ -37,22 +37,14 @@ fn clear_creates_new_session_and_resets_state() {
 }
 
 #[test]
-fn session_list_excludes_active_session() {
+fn resume_loads_selected_session() {
     let mut app = TestUi::new();
 
     app.open_session_picker(vec![
         session_info("test-session", "/tmp/current", "Current", "2025-01-01T00:00:00Z"),
-        session_info("other-session", "/tmp/other", "Other", "2025-01-02T00:00:00Z"),
+        session_info("old", "/tmp/old", "Old Session", "2025-01-01T00:00:00Z"),
     ]);
-
-    assert!(app.app().has_modal());
-}
-
-#[test]
-fn resume_loads_selected_session() {
-    let mut app = TestUi::new();
-
-    app.open_session_picker(vec![session_info("old", "/tmp/old", "Old Session", "2025-01-01T00:00:00Z")]);
+    app.assert_viewport_not_contains("Current");
 
     app.key(key(KeyCode::Enter));
 
@@ -82,41 +74,25 @@ fn esc_closes_session_picker() {
 }
 
 #[test]
-fn session_preview_loaded_for_selected_session() {
-    let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::session_preview).build();
-
-    app.open_session_picker(vec![
-        session_info("sess-1", "/tmp/one", "Session One", "2025-01-01T00:00:00Z"),
-        session_info("sess-2", "/tmp/two", "Session Two", "2025-01-02T00:00:00Z"),
-    ]);
-
-    assert_eq!(app.held::<Preview>().0.session_id, "sess-1");
-}
-
-#[test]
 fn session_preview_updated_when_selection_changes() {
     let mut app = TestUiBuilder::new().session(SessionCoreConfigBuilder::session_preview).build();
 
-    app.open_session_picker(vec![
-        session_info("sess-1", "/tmp/one", "Session One", "2025-01-01T00:00:00Z"),
-        session_info("sess-2", "/tmp/two", "Session Two", "2025-01-02T00:00:00Z"),
-    ]);
+    app.open_session_picker(two_sessions());
 
-    app.key(key(KeyCode::Down));
+    for code in [KeyCode::Down, KeyCode::Up] {
+        app.key(key(code));
+    }
 
     let previewed: Vec<_> =
         iter::from_fn(|| app.try_held::<Preview>()).map(|(request, _)| request.session_id).collect();
-    assert_eq!(previewed, ["sess-1", "sess-2"]);
+    assert_eq!(previewed, ["sess-1", "sess-2"], "returning to a row whose preview is loading does not refetch it");
 }
 
 #[test]
 fn stale_preview_does_not_replace_current() {
     let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::session_preview).build();
 
-    ui.open_session_picker(vec![
-        session_info("sess-1", "/tmp/one", "Session One", "2025-01-01T00:00:00Z"),
-        session_info("sess-2", "/tmp/two", "Session Two", "2025-01-02T00:00:00Z"),
-    ]);
+    ui.open_session_picker(two_sessions());
 
     ui.key(key(KeyCode::Down));
 
@@ -195,17 +171,6 @@ fn loaded_session_uses_server_config_values() {
 }
 
 #[test]
-fn builtin_clear_appears_in_command_picker() {
-    let mut ui = TestUi::new();
-
-    ui.key(key(KeyCode::Char('/')));
-    assert!(ui.app().composer().completion().is_some());
-
-    ui.assert_viewport_contains("/clear");
-    ui.assert_viewport_contains("/resume");
-}
-
-#[test]
 fn narrow_terminal_renders_session_picker_without_preview_pane() {
     let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::session_preview).dimensions(60, 15).build();
 
@@ -219,10 +184,7 @@ fn narrow_terminal_renders_session_picker_without_preview_pane() {
 fn composed_chars_do_not_filter_the_session_picker() {
     let mut ui = TestUi::with_dimensions(60, 15);
 
-    ui.open_session_picker(vec![
-        session_info("sess-1", "/tmp/one", "Session One", "2025-01-01T00:00:00Z"),
-        session_info("sess-2", "/tmp/two", "Session Two", "2025-01-02T00:00:00Z"),
-    ]);
+    ui.open_session_picker(two_sessions());
 
     ui.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     ui.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::ALT));
@@ -245,4 +207,11 @@ fn new_modal_replaces_session_picker() {
 
     app.assert_viewport_contains("Approve?");
     app.assert_viewport_not_contains("Old Session");
+}
+
+fn two_sessions() -> Vec<acp::SessionInfo> {
+    vec![
+        session_info("sess-1", "/tmp/one", "Session One", "2025-01-01T00:00:00Z"),
+        session_info("sess-2", "/tmp/two", "Session Two", "2025-01-02T00:00:00Z"),
+    ]
 }

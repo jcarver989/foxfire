@@ -43,37 +43,20 @@ impl SessionPicker {
         }
     }
 
-    fn has_sessions(&self) -> bool {
-        !self.sessions.is_empty()
+    pub fn on_preview(&mut self, session_id: &SessionId, result: Result<SessionPreviewResponse, AcpClientError>) {
+        let preview = result.map_or_else(PreviewState::Error, PreviewState::Loaded);
+        self.previews.insert(session_id.to_string(), preview);
     }
 
-    /// Preview to fetch for the initially selected row, if previews are supported.
-    pub fn initial_preview_request(&self) -> Option<SessionId> {
-        self.preview_enabled.then(|| self.sessions.selected_entry())?.map(|session| session.session_id.clone())
-    }
-
-    pub fn on_preview_loaded(&mut self, preview: SessionPreviewResponse) {
-        self.previews.insert(preview.session_id.clone(), PreviewState::Loaded(preview));
-    }
-
-    pub fn on_preview_failed(&mut self, session_id: &SessionId, error: AcpClientError) {
-        self.previews.insert(session_id.to_string(), PreviewState::Error(error));
-    }
-
-    /// Marks the selected session's preview as in-flight and returns the request
-    /// for it, or nothing when it is already loading or cached.
-    fn preview_request(&mut self) -> Vec<UiOutput> {
-        if !self.preview_enabled {
-            return Vec::new();
-        }
-        let Some(session_id) = self.sessions.selected_entry().map(|session| session.session_id.clone()) else {
-            return Vec::new();
-        };
+    /// Marks the selected session's preview as in-flight and returns the session
+    /// to fetch, or nothing when it is already loading or cached.
+    pub fn preview_request(&mut self) -> Option<SessionId> {
+        let session_id = self.sessions.selected_entry().filter(|_| self.preview_enabled)?.session_id.clone();
         if self.previews.contains_key(&*session_id.0) {
-            return Vec::new();
+            return None;
         }
         self.previews.insert(session_id.to_string(), PreviewState::Loading);
-        vec![UiOutput::PreviewSession(session_id)]
+        Some(session_id)
     }
 
     fn render_list(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
@@ -108,9 +91,8 @@ impl SessionPicker {
         }
 
         match self.previews.get(session.session_id.0.as_ref()) {
-            None if self.preview_enabled => lines.push(Line::styled(" Loading preview...", muted)),
             None => {}
-            Some(PreviewState::Loading) => lines.push(Line::styled(" Loading...", muted)),
+            Some(PreviewState::Loading) => lines.push(Line::styled(" Loading preview...", muted)),
             Some(PreviewState::Error(error)) => {
                 lines.push(Line::styled(format!(" Error: {error}"), theme.error));
             }
@@ -150,7 +132,7 @@ impl SessionPicker {
         match self.sessions.on_nav_event(event) {
             Nav::Close => vec![UiOutput::Close],
             Nav::Activate => self.activate(),
-            Nav::Moved | Nav::Clicked => self.preview_request(),
+            Nav::Moved | Nav::Clicked => one(self.preview_request().map(UiOutput::PreviewSession)),
             Nav::Unhandled => Vec::new(),
         }
     }
@@ -163,7 +145,7 @@ impl SessionPicker {
     }
 
     pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut DrawContext<'_>) -> Option<Position> {
-        if !self.has_sessions() {
+        if self.sessions.is_empty() {
             Paragraph::new("  No previous sessions found")
                 .style(cx.theme.muted)
                 .block(Block::bordered().title(" Sessions ").style(cx.theme.text_primary))

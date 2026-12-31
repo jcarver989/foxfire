@@ -70,18 +70,15 @@ impl App {
                 }
             }
             Reply::SessionsListed(sessions) => {
-                let picker = SessionPicker::new(sessions, self.core.session().capabilities().session_preview);
-                if let Some(id) = picker.initial_preview_request() {
+                let mut picker = SessionPicker::new(sessions, self.core.session().capabilities().session_preview);
+                if let Some(id) = picker.preview_request() {
                     self.update_core(|core| core.preview_session(id));
                 }
                 self.open_overlay(Overlay::Sessions(picker));
             }
             Reply::SessionPreviewLoaded { session_id, result } => {
                 if let Some(Overlay::Sessions(picker)) = self.overlay.as_mut() {
-                    match result {
-                        Ok(preview) => picker.on_preview_loaded(preview),
-                        Err(error) => picker.on_preview_failed(&session_id, error),
-                    }
+                    picker.on_preview(&session_id, result);
                 }
             }
             Reply::AuthenticationCompleted { method_id, result } => {
