@@ -231,8 +231,7 @@ fn reduced_motion_is_live_and_remembered_after_restart() -> Result<(), TestError
     harness.press("secondary-,");
     harness.click("reduce-motion")?;
     harness.press("escape");
-    harness.ui().advance(0.0);
-    harness.ui().advance_frames(40);
+    harness.animate(40);
 
     assert!(harness.preferences().with(|settings| settings.reduced_motion));
     assert!(!harness.ui().is_animating());

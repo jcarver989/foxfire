@@ -68,6 +68,7 @@ fn an_agent_still_listing_its_sessions_is_not_asked_again() {
     let (history, alpha, beta) = (harness.history(), agent(&harness, "/alpha"), agent(&harness, "/beta"));
     harness.sessions().hold();
     history.list(from_ref(&alpha));
+    harness.run_until(|harness| !harness.sessions().asked().is_empty());
 
     // Agents are asked in order, so a second request to alpha would be recorded before beta's.
     history.list(&[alpha.clone(), beta.clone()]);

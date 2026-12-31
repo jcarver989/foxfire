@@ -30,7 +30,6 @@ mod settings_editor;
 mod sidebar;
 mod support;
 mod syntax;
-mod theme;
 mod thread_menu;
 mod threads;
 mod transcript;

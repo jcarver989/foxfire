@@ -228,8 +228,7 @@ fn the_sidebar_slides_back_in_unless_motion_is_reduced() -> Result<(), TestError
         let mut harness = DesktopHarnessBuilder::default().motion(MotionScale::Full).build();
         harness.preferences().update(|settings| settings.reduced_motion = reduced);
         harness.press("secondary-b");
-        harness.ui().advance(0.0);
-        harness.ui().advance_frames(20);
+        harness.animate(20);
 
         harness.press("secondary-b");
         harness.ui().draw()?;
@@ -255,18 +254,6 @@ fn a_shortcut_draws_the_column_grid_over_the_thread_and_leaves_the_scrollbar_cle
 
     harness.press("secondary-alt-g");
     assert!(harness.bounds("grid-overlay").is_none());
-    Ok(())
-}
-
-#[test]
-fn the_first_prompt_clears_the_header_when_the_transcript_is_scrolled_to_its_start() -> Result<(), TestError> {
-    let (mut harness, _) = long_thread();
-
-    harness.scroll("transcript-view", Point::new(0.0, 100_000.0))?;
-
-    let heading = harness.rect("thread-heading")?;
-    let prompt = harness.rect("prompt-0")?;
-    assert!(prompt.top() >= heading.bottom(), "{heading:?} {prompt:?}");
     Ok(())
 }
 

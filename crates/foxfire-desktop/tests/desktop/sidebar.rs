@@ -1,6 +1,6 @@
 use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::Edges;
-use crate::support::replying;
+use crate::support::{choose, replying};
 use rouge::core::access::{Action, Role};
 use rouge::core::testing::{TestError, TestResult};
 use rouge::core::{Point, PointerButton};
@@ -63,14 +63,20 @@ fn undoing_a_removal_keeps_subsequent_reorders() -> TestResult {
 }
 
 #[test]
-fn a_rows_archive_button_stops_its_thread_and_removes_it_from_the_sidebar() -> TestResult {
-    let (mut harness, _) = DesktopHarness::alpha(replying("alpha-session", "hello"));
+fn archiving_a_row_from_its_button_or_menu_stops_its_thread_and_removes_it() -> TestResult {
+    for from_menu in [false, true] {
+        let (mut harness, _) = DesktopHarness::alpha(replying("alpha-session", "hello"));
 
-    harness.hover("thread-row-0")?;
-    harness.click("thread-row-0-archive")?;
+        if from_menu {
+            choose(&mut harness, "thread-row-0", "menu-item-Archive")?;
+        } else {
+            harness.hover("thread-row-0")?;
+            harness.click("thread-row-0-archive")?;
+        }
 
-    harness.run_until(|harness| harness.connector().live_agents("/alpha") == 0);
-    assert!(harness.bounds("thread-row-0").is_none());
+        harness.run_until(|harness| harness.connector().live_agents("/alpha") == 0);
+        assert!(harness.bounds("thread-row-0").is_none());
+    }
     Ok(())
 }
 

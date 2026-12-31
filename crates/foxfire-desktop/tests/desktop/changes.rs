@@ -8,8 +8,9 @@ use foxfire_core::testing::FakeGit;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::target::ProcessTransport;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::io;
+use tempfile::TempDir;
 use tokio::runtime::Runtime;
 
 #[test]
@@ -190,16 +191,7 @@ fn staging_everything_from_the_command_list_stages_the_repository() -> Result<()
 fn the_changes_at_an_agents_diff_endpoint_are_shown_in_place_of_those_it_serves() -> Result<(), TestError> {
     let served = TestWorkspace::new().git_init().file("a.rs", "fn a() {}\n").file("b.rs", "fn b() {}\n");
     let diff = serve_diff(served.root())?;
-    let project = tempfile::tempdir()?;
-    write_agents_file(
-        project.path(),
-        &json!({ "agents": { "aether": { "type": "stdio", "command": "aether", "diff": { "url": diff.url } } } }),
-    )?;
-    let (mut harness, thread) = DesktopHarnessBuilder::default()
-        .without_cli_agent()
-        .agent(project.path(), replying("aether-session", "reply"))
-        .git(project.path(), repository(&["src/main.rs"]))
-        .start(project.path());
+    let (_project, mut harness, thread) = with_diff_endpoint(&json!({ "url": diff.url }))?;
 
     wait_for_changes(&mut harness, thread, 2);
     Ok(())
@@ -207,17 +199,8 @@ fn the_changes_at_an_agents_diff_endpoint_are_shown_in_place_of_those_it_serves(
 
 #[test]
 fn a_diff_endpoint_that_cannot_be_resolved_shows_why_in_place_of_the_changes() -> Result<(), TestError> {
-    let project = tempfile::tempdir()?;
-    let diff = json!({ "url": "ws://${FOXFIRE_DESKTOP_TEST_UNSET_HOST}/ws" });
-    write_agents_file(
-        project.path(),
-        &json!({ "agents": { "aether": { "type": "stdio", "command": "aether", "diff": diff } } }),
-    )?;
-    let (mut harness, thread) = DesktopHarnessBuilder::default()
-        .without_cli_agent()
-        .agent(project.path(), replying("aether-session", "reply"))
-        .git(project.path(), FakeGit::new(project.path()))
-        .start(project.path());
+    let (_project, mut harness, thread) =
+        with_diff_endpoint(&json!({ "url": "ws://${FOXFIRE_DESKTOP_TEST_UNSET_HOST}/ws" }))?;
     harness.run_until(|_| thread.review().is_some());
 
     harness.press("secondary-2");
@@ -230,21 +213,12 @@ fn a_diff_endpoint_that_cannot_be_resolved_shows_why_in_place_of_the_changes() -
 
 #[test]
 fn a_diff_endpoint_still_resolving_holds_up_the_changes_but_not_the_chat() -> Result<(), TestError> {
-    let project = tempfile::tempdir()?;
-    let diff = json!({ "endpoint": { "command": "./diff-endpoint.sh" } });
-    write_agents_file(
-        project.path(),
-        &json!({ "agents": { "aether": { "type": "stdio", "command": "aether", "diff": diff } } }),
-    )?;
-    let (mut harness, thread) = DesktopHarnessBuilder::default()
-        .without_cli_agent()
-        .agent(project.path(), replying("aether-session", "hello"))
-        .git(project.path(), FakeGit::new(project.path()))
-        .start(project.path());
+    let (_project, mut harness, thread) =
+        with_diff_endpoint(&json!({ "endpoint": { "command": "./diff-endpoint.sh" } }))?;
 
     harness.send(thread, "hi");
 
-    assert_eq!(texts(thread), ["hi", "hello"]);
+    assert_eq!(texts(thread), ["hi", "reply"]);
     assert!(thread.review().is_none(), "the changes are still loading");
     Ok(())
 }
@@ -257,6 +231,19 @@ fn with_changes(paths: &[&str]) -> (DesktopHarness, Thread, FakeGit) {
         .start("/alpha");
     wait_for_changes(&mut harness, thread, paths.len());
     (harness, thread, git)
+}
+
+/// A project whose agent names `diff` as its review endpoint, and also serves one change of its own.
+fn with_diff_endpoint(diff: &Value) -> Result<(TempDir, DesktopHarness, Thread), TestError> {
+    let project = tempfile::tempdir()?;
+    let agent = json!({ "type": "stdio", "command": "aether", "diff": diff });
+    write_agents_file(project.path(), &json!({ "agents": { "aether": agent } }))?;
+    let (harness, thread) = DesktopHarnessBuilder::default()
+        .without_cli_agent()
+        .agent(project.path(), replying("aether-session", "reply"))
+        .git(project.path(), repository(&["src/main.rs"]))
+        .start(project.path());
+    Ok((project, harness, thread))
 }
 
 fn repository(paths: &[&str]) -> FakeGit {

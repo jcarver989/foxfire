@@ -1,6 +1,6 @@
 use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::Edges;
-use crate::support::{TestError, asked, replying, send_all};
+use crate::support::{TestError, replying, send_all};
 use agent_client_protocol::v2::schema::{
     ElicitationSchema, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, ToolCallUpdate,
 };
@@ -88,6 +88,9 @@ fn a_question_on_an_unselected_thread_is_announced_with_the_question() {
     harness.run_until(|_| alpha.status() == ThreadStatus::NeedsInput);
 
     assert_eq!(harness.platform().notifications(), [notification("agent:alpha-session", "pick one", "Pick a branch")]);
+    assert!(harness.bounds("thread-row-0-status-needs-input-speech-bubble").is_some());
+    assert!(harness.bounds("thread-row-0-conversation-icon").is_none());
+    assert!(harness.bounds("thread-row-0-status-running").is_none(), "waiting is not busy");
 }
 
 #[test]
@@ -134,16 +137,6 @@ fn activity_replaces_the_conversation_icon_until_the_turn_and_its_sub_agents_end
     assert!(harness.bounds("thread-row-0-conversation-icon").is_some());
     assert_eq!(harness.ui().rect_of("thread-row-0-title")?.left(), title_left);
     Ok(())
-}
-
-#[test]
-fn a_thread_waiting_on_an_answer_shows_a_speech_bubble() {
-    let (mut harness, _) =
-        asked(FakeAgent::new("alpha-session").prompt_asks("Pick a branch", Question::Form(ElicitationSchema::new())));
-
-    assert!(harness.bounds("thread-row-0-status-needs-input-speech-bubble").is_some());
-    assert!(harness.bounds("thread-row-0-conversation-icon").is_none());
-    assert!(harness.bounds("thread-row-0-status-running").is_none(), "waiting is not busy");
 }
 
 fn notification(tag: &str, title: &str, body: &str) -> Notification {

@@ -165,12 +165,10 @@ fn only_a_newly_completed_plan_step_gets_a_milestone_cue() -> Result<(), TestErr
     ));
     harness.run_until(|harness| harness.shows("status-label", "Review"));
     let first = harness.rect("activity-milestone")?;
-    harness.ui().advance(0.0);
-    harness.ui().advance_frames(10);
+    harness.animate(10);
     let settled = harness.ui().rect_of("activity-milestone")?;
     assert!(settled.size.width > first.size.width, "the finite outline expands");
-    harness.ui().advance(0.0);
-    harness.ui().advance_frames(20);
+    harness.animate(20);
     assert_eq!(harness.bounds("activity-milestone"), Some(settled), "the cue does not loop");
 
     turn.update(plan(
@@ -227,8 +225,7 @@ fn suppressed_milestones_are_not_replayed_when_activity_becomes_visible_again() 
 #[test]
 fn waiting_for_an_answer_is_still_instead_of_looking_busy() {
     let (mut harness, _) = asked(asking_name());
-    harness.ui().advance(0.0);
-    harness.ui().advance_frames(40);
+    harness.animate(40);
 
     assert!(!harness.ui().is_animating(), "waiting must not keep an animation clock alive");
     assert!(harness.shows("status-label", "Waiting for you"));
@@ -240,8 +237,7 @@ fn inactive_windows_keep_activity_labels_without_running_animation_clocks() {
     turn.update(tool_call("call-1", "Read file", acp::ToolCallStatus::InProgress));
     harness.run_until_painted("activity-working");
     harness.deactivate();
-    harness.ui().advance(0.0);
-    harness.ui().advance_frames(40);
+    harness.animate(40);
 
     assert!(!harness.ui().is_animating(), "unfocused indicators must not request continuous frames");
     assert!(harness.shows("status-label", "Working"));

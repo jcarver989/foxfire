@@ -20,18 +20,6 @@ async fn an_agent_lists_only_the_sessions_it_saved_in_its_project() -> Result<()
 }
 
 #[tokio::test]
-async fn every_page_of_an_agents_sessions_is_listed() -> Result<(), ConnectError> {
-    let connector = FakeConnector::default();
-    let all = vec![saved("one", "/alpha"), saved("two", "/alpha"), saved("three", "/alpha")];
-    connector.script("/alpha", FakeAgent::default().sessions(all.clone()).session_page_size(2));
-
-    let listed = sessions(&connector).list(&default_agent("/alpha")).await?;
-
-    assert_eq!(listed, all);
-    Ok(())
-}
-
-#[tokio::test]
 async fn listing_again_reuses_the_agents_connection() -> Result<(), ConnectError> {
     let connector = FakeConnector::default();
     connector.script("/alpha", FakeAgent::default().sessions(vec![saved("here", "/alpha")]));

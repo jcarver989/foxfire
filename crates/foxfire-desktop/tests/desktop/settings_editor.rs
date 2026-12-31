@@ -60,20 +60,6 @@ fn saving_writes_the_text_as_typed_and_everything_picks_it_up() -> TestResult {
 }
 
 #[test]
-fn the_save_shortcut_saves() -> TestResult {
-    let mut harness = patchwave();
-    let typed = settings(&[static_remote("devbox", "/devbox")], &json!({}))?;
-    open_editor(&mut harness)?;
-
-    replace_text(&mut harness, &typed)?;
-    harness.press("secondary-s");
-
-    assert!(harness.bounds("settings-editor").is_none());
-    assert_eq!(fs::read_to_string(harness.settings_file())?, typed);
-    Ok(())
-}
-
-#[test]
 fn text_that_breaks_a_section_the_desktop_reads_says_why_and_is_not_saved() -> TestResult {
     for (broken, why) in [
         (r#"{"remotes": [{"nme": "devbox"}]}"#, "unknown field `nme`"),
@@ -104,8 +90,9 @@ fn sections_the_desktop_does_not_read_are_saved_as_they_are() -> TestResult {
     open_editor(&mut harness)?;
 
     replace_text(&mut harness, typed)?;
-    harness.click("settings-file-save")?;
+    harness.press("secondary-s");
 
+    assert!(harness.bounds("settings-editor").is_none(), "the shortcut saves too");
     assert_eq!(fs::read_to_string(harness.settings_file())?, typed);
     Ok(())
 }

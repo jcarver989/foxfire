@@ -40,14 +40,3 @@ fn a_rename_keeps_spaces_and_escape_cancels_it() -> Result<(), TestError> {
     assert!(harness.shows("thread-row-0-title", "a b"));
     Ok(())
 }
-
-#[test]
-fn archiving_a_live_thread_stops_its_agent_and_removes_its_row() -> Result<(), TestError> {
-    let (mut harness, _) = DesktopHarness::alpha(replying("alpha-session", "hello"));
-
-    choose(&mut harness, "thread-row-0", "menu-item-Archive")?;
-
-    harness.run_until(|harness| harness.connector().live_agents("/alpha") == 0);
-    assert!(harness.bounds("thread-row-0").is_none());
-    Ok(())
-}

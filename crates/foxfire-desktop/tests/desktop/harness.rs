@@ -20,7 +20,7 @@ use foxfire_desktop::target::{AgentConnector, ConnectError, SessionTarget, Trans
 use foxfire_desktop::threads::{Thread, ThreadManager, ThreadStatus};
 use foxfire_desktop::ui::KINDLED_AFTER;
 use foxfire_desktop::ui::tokens::BASE_SIZE;
-use foxfire_desktop::{ActiveReviewTheme, DesktopApp, DesktopConfig, window_size};
+use foxfire_desktop::{ActiveReviewTheme, DesktopApp, DesktopConfig, menus, window_size};
 use foxfire_remote::testing::FakeRemotes;
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Clipboard, ClipboardMedia, PasteRequest, Point, Rect, Size, window_focused, zoom};
@@ -303,6 +303,7 @@ impl DesktopHarnessBuilder {
             (app.view(), (app, window_focused(), zoom(), ActiveReviewTheme::current()))
         });
         ui.set_clipboard(platform.clone());
+        ui.bind_menus(&menus::all());
         let mut harness = DesktopHarness {
             ui,
             app,
@@ -334,7 +335,10 @@ impl FakeConnector {
     }
 
     pub(crate) fn live_agents(&self, cwd: impl AsRef<Path>) -> usize {
-        self.lock().live.get(cwd.as_ref()).map_or(0, Vec::len)
+        self.lock()
+            .live
+            .get(cwd.as_ref())
+            .map_or(0, |agents| agents.iter().filter(|agent| !agent.is_finished()).count())
     }
 
     pub(crate) fn remotes(&self) -> &FakeRemotes {
@@ -344,21 +348,15 @@ impl FakeConnector {
     pub(crate) fn kill_agents(&self, cwd: impl AsRef<Path>) {
         let agents = self.lock().live.remove(cwd.as_ref()).unwrap_or_default();
         for agent in agents {
-            agent.task.abort();
+            agent.abort();
         }
     }
 
     fn serve(&self, cwd: &Path, agent: FakeAgent, transport: Channel) {
-        let served = self.clone();
-        let served_cwd = cwd.to_path_buf();
-        let mut state = self.lock();
-        let id = state.next_agent;
-        state.next_agent += 1;
         let task = tokio::spawn(async move {
             let _ = agent.agent().connect_to(transport).await;
-            served.lock().disconnected(&served_cwd, id);
         });
-        state.live.entry(cwd.to_path_buf()).or_default().push(ServedAgent { id, task: task.abort_handle() });
+        self.lock().live.entry(cwd.to_path_buf()).or_default().push(task.abort_handle());
     }
 
     fn lock(&self) -> MutexGuard<'_, FakeConnectorState> {
@@ -760,6 +758,12 @@ impl DesktopHarness {
         }
     }
 
+    /// Runs `frames` of whatever animates now.
+    pub(crate) fn animate(&mut self, frames: usize) {
+        self.ui.advance(0.0);
+        self.ui.advance_frames(frames);
+    }
+
     pub(crate) fn run_until(&mut self, condition: impl Fn(&mut Self) -> bool) {
         self.wait_for(|harness| condition(harness).then_some(()));
     }
@@ -858,13 +862,7 @@ impl Clock for FakeClock {
 struct FakeConnectorState {
     scripts: HashMap<PathBuf, VecDeque<FakeAgent>>,
     gits: HashMap<PathBuf, FakeGit>,
-    live: HashMap<PathBuf, Vec<ServedAgent>>,
-    next_agent: u64,
-}
-
-struct ServedAgent {
-    id: u64,
-    task: AbortHandle,
+    live: HashMap<PathBuf, Vec<AbortHandle>>,
 }
 
 #[derive(Default)]
@@ -881,12 +879,6 @@ struct FakePlatformState {
 impl FakeConnectorState {
     fn take(&mut self, cwd: &Path) -> Option<FakeAgent> {
         self.scripts.get_mut(cwd)?.pop_front()
-    }
-
-    fn disconnected(&mut self, cwd: &Path, id: u64) {
-        if let Some(live) = self.live.get_mut(cwd) {
-            live.retain(|agent| agent.id != id);
-        }
     }
 }
 

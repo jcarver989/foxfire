@@ -5,7 +5,6 @@ use agent_client_protocol::v2::schema::{CancelSessionNotification, PromptRequest
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
-use rouge::widgets::tokens::MotionScale;
 use std::path::PathBuf;
 
 #[test]
@@ -127,24 +126,10 @@ fn each_thread_keeps_its_own_transcript_and_draft_across_selection() -> Result<(
     Ok(())
 }
 
-#[test]
-fn stop_stays_still_and_leaves_showing_activity_to_the_status() {
-    let (mut harness, thread, _requests) =
-        working(DesktopHarnessBuilder::default().motion(MotionScale::Full), "/alpha");
-    assert_eq!(thread.status(), ThreadStatus::Running);
-    assert!(harness.bounds("stop-glyph").is_some(), "Stop is offered while the turn runs");
-    assert!(harness.bounds("stop-spinner").is_none(), "Stop does not spin");
-    assert!(harness.bounds("activity").is_some(), "the status shows the activity");
-}
-
 fn working_thread(cwd: impl Into<PathBuf>) -> (DesktopHarness, Thread, FakeAgentRequests) {
-    working(DesktopHarnessBuilder::default(), cwd)
-}
-
-fn working(builder: DesktopHarnessBuilder, cwd: impl Into<PathBuf>) -> (DesktopHarness, Thread, FakeAgentRequests) {
     let cwd = cwd.into();
     let (agent, mut requests) = FakeAgent::new("alpha-session").hold::<PromptRequest>().capture();
-    let (mut harness, thread) = builder.agent(&cwd, agent).start(&cwd);
+    let (mut harness, thread) = DesktopHarnessBuilder::default().agent(&cwd, agent).start(&cwd);
     harness.type_text("work forever");
     harness.press("enter");
     harness.next(requests.received::<PromptRequest>());
