@@ -17,25 +17,14 @@ fn help_preserves_tui_options_and_separate_language_server_parser() -> io::Resul
 
 #[test]
 fn runtime_commands_require_an_endpoint_and_prefer_flags_over_environment() -> io::Result<()> {
-    for args in [["api", "list", "--json"], ["block", "list", "--json"]] {
-        let output = foxfire().args(args).output()?;
-        assert_failure(&output, "--runtime URL or FOXFIRE_RUNTIME");
+    let commands: [&[&str]; 3] = [&["api", "list"], &["block", "list"], &["--agent", "missing-agent", "attach"]];
+    for args in commands {
+        assert_failure(&foxfire().args(args).output()?, "--runtime URL or FOXFIRE_RUNTIME");
+        let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").args(args).output()?;
+        assert_failure(&output, "invalid runtime WebSocket URL");
+        let output = foxfire().env("FOXFIRE_RUNTIME", "").args(args).args(["--runtime", "not-a-url"]).output()?;
+        assert_failure(&output, "invalid runtime WebSocket URL");
     }
-    let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").args(["block", "list"]).output()?;
-    assert_failure(&output, "invalid runtime WebSocket URL");
-    let output = foxfire().env("FOXFIRE_RUNTIME", "").args(["api", "list", "--runtime", "not-a-url"]).output()?;
-    assert_failure(&output, "invalid runtime WebSocket URL");
-    Ok(())
-}
-
-#[test]
-fn attach_requires_a_runtime_and_never_falls_back_to_an_agent() -> io::Result<()> {
-    let output = foxfire().args(["--agent", "missing-agent", "attach"]).output()?;
-    assert_failure(&output, "--runtime URL or FOXFIRE_RUNTIME");
-    let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").arg("attach").output()?;
-    assert_failure(&output, "invalid runtime WebSocket URL");
-    let output = foxfire().env("FOXFIRE_RUNTIME", "").args(["attach", "--runtime", "not-a-url"]).output()?;
-    assert_failure(&output, "invalid runtime WebSocket URL");
     Ok(())
 }
 
