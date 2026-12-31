@@ -4,15 +4,17 @@
 mod connection;
 
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-pub use connection::ReviewOverride;
+pub use connection::{ConnectionHeader, ConnectionHeaderError, ReviewOverride};
 
 use crate::code_review::read_live;
 use crate::diff::{Diff, DiffConfig, DiffError, DiffExt, DiffState, LiveReply, LiveRequest, LiveRevision, LiveWrite};
-use clankerdiff_client::{ClientError, ClientState, DiffReviewEvent};
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 use connection::ReviewConnection;
 use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource, failed_review};
 use foxfire_core::session_core::ViewInput;
+#[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+use foxfire_core::testing::FakeReview;
+use foxfire_review::{ClientError, ClientState, DiffReviewEvent};
 use foxfire_runtime::{BlockHandle, BlockId, CallError, Client, Lifetime, RuntimeError, Watch};
 use futures::future::{BoxFuture, OptionFuture, ready};
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -41,6 +43,8 @@ pub struct ReviewDriver {
 
 struct Review {
     phase: Phase,
+    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+    connection: Option<ReviewConnection>,
     lease: Option<BlockId>,
     diff: Option<BlockHandle<Diff>>,
     queued: VecDeque<Request>,
@@ -55,8 +59,8 @@ enum Phase {
     Following(Following),
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
     Connecting(BoxFuture<'static, Result<ReviewConnection, ClientError>>),
-    #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    Connected(Box<ReviewConnection>),
+    #[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+    InMemory(Box<FakeReview>),
     Failed,
 }
 
@@ -133,13 +137,11 @@ impl ReviewDriver {
     fn start(&self, source: ReviewSource) -> Review {
         #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
         if let Some(configured) = self.source.clone() {
-            return Review::new(Phase::Connecting(Box::pin(ReviewConnection::open(configured))));
+            return configured.open();
         }
         match source {
             ReviewSource::Workspace => Review::workspace(self.client.clone(), None),
-            ReviewSource::Unavailable(reason) => {
-                Review::new(Phase::Opening(Box::pin(ready(Err(ClientError::Transport(reason))))))
-            }
+            ReviewSource::Unavailable(reason) => Review::unavailable(ClientError::Transport(reason)),
         }
     }
 
@@ -149,6 +151,10 @@ impl ReviewDriver {
 
     /// Transfer the review to a reconnecting view instead of closing it on drop.
     pub fn detach(mut self) -> Option<BlockId> {
+        #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+        if self.review.as_ref()?.connection.is_some() {
+            return None;
+        }
         self.review.take()?.lease
     }
 
@@ -208,7 +214,20 @@ impl ReviewDriver {
 
 impl Review {
     fn new(phase: Phase) -> Self {
-        Self { phase, lease: None, diff: None, queued: VecDeque::new(), action: None, last: None }
+        Self {
+            phase,
+            #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+            connection: None,
+            lease: None,
+            diff: None,
+            queued: VecDeque::new(),
+            action: None,
+            last: None,
+        }
+    }
+
+    fn unavailable(error: ClientError) -> Self {
+        Self::new(Phase::Opening(Box::pin(ready(Err(error)))))
     }
 
     fn workspace(client: Client, lease: Option<BlockId>) -> Self {
@@ -256,20 +275,19 @@ impl Review {
                 }
                 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
                 Phase::Connecting(connecting) => match connecting.await {
-                    Ok(connection) => self.phase = Phase::Connected(Box::new(connection)),
+                    Ok(connection) => {
+                        self.phase = Phase::Opening(Box::pin(open_diff(connection.client.clone(), None)));
+                        self.connection = Some(connection);
+                    }
                     Err(error) => return self.fail(error),
                 },
-                #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-                Phase::Connected(connection) => {
+                #[cfg(all(feature = "testing", not(target_arch = "wasm32")))]
+                Phase::InMemory(review) => {
                     if let Some((origin, event)) = self.queued.pop_front() {
-                        if let Some(reply) = connection.dispatch(origin, event) {
-                            return reply;
-                        }
-                    } else if let Some(input) = connection.next().await {
-                        return input;
-                    } else {
-                        self.phase = Phase::Failed;
+                        let reply = rejection(remote, &event).unwrap_or_else(|| review.dispatch(event));
+                        return ViewInput::Reply(origin, reply);
                     }
+                    return ViewInput::GitReview(review.next_state().await);
                 }
                 Phase::Failed => {
                     if let Some(action) = &mut self.action {
@@ -291,6 +309,8 @@ impl Review {
 
     /// Finish an interrupted allocation before closing it, but cancel subscriptions and actions at once.
     fn close(self) -> BoxFuture<'static, ()> {
+        #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+        let connection = self.connection;
         let Self { phase, diff, .. } = self;
         let opening = if let Phase::Opening(opening) = phase { Some(opening) } else { None };
         Box::pin(async move {
@@ -298,6 +318,8 @@ impl Review {
             if let Some(diff) = diff.or(opened) {
                 let _ = diff.close().await;
             }
+            #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+            drop(connection);
         })
     }
 }
@@ -343,13 +365,18 @@ fn publication(state: &Arc<ClientState>, remote: Option<bool>) -> ViewInput {
     ViewInput::GitReview(state)
 }
 
+fn writes_disabled() -> Reply {
+    Reply::GitReviewAction(Err(ClientError::Transport("Remote repository writes are disabled".into())))
+}
+
 fn rejection(remote: Option<bool>, event: &DiffReviewEvent) -> Option<Reply> {
-    let message = match (remote, event) {
-        (Some(_), DiffReviewEvent::RepositoryAction(_)) => "Remote repository writes are disabled",
-        (Some(false), DiffReviewEvent::SubmitReview(_)) => "Agent unavailable",
-        _ => return None,
-    };
-    Some(Reply::GitReviewAction(Err(ClientError::Transport(message.into()))))
+    match (remote, event) {
+        (Some(_), DiffReviewEvent::RepositoryAction(_)) => Some(writes_disabled()),
+        (Some(false), DiffReviewEvent::SubmitReview(_)) => {
+            Some(Reply::GitReviewAction(Err(ClientError::Transport("Agent unavailable".into()))))
+        }
+        _ => None,
+    }
 }
 
 /// Attach to the review a lease refers to, unless it has expired.
@@ -405,6 +432,9 @@ async fn act(
     let reply = match result {
         Ok(LiveReply::Lookup(reply)) => Reply::GitReviewLookup(reply),
         Ok(LiveReply::Action(reply)) => Reply::GitReviewAction(reply),
+        Err(CallError::Runtime(RuntimeError::Forbidden)) if matches!(event, DiffReviewEvent::RepositoryAction(_)) => {
+            writes_disabled()
+        }
         Err(_) => Reply::disconnected_review(event),
     };
     ViewInput::Reply(origin, reply)

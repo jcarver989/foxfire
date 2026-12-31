@@ -1,25 +1,29 @@
 #![cfg(all(feature = "host", not(target_arch = "wasm32")))]
 
+use foxfire_runtime::testing::websocket;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::task::yield_now;
+use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
-use clankerdiff_client::{
-    BaseSelection, ConnectionState, DiffDocument, DiffReviewEvent, DiffScope, Lookup, LookupReply, LookupRequest,
-    RepositoryAction, ReviewTarget,
-};
 use clankerdiff_core::{DiffSide, LineAnchor, RepoPath, Review, ReviewSubmission, SourcePath};
 use foxfire_blocks::diff::{Diff, DiffView, LiveRequest};
-use foxfire_blocks::session::{ReviewDriver, ReviewOverride};
+use foxfire_blocks::session::{ConnectionHeaderError, ReviewDriver, ReviewOverride};
 use foxfire_blocks::workspace;
 use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
 use foxfire_core::composer::file_listing::FileListing;
 use foxfire_core::session_core::{SessionView, ViewInput};
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder, TestWorkspace};
 use foxfire_remote::Invocation;
-use foxfire_runtime::{Block, RuntimeError};
+use foxfire_review::{
+    BaseSelection, ConnectionState, DiffDocument, DiffReviewEvent, DiffScope, Lookup, LookupReply, LookupRequest,
+    RepositoryAction, ReviewTarget,
+};
+use foxfire_runtime::{Block, FrameTransport, RpcServer, RuntimeError};
 use futures::FutureExt;
 use thiserror::Error;
 
@@ -237,16 +241,32 @@ async fn resuming_an_expired_lease_opens_a_new_review() -> Result<(), Error> {
 }
 
 #[tokio::test]
-async fn a_configured_review_is_served_instead_of_the_workspace() -> Result<(), Error> {
+async fn a_websocket_override_passes_headers_and_acts_on_the_served_repository() -> Result<(), Error> {
     let served = TestWorkspace::new().git_init().file("changed.txt", "edited\n");
-    let repo = TestWorkspace::new().git_init().file("local.txt", "local edit\n");
-    let host = workspace::builder(repo.root()).await?.build()?;
+    let host = workspace::builder(served.root()).await?.build()?;
+    let rpc = RpcServer::new(&host, Duration::ZERO);
+    let (listener, url) = websocket::bind().await?;
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await?;
+        let socket = accept_hdr_async(stream, |request: &Request, response: Response| {
+            assert_eq!(request.headers()["authorization"], "Bearer test");
+            Ok(response)
+        })
+        .await
+        .map_err(io::Error::other)?;
+        websocket::serve(&rpc, FrameTransport::from_websocket(socket)).await;
+        io::Result::Ok(())
+    });
     let mut review = ReviewDriver::new(host.client());
-    review.set_override(Some(stdio(env!("CARGO_BIN_EXE_stdio-diff-server"), &served)));
+    let headers = vec!["Authorization: Bearer test".parse()?];
+    review.set_override(Some(ReviewOverride::WebSocket { url, headers }));
     review.open(ReviewSource::Workspace);
-    let doc = document(&mut review, |_| true).await;
-    assert_eq!(doc.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["changed.txt"]);
+    document(&mut review, |doc| doc.files.len() == 1).await;
+    review.dispatch(GitReviewCommand::Event(None, DiffReviewEvent::RepositoryAction(RepositoryAction::StageAll)));
+    assert!(matches!(next_reply(&mut review, None).await, Reply::GitReviewAction(Ok(()))));
+    assert_eq!(served.git(&["status", "--porcelain"]), "A  changed.txt");
     review.shutdown().await;
+    serving.await.map_err(io::Error::other)??;
     host.shutdown().await?;
     Ok(())
 }
@@ -255,7 +275,7 @@ async fn a_configured_review_is_served_instead_of_the_workspace() -> Result<(), 
 async fn a_review_that_cannot_be_opened_says_why_without_falling_back() -> Result<(), Error> {
     let repo = TestWorkspace::new().git_init().file("local.txt", "local edit\n");
     let host = workspace::builder(repo.root()).await?.build()?;
-    let missing = "foxfire-test-no-such-diff-server";
+    let missing = "foxfire-test-no-such-review-host";
     let unresolved = "unable to resolve the review endpoint";
     for (configured, source, reason) in [
         (Some(stdio(missing, &repo)), ReviewSource::Workspace, missing),
@@ -365,6 +385,8 @@ async fn document(review: &mut ReviewDriver, matches: impl Fn(&DiffDocument) -> 
 
 #[derive(Debug, Error)]
 enum Error {
+    #[error(transparent)]
+    Header(#[from] ConnectionHeaderError),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]

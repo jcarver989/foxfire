@@ -8,6 +8,8 @@ mod projection;
 mod remote;
 mod resources;
 mod review;
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+mod stdio;
 mod submission;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use native::EmbeddedError;
@@ -17,7 +19,9 @@ pub(crate) use native::{Extension, Publisher};
 pub use remote::{OpenError, RuntimeLease};
 pub use review::ReviewDriver;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-pub use review::ReviewOverride;
+pub use review::{ConnectionHeader, ConnectionHeaderError, ReviewOverride};
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+pub use stdio::stdio_transport;
 
 use crate::agent::TranscriptSyncError;
 use crate::workspace::{self, Workspace, WorkspaceExt, WorkspaceState};
