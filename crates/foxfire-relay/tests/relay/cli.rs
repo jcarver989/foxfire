@@ -24,7 +24,7 @@ fn serve_preserves_agent_arguments_and_blocks_options() -> Result<(), Error> {
         "--listen",
         "other",
     ])?;
-    let Some(Command::Serve { options, agent, events, transcripts }) = cli.command else {
+    let Some(Command::Serve { options, agent, events, transcripts, .. }) = cli.command else {
         panic!("expected serve");
     };
     assert_eq!(options.cwd.as_deref(), Some(Path::new(".")));
@@ -47,6 +47,14 @@ fn serve_requires_a_separate_agent_command() -> Result<(), Error> {
     assert!(matches!(cli.command, Some(Command::Serve { transcripts: Transcripts::Redacted, .. })));
     assert!(Cli::try_parse_from(["relay", "--blocks-only", "serve", "--", "agent"]).is_err());
     Ok(())
+}
+
+#[test]
+fn metadata_keys_require_events_and_are_nonempty() {
+    assert!(Cli::try_parse_from(["relay", "serve", "--events-message-meta", "key", "--", "agent"]).is_err());
+    assert!(
+        Cli::try_parse_from(["relay", "serve", "--events", "-", "--events-message-meta", "", "--", "agent"]).is_err()
+    );
 }
 
 #[test]

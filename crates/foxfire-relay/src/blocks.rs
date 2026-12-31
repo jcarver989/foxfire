@@ -7,12 +7,13 @@ use foxfire_runtime::{
 };
 use std::future::pending;
 use std::io::{self, Write};
+use std::mem::take;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_tungstenite::accept_hdr_async_with_config;
@@ -45,18 +46,25 @@ pub struct BlocksRelay {
     agent: Option<Vec<String>>,
     transcripts: TranscriptDetail,
     events: Option<Box<dyn Write + Send>>,
+    events_message_meta: Vec<String>,
 }
 
 struct Host {
     runtime: Runtime,
     workspace: BlockId,
-    agent: Option<(Watch<AgentState>, Option<oneshot::Receiver<()>>)>,
+    agent: Option<(Watch<AgentState>, Option<events::Reporter>)>,
 }
 
 impl BlocksRelay {
     /// Deny browser connections except from these exact origins.
     pub fn new(origins: Vec<String>) -> Self {
-        Self { origins, agent: None, transcripts: TranscriptDetail::default(), events: None }
+        Self {
+            origins,
+            agent: None,
+            transcripts: TranscriptDetail::default(),
+            events: None,
+            events_message_meta: Vec::new(),
+        }
     }
 
     /// Host the given agent command at `agent/default` alongside the workspace blocks.
@@ -77,6 +85,12 @@ impl BlocksRelay {
         self
     }
 
+    /// Allow these exact top-level prompt metadata keys in activity events, independently of transcripts.
+    pub fn events_message_meta(mut self, keys: Vec<String>) -> Self {
+        self.events_message_meta = keys;
+        self
+    }
+
     /// Bind the blocks endpoint once the workspace and agent are ready, so that a client which
     /// connects can use both. Returns when the agent exits. The deployment must restrict network access.
     pub async fn run(mut self, address: SocketAddr, root: &Path) -> Result<(), BlocksError> {
@@ -91,21 +105,22 @@ impl BlocksRelay {
     }
 
     async fn start(&mut self, root: &Path) -> Result<Host, BlocksError> {
-        let builder = workspace::builder(root).await?;
-        let Some(command) = self.agent.take() else {
-            let runtime = builder.build()?;
-            let workspace = *workspace::ensure(&runtime.client()).await?.id();
-            return Ok(Host { runtime, workspace, agent: None });
-        };
-        let agent = AgentHost::new(root.to_owned(), command).transcripts(self.transcripts);
-        let runtime = agent.register(builder).build()?;
+        let mut builder = workspace::builder(root).await?;
+        let has_agent = self.agent.is_some();
+        let mut reporter = None;
+        if let Some(command) = self.agent.take() {
+            let mut host = AgentHost::new(root.to_owned(), command).transcripts(self.transcripts);
+            if let Some(sink) = self.events.take() {
+                let (observed, output) = events::attach(host, take(&mut self.events_message_meta), sink)?;
+                host = observed;
+                reporter = Some(output);
+            }
+            builder = host.register(builder);
+        }
+        let runtime = builder.build()?;
         let workspace = *workspace::ensure(&runtime.client()).await?.id();
-        let agent = AgentHost::ensure(&runtime).await?;
-        let events = match self.events.take() {
-            Some(sink) => Some(events::report(agent.watch().await?, sink)?),
-            None => None,
-        };
-        Ok(Host { runtime, workspace, agent: Some((agent.watch().await?, events)) })
+        let agent = if has_agent { Some((AgentHost::ensure(&runtime).await?.watch().await?, reporter)) } else { None };
+        Ok(Host { runtime, workspace, agent })
     }
 
     async fn accept(self, listener: TcpListener, host: Host) -> Result<(), BlocksError> {
@@ -155,11 +170,11 @@ impl BlocksRelay {
 }
 
 /// Wait for the agent to go away and, briefly, for its last events to be written.
-async fn agent_exit(agent: Option<(Watch<AgentState>, Option<oneshot::Receiver<()>>)>) {
+async fn agent_exit(agent: Option<(Watch<AgentState>, Option<events::Reporter>)>) {
     let Some((mut state, events)) = agent else { return pending().await };
     while state.changed().await.is_ok() {}
-    if let Some(written) = events {
-        let _ = timeout(LAST_EVENTS_DEADLINE, written).await;
+    if let Some(reporter) = events {
+        let _ = timeout(LAST_EVENTS_DEADLINE, reporter.finish()).await;
     }
 }
 

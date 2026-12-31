@@ -68,6 +68,9 @@ pub enum Command {
         /// Report agent activity as JSON Lines on stdout (-).
         #[arg(long, env = "FOXFIRE_RELAY_EVENTS", value_name = "OUTPUT")]
         events: Option<EventOutput>,
+        /// Include this exact top-level prompt metadata key in activity events only. Repeat for multiple keys.
+        #[arg(long, requires = "events", value_name = "KEY", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        events_message_meta: Vec<String>,
         /// How much of the conversation to show clients. Use `full` only if all of them may see everything.
         #[arg(long, env = "FOXFIRE_RELAY_TRANSCRIPTS", value_enum, default_value_t)]
         transcripts: Transcripts,
