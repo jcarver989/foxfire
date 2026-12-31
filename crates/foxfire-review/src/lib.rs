@@ -1,32 +1,50 @@
-use crate::{
-    ClientError, DiffDocument, DiffScope, RemoteError, RepoPath, ReviewCapabilities, ReviewTarget,
-    protocol::{client::capabilities, server::ServerEvent, shared::Event},
+//! Review state shared by Foxfire blocks and presenters, adapted from the MIT-licensed
+//! `ClankerDiff` client (jcarver989/diff, 02a3e22). Transport belongs to the block runtime.
+
+use clankerdiff_core::capabilities;
+pub use clankerdiff_core::{
+    BaseSelection, DiffDocument, DiffReviewEvent, DiffScope, Lookup, LookupAnswer, LookupReply, LookupRequest,
+    RepoPath, RepositoryAction, ReviewCapabilities, ReviewTarget,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub enum ReconnectPolicy {
-    Never,
-    #[default]
-    Retry,
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Error)]
+pub enum ClientError {
+    #[error("connection closed")]
+    Disconnected,
+    #[error("command may have completed before the connection was lost; verify before retrying")]
+    OutcomeUnknown,
+    #[error("protocol error: {0}")]
+    Protocol(String),
+    #[error("transport error: {0}")]
+    Transport(String),
+    #[error(transparent)]
+    Remote(#[from] RemoteError),
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct ClientOptions {
-    pub target: ReviewTarget,
-    pub reconnect: ReconnectPolicy,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteErrorCode {
+    UnsupportedVersion,
+    Protocol,
+    Busy,
+    Git,
+    Watcher,
+    Cancelled,
 }
 
-impl From<ReviewTarget> for ClientOptions {
-    fn from(target: ReviewTarget) -> Self {
-        Self { target, ..Self::default() }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Error)]
+#[error("{message}")]
+pub struct RemoteError {
+    pub code: RemoteErrorCode,
+    pub message: String,
 }
 
-impl From<DiffScope> for ClientOptions {
-    fn from(scope: DiffScope) -> Self {
-        ReviewTarget::from(scope).into()
+impl RemoteError {
+    #[must_use]
+    pub fn new(code: RemoteErrorCode, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
     }
 }
 
@@ -37,6 +55,8 @@ pub enum ConnectionState {
     Failed(ClientError),
 }
 
+/// One publication for a review. Snapshot and file-list identities are independent:
+/// a health or capability change must not reset the renderer's draft or viewport.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ClientState {
     pub snapshot: Option<Arc<DiffDocument>>,
@@ -47,37 +67,17 @@ pub struct ClientState {
 }
 
 impl ClientState {
+    /// Derive the initial review capabilities from the selected comparison. Hosts
+    /// may restrict them further according to the active session's grants.
     #[must_use]
-    pub fn apply(self, event: &ServerEvent) -> Self {
-        match event {
-            Event::Initialize { .. } => Self { error: None, ..self }.with_capabilities(),
-            Event::Document(snapshot) => {
-                Self { snapshot: Some(snapshot.clone()), connection: ConnectionState::Connected, ..self }
-                    .with_capabilities()
-            }
-            Event::Files(files) => Self { files: Some(files.clone()), ..self },
-            Event::Health { error } => Self { error: error.clone(), ..self },
-            Event::Error(error) => {
-                Self { connection: ConnectionState::Failed(ClientError::Remote(error.clone())), ..self }
-                    .with_capabilities()
-            }
-            Event::RequestResult(_) | Event::Lookup { .. } => self,
+    pub fn connected(snapshot: Arc<DiffDocument>, files: Arc<[RepoPath]>) -> Self {
+        Self {
+            capabilities: capabilities(true, Some(&snapshot)),
+            snapshot: Some(snapshot),
+            files: Some(files),
+            connection: ConnectionState::Connected,
+            error: None,
         }
-    }
-
-    pub(crate) fn set_connection(&mut self, connection: ConnectionState) {
-        self.connection = connection;
-        self.refresh_capabilities();
-    }
-
-    fn with_capabilities(mut self) -> Self {
-        self.refresh_capabilities();
-        self
-    }
-
-    fn refresh_capabilities(&mut self) {
-        let connected = matches!(self.connection, ConnectionState::Connected);
-        self.capabilities = capabilities(connected, self.snapshot.as_deref());
     }
 
     #[must_use]

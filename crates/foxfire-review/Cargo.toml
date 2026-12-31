@@ -1,0 +1,19 @@
+[package]
+name = "foxfire-review"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Portable repository review state shared by Foxfire blocks and views"
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clankerdiff-core.workspace = true
+serde = { workspace = true, features = ["rc", "derive"] }
+thiserror.workspace = true
