@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.14...foxfire-acp-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(acp)* bound transcript items by type and add shared composer controls
+- *(acp)* expose prompt and turn data and bound shared transcript items
+- *(acp)* support revision-checked streaming and shared conversation patches
+- *(acp)* expose conversation edits and fetch verified artifact versions without caching
+
+### Other
+
+- *(acp)* remove pass-through helpers and redundant tests
+- import paths at the top of each file
+- *(acp)* merge the client session suites and drop TestPeer's locks
+- *(acp)* return a typed error for an unknown reasoning effort
+- *(artifacts)* fetch through AcpClient and keep comment threads in the host
+- *(acp)* return errors from client and transport tests
+- *(testing)* read the fake agent's requests with received::<T>()
+- *(acp)* [**breaking**] remove the browser ACP transport
+- *(acp)* [**breaking**] remove unused option ids, prompt enqueueing and exit reporting
+- *(acp)* move wire type tests out of src
+- *(core)* track transcript revisions and local notices in each session view
+- *(acp)* centralize config choice conversion and reasoning lookups
+- *(ui)* drive desktop and browser threads through BlockSession
+- *(core)* separate shared session state from native metadata
+- *(acp)* share rich session settings with portable clients
+- *(acp)* expose the conversation reducer with the protocol feature
+- *(core)* separate session execution from incremental view updates
+- *(core)* prepare path-safe attachment content before encoding
+- *(core)* preserve typed form and review answers through submission
+- *(acp)* remove Foxfire relay metadata and workspace extensions
+- align crate versions and features for the block runtime cutover
+- *(cli)* exercise shared agent turns and workspace access after agent exit
+- *(acp)* share agent process management and portable status and elicitation types
+- *(acp)* index conversation changes by revision
+- [**breaking**] remove relay chat from foxfire-acp and foxfire-core
+- *(acp)* [**breaking**] move prompt enqueueing out of the chat module
+
 ## [0.1.14](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.13...foxfire-acp-v0.1.14) - 2026-12-23
 
 ### Added

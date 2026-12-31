@@ -34,7 +34,7 @@ foxfire-review = { path = "crates/foxfire-review", version = "0.1.0" }
 foxfire-review-ratatui = { path = "crates/foxfire-review-ratatui", version = "0.1.0" }
 foxfire-review-rouge = { path = "crates/foxfire-review-rouge" }
 foxfire-review-ui = { path = "crates/foxfire-review-ui", version = "0.1.0" }
-foxfire-runtime = { path = "crates/foxfire-runtime", version = "0.2.1", default-features = false }
+foxfire-runtime = { path = "crates/foxfire-runtime", version = "0.2.2", default-features = false }
 foxfire-runtime-macros = { path = "crates/foxfire-runtime-macros", version = "0.1.0" }
 foxfire-tui = { path = "crates/foxfire-tui", version = "0.2.0" }
 foxfire-ui = { path = "crates/foxfire-ui" }

@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.14...foxfire-desktop-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(desktop)* connect workspace threads through the block runtime
+- [**breaking**] remove chat channels from the relay and apps
+
+### Fixed
+
+- *(desktop)* import std::env on every platform
+- *(desktop)* free a thread's signals and effects when it stops
+- *(desktop)* coalesce concurrent ACP session listings per profile
+
+### Other
+
+- *(desktop)* use Foxfire review state and graphical components
+- replace retired Diff crates with headless 0.11 and Foxfire review packages
+- *(desktop)* remove redundant tests and fix a history race
+- *(desktop)* remove wrappers and duplicate key bindings
+- *(remote)* use one capability check and one lookup for commands
+- import paths at the top of each file
+- *(desktop)* move the harness out of src and return errors from tests
+- *(ui)* [**breaking**] merge foxfire-shell into foxfire-ui
+- report attachment failures with typed errors
+- *(desktop)* return errors from desktop tests
+- *(desktop)* share the search modal and simplify agent listings
+- *(desktop)* exercise WebSocket agent reviews through the desktop harness
+- *(desktop)* track cached and in-flight session listings in one table
+- *(desktop)* reuse variable expansion and temporary directories
+- *(ui)* drive desktop and browser threads through BlockSession
+- align crate versions and features for the block runtime cutover
+- *(acp)* share agent process management and portable status and elicitation types
+
 ## [0.1.14](https://github.com/jcarver989/foxfire/compare/foxfire-desktop-v0.1.13...foxfire-desktop-v0.1.14) - 2026-12-23
 
 ### Other

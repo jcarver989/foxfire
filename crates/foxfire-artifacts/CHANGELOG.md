@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-artifacts-v0.1.10...foxfire-artifacts-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(acp)* expose conversation edits and fetch verified artifact versions without caching
+
+### Other
+
+- *(artifacts)* replace the store trait with TmpDir
+- *(artifacts)* fetch through AcpClient and keep comment threads in the host
+- *(artifacts)* [**breaking**] remove ArtifactLoader
+- *(testing)* read the fake agent's requests with received::<T>()
+- *(artifacts)* centralize temporary storage for local agents
+- align crate versions and features for the block runtime cutover
+
 ## [0.1.10](https://github.com/jcarver989/foxfire/compare/foxfire-artifacts-v0.1.9...foxfire-artifacts-v0.1.10) - 2026-12-23
 
 ### Other

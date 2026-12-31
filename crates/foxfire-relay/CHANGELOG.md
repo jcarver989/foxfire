@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-relay-v0.1.15...foxfire-relay-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(relay)* serve the block runtime over stdio and replace the fake diff server
+- *(relay)* opt in to prompt metadata in activity events
+- *(relay)* coordinate agent lifetime, transcript access and attributed activity
+- *(relay)* serve and validate workspace and agent blocks exclusively
+- *(relay)* serve a managed agent alongside workspace blocks
+- *(relay)* serve workspace blocks without launching an ACP agent
+- [**breaking**] remove chat channels from the relay and apps
+
+### Fixed
+
+- *(relay)* deny direct repository actions through diff blocks
+
+### Other
+
+- remove review migration comments and preserve relay CLI help
+- replace retired Diff crates with headless 0.11 and Foxfire review packages
+- import paths at the top of each file
+- *(runtime)* connect WebSockets natively and in the browser through one function
+- *(testing)* read the fake agent's requests with received::<T>()
+- *(relay)* delete the ACP WebSocket hub and legacy frame tests
+- align crate versions and features for the block runtime cutover
+- *(workspace)* align block runtime releases and WebSocket dependencies
+- *(acp)* [**breaking**] move prompt enqueueing out of the chat module
+
 ## [0.1.15](https://github.com/jcarver989/foxfire/compare/foxfire-relay-v0.1.14...foxfire-relay-v0.1.15) - 2026-12-23
 
 ### Other
