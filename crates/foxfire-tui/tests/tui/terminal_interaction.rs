@@ -28,14 +28,17 @@ fn a_remote_mention_completes_from_the_agents_checkout_and_is_linked_for_it_to_r
 }
 
 #[test]
-fn remote_git_review_opens() {
+fn ctrl_g_leaves_the_composer_open_in_a_remote_checkout() {
     let git = FakeGit::new("/workspace").with_untracked("remote.rs", "fn remote() {}\n");
     let mut ui =
         TestUiBuilder::new().session(SessionCoreConfigBuilder::remote_workspace).git(git).dimensions(120, 24).build();
+    ui.type_text("draft");
     ui.key(ctrl('g'));
 
-    assert!(ui.app().core().git_review().is_some_and(|review| review.snapshot.is_some()));
-    ui.assert_viewport_contains("remote.rs");
+    assert!(!ui.app().has_modal());
+    ui.assert_viewport_not_contains("remote.rs");
+    ui.type_text(" more");
+    assert_eq!(ui.app().composer().text(), "draft more");
 }
 
 #[test]
@@ -230,7 +233,7 @@ fn mouse_owning_surfaces_scroll_their_own_selection() {
 
 #[test]
 fn every_surface_exits_on_double_ctrl_c_and_closes_when_the_connection_is_lost() {
-    let surfaces: [(&str, Step); 7] = [
+    let surfaces: [(&str, Step); 6] = [
         ("conversation", |_| {}),
         ("command picker", |ui| ui.type_text("/")),
         ("session picker", |ui| ui.open_session_picker(vec![acp::SessionInfo::new("other", "/tmp")])),
@@ -238,10 +241,6 @@ fn every_surface_exits_on_double_ctrl_c_and_closes_when_the_connection_is_lost()
         ("settings", |ui| ui.run_command("/settings")),
         ("elicitation", |ui| {
             ui.elicit(form_elicitation("test-server", "Approve?", ElicitationSchema::new()));
-        }),
-        ("artifact review", |ui| {
-            let meta = plan_meta("# Plan\nbody").to_meta();
-            ui.elicit(form_elicitation("review", "Review artifact", ElicitationSchema::new()).meta(meta));
         }),
     ];
     let build = || TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
@@ -257,7 +256,7 @@ fn every_surface_exits_on_double_ctrl_c_and_closes_when_the_connection_is_lost()
         let mut ui = build();
         open(&mut ui);
         ui.acp_event(AcpEvent::ConnectionClosed);
-        assert!(!ui.app().has_modal() && !ui.app().full_screen_active(), "{surface} should close");
+        assert!(!ui.app().has_modal(), "{surface} should close");
         assert!(!ui.app().needs_mouse_capture(), "{surface} should release the mouse");
         assert!(matches!(ui.app().exit_result(), Some(Err(AppError::ConnectionLost))), "{surface}");
     }

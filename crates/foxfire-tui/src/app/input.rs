@@ -1,5 +1,4 @@
-use super::{App, ExitState, Overlay, Route};
-use crate::screens::git_diff::GitDiffScreen;
+use super::{App, ExitState, Overlay};
 use crate::settings::KeyAction;
 use crate::settings::overlay::{ProviderLoginStatus, THEME_CONFIG_ID};
 use crate::surfaces::composer::ComposerOutcome;
@@ -44,7 +43,7 @@ impl App {
     }
 
     fn on_ui_event(&mut self, event: &Event) {
-        // Exit handling must precede route and overlay dispatch so no modal can swallow it.
+        // Exit handling must precede overlay dispatch so no modal can swallow it.
         if let Event::Key(key) = event
             && self.ui.keybindings.matches(KeyAction::Exit, *key)
         {
@@ -66,25 +65,11 @@ impl App {
             self.dispatch_outputs(outputs);
             return;
         }
-        if let Event::Key(key) = event
-            && self.ui.keybindings.matches(KeyAction::ToggleGitDiff, *key)
-            && matches!(&self.route, Route::GitReview(screen) if screen.is_browsing())
-        {
-            self.close_active();
-            return;
+        match event {
+            Event::Key(key) => self.on_composer_key(*key),
+            Event::Paste(text) => self.on_composer_paste(text),
+            _ => self.composer.on_overlay_mouse(event, self.core.prompt_search()),
         }
-        let outputs = match &mut self.route {
-            Route::GitReview(screen) => screen.on_ui_event(event),
-            Route::ArtifactReview(screen) => screen.on_ui_event(event),
-            Route::Conversation => {
-                return match event {
-                    Event::Key(key) => self.on_composer_key(*key),
-                    Event::Paste(text) => self.on_composer_paste(text),
-                    _ => self.composer.on_overlay_mouse(event, self.core.prompt_search()),
-                };
-            }
-        };
-        self.dispatch_outputs(outputs);
     }
 
     fn arm_or_confirm_exit(&mut self) {
@@ -105,7 +90,7 @@ impl App {
         }
     }
 
-    /// Routes a keystroke the conversation owns. Routes and overlays are handled by
+    /// Routes a keystroke the conversation owns. Overlays are handled by
     /// [`Self::on_ui_event`] before this is reached.
     fn on_composer_key(&mut self, key: KeyEvent) {
         if let Some(outcome) = self.composer.on_prompt_search_key(key, self.core.prompt_search()) {
@@ -118,13 +103,6 @@ impl App {
         {
             self.composer.open_prompt_search();
             self.update_core(|core| core.search_prompts(""));
-            return;
-        }
-
-        if self.ui.keybindings.matches(KeyAction::ToggleGitDiff, key) {
-            let screen = GitDiffScreen::new();
-            self.open_route(Route::GitReview(Box::new(screen)));
-            self.update_core(SessionView::open_git_review);
             return;
         }
 
@@ -247,7 +225,7 @@ impl App {
 
     fn handle_output(&mut self, output: UiOutput) {
         match output {
-            UiOutput::Close => self.close_active(),
+            UiOutput::Close => self.close_overlay(),
             UiOutput::ConfigChange(change) => {
                 self.apply_settings_change(&change);
                 if change.config_id == THEME_CONFIG_ID {
@@ -274,11 +252,6 @@ impl App {
                 self.update_core(|core| core.move_workspace(target));
             }
             UiOutput::AnswerElicitation { id, answer } => self.answer_elicitation(id, answer),
-            UiOutput::ArtifactReviewed(summary) => {
-                self.update_core(|core| core.notify(&summary));
-                self.close_active();
-            }
-            UiOutput::ReviewEvent(event) => self.update_core(|core| core.send_review_event(None, event)),
             UiOutput::Host(command) => self.queue(command),
         }
     }

@@ -1,12 +1,11 @@
 use crate::command::HostCommand;
 use crate::settings::overlay::SettingsChange;
 use agent_client_protocol::v2::schema::SessionId;
-use clankerdiff_client::DiffReviewEvent;
 use foxfire_core::aether::WorkspaceMoveTarget;
 use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
 use std::path::PathBuf;
 
-/// What a surface asks of the app. Every overlay, route and pane reports
+/// What a surface asks of the app. Every overlay and pane reports
 /// through this one enum, so the app acts on each request in one place.
 #[derive(Debug)]
 pub enum UiOutput {
@@ -18,8 +17,6 @@ pub enum UiOutput {
     PreviewSession(SessionId),
     MoveWorkspace(WorkspaceMoveTarget),
     AnswerElicitation { id: ElicitationId, answer: ElicitationAnswer },
-    ArtifactReviewed(String),
-    ReviewEvent(DiffReviewEvent),
     Host(HostCommand),
 }
 

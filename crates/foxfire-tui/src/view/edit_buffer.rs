@@ -3,7 +3,7 @@ use std::mem;
 use std::ops::Range;
 
 /// A text buffer addressed by byte cursor, shared by every text input in the UI
-/// (composer, commit message, review drafts, form fields).
+/// (composer, workspace name, form fields).
 ///
 /// The cursor is always held on a `char` boundary, so slicing `text()` at
 /// `cursor()` is infallible.
@@ -125,9 +125,8 @@ pub(crate) fn is_composed_char(key: KeyEvent) -> bool {
 
 /// Applies one editing keystroke to `buffer`, returning whether it was consumed.
 ///
-/// This is the single key table shared by every text input: the composer, the
-/// git-diff commit editor and review drafts, plan-review comments, the new
-/// workspace name prompt, and elicitation form fields. Callers handle their own
+/// The composer, workspace name prompt, and elicitation form fields share
+/// this key table. Callers handle their own
 /// Enter/Esc (and any vertical motion) before delegating here.
 pub(crate) fn apply_edit_key(buffer: &mut EditBuffer, key: KeyEvent) -> bool {
     match key.code {

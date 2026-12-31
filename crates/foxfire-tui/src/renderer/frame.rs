@@ -14,7 +14,7 @@ use ratatui::widgets::{StatefulWidget, Widget};
 pub(super) fn draw_frame(
     frame: &mut Frame,
     app: &mut App,
-    renderer: &mut Renderer,
+    renderer: &Renderer,
     layout: &FrameLayout,
     live: &[Line<'static>],
 ) {
@@ -29,15 +29,7 @@ pub(super) fn draw_frame(
     let cursor = render_composer(layout, app, composer_area, buf, theme);
     layout.status_line.render(status_area, buf);
 
-    let route_cursor = app.render_route(frame.area(), frame.buffer_mut(), &mut renderer.context());
-    let overlay_cursor = app.render_overlay(frame.area(), frame.buffer_mut(), &mut renderer.context());
-    let cursor = if app.has_modal() {
-        overlay_cursor
-    } else if app.full_screen_active() {
-        route_cursor
-    } else {
-        cursor
-    };
+    let cursor = if app.has_modal() { app.render_overlay(frame.area(), frame.buffer_mut(), theme) } else { cursor };
 
     if let Some(cursor) = cursor {
         frame.set_cursor_position(cursor);

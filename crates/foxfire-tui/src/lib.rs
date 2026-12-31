@@ -6,7 +6,6 @@ pub mod error;
 pub mod platform;
 pub mod renderer;
 pub mod runtime;
-pub mod screens;
 pub mod settings;
 pub mod surfaces;
 #[cfg(any(test, feature = "testing"))]

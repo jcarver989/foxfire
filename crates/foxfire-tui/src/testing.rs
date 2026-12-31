@@ -10,15 +10,12 @@ use crate::command::{Command, HostCommand, HostCommandResult};
 use crate::platform::PlatformError;
 use crate::platform::terminal::inline_viewport_height;
 pub use crate::renderer::RenderStats;
-use crate::renderer::{DrawContext, Renderer};
+use crate::renderer::Renderer;
 use crate::runtime::Host;
 use crate::runtime::runner::Runtimes;
 use crate::settings::{ThemeFile, UiSettings};
-use crate::theme::Theme;
-use crate::view::generation::Generation;
 use agent_client_protocol::v2::schema::{self as acp, CreateElicitationResponse, SessionId};
 use agent_client_protocol::{Error, JsonRpcRequest, JsonRpcResponse, Responder};
-use clankerdiff_ratatui::theme::{ReviewTheme, ThemeId};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use foxfire_acp::aether::{
     ContextClearedParams, PromptSearchParams, SessionPreviewParams, WorkspaceListParams, WorkspaceMoveParams,
@@ -33,6 +30,7 @@ use foxfire_blocks::session::{BlockSession, ReviewOverride};
 use foxfire_core::connection::Session;
 use foxfire_core::session_core::{ForegroundOperation, Intent};
 use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
+use foxfire_review_ratatui::theme::{ReviewTheme, ThemeId};
 use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
 use ratatui::buffer::{Buffer, Cell};
 use ratatui::layout::{Position, Rect, Size};
@@ -281,20 +279,6 @@ where
     pub fn answer_to<U>(&mut self, mut reply: ElicitationReply<U>) -> U {
         self.settle_tasks();
         reply.0.try_recv().expect("the question was answered").expect("the answer reached the agent")
-    }
-
-    pub fn quit_answering<U>(self, reply: ElicitationReply<U>) -> U {
-        let Self { app, world, .. } = self;
-        drop(app);
-        let ElicitationReply(reply) = reply;
-        world
-            .tokio
-            .block_on(world.local.run_until(async {
-                world.runtimes.session.shutdown().await;
-                reply.await
-            }))
-            .expect("the question was answered")
-            .expect("the answer reached the agent")
     }
 
     pub fn disconnect_agent(&mut self) {
@@ -895,13 +879,6 @@ pub fn numbered_lines(prefix: &str, count: usize) -> String {
         let _ = write!(lines, "{prefix}-{index}\n\n");
     }
     lines
-}
-
-pub fn render_surface<T>(mut buffer: Buffer, render: impl FnOnce(&mut Buffer, &mut DrawContext<'_>) -> T) -> Buffer {
-    let theme = Theme::default();
-    let mut cx = DrawContext { theme: &theme, theme_generation: Generation::default() };
-    render(&mut buffer, &mut cx);
-    buffer
 }
 
 fn assert_text_contains(surface: &str, text: &str, needle: &str, expected: bool) {

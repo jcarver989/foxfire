@@ -11,15 +11,14 @@ use self::picker::SettingsPicker;
 pub(crate) use self::provider_login::ProviderLoginStatus;
 use self::provider_login::{ProviderLoginEntry, ProviderLoginPane, build_provider_login_entries};
 use self::server_status::ServerStatusPane;
-use crate::renderer::DrawContext;
 use crate::surfaces::input::UiOutput;
 use crate::surfaces::modal::{ElicitationModal, frame::ModalFrame};
 use crate::theme::Theme;
 use crate::view::widgets::key_hints;
-use clankerdiff_ui_core::PickerOption;
 use crossterm::event::{Event, KeyCode};
 use foxfire_core::session_config_view::{LocalConfigOption, LocalConfigSelect, LocalConfigValue, LocalConfigView};
 use foxfire_core::session_model::{SessionModel, SessionSetting};
+use foxfire_review_ui::PickerOption;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::text::Line;
@@ -181,11 +180,10 @@ impl SettingsOverlay {
         &mut self,
         area: Rect,
         buf: &mut Buffer,
-        cx: &mut DrawContext<'_>,
+        theme: &Theme,
         session: &SessionModel,
         asking: Option<&mut ElicitationModal>,
     ) -> Option<Position> {
-        let theme = cx.theme;
         if area.width < MIN_WIDTH || area.height < MIN_HEIGHT {
             Clear.render(area, buf);
             Paragraph::new(Line::styled("(terminal too small)", theme.text_secondary)).render(area, buf);

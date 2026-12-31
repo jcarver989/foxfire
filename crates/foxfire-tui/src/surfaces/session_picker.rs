@@ -1,14 +1,13 @@
-use crate::renderer::DrawContext;
 use crate::surfaces::input::{UiOutput, one};
 use crate::theme::Theme;
 use crate::view::filterable_list::FilterableList;
 use crate::view::selection::Nav;
 use crate::view::wrap::truncate_to_width;
 use agent_client_protocol::v2::schema::{self as acp, SessionId};
-use clankerdiff_ui_core::PickerOption;
 use crossterm::event::Event;
 use foxfire_acp::client::AcpClientError;
 use foxfire_core::aether::{SessionPreviewResponse, SessionPreviewRole};
+use foxfire_review_ui::PickerOption;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::Style;
@@ -144,21 +143,21 @@ impl SessionPicker {
         }))
     }
 
-    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut DrawContext<'_>) -> Option<Position> {
+    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) -> Option<Position> {
         if self.sessions.is_empty() {
             Paragraph::new("  No previous sessions found")
-                .style(cx.theme.muted)
-                .block(Block::bordered().title(" Sessions ").style(cx.theme.text_primary))
+                .style(theme.muted)
+                .block(Block::bordered().title(" Sessions ").style(theme.text_primary))
                 .render(area, buf);
             return None;
         }
         if area.width >= PREVIEW_MIN_WIDTH {
             let [list_area, preview_area] =
                 Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(area);
-            self.render_list(list_area, buf, cx.theme);
-            self.render_preview(preview_area, buf, cx.theme);
+            self.render_list(list_area, buf, theme);
+            self.render_preview(preview_area, buf, theme);
         } else {
-            self.render_list(area, buf, cx.theme);
+            self.render_list(area, buf, theme);
         }
         None
     }

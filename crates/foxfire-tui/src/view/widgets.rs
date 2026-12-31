@@ -50,7 +50,7 @@ pub fn render_vertical_scrollbar(area: Rect, buf: &mut Buffer, content_rows: usi
 }
 
 /// A footer's key hints, each key in the accent colour ahead of its muted
-/// description. Every full-screen route labels its keys the same way.
+/// description.
 ///
 /// A single space separates the pairs: the highlighted keys already break them
 /// up, and these footers are long enough that anything wider wraps at 80

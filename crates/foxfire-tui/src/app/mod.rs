@@ -4,9 +4,7 @@ use crate::conversation::plan_tracker::PlanTracker;
 use crate::conversation::progress_indicator::{ProgressIndicator, ProgressPhase};
 use crate::conversation::status_line::{ContextUsageDisplay, StatusLineModel};
 use crate::error::AppError;
-use crate::settings::{
-    ResolvedStatusLineSettings, ThemeSettings, UiSettings, resolve_content_padding, review_theme_choices,
-};
+use crate::settings::{ResolvedStatusLineSettings, ThemeSettings, UiSettings, resolve_content_padding};
 use crate::surfaces::composer::Composer;
 use crate::surfaces::modal::ElicitationModal;
 use crate::theme::Theme;
@@ -22,7 +20,7 @@ use std::time::Instant;
 
 mod navigation;
 
-pub use navigation::{Overlay, Route};
+pub use navigation::Overlay;
 
 mod config;
 mod effects;
@@ -35,7 +33,6 @@ pub struct App {
     core: SessionView,
     plan_tracker: PlanTracker,
     ui: UiConfig,
-    route: Route,
     overlay: Option<Overlay>,
     /// The question the agent is waiting on. The settings overlay makes room for
     /// it, since authenticating a server from there asks for a browser this way;
@@ -90,7 +87,6 @@ impl App {
             core: SessionView::new(session),
             plan_tracker: PlanTracker::default(),
             ui,
-            route: Route::Conversation,
             overlay: None,
             elicitation: None,
             progress: ProgressIndicator::default(),
@@ -151,10 +147,6 @@ impl App {
 
     pub fn has_modal(&self) -> bool {
         self.overlay.is_some() || self.elicitation.is_some()
-    }
-
-    pub fn full_screen_active(&self) -> bool {
-        self.route.is_fullscreen()
     }
 
     pub fn exit_result(&self) -> Option<Result<(), AppError>> {
@@ -231,10 +223,6 @@ impl App {
         }
         self.progress.on_tick(now);
         self.plan_tracker.on_tick(now);
-        if let Route::GitReview(screen) = &mut self.route {
-            let outputs = screen.on_tick();
-            self.dispatch_outputs(outputs);
-        }
     }
 
     fn on_host_result(&mut self, result: HostCommandResult) {
@@ -242,11 +230,6 @@ impl App {
             HostCommandResult::ThemesListed(files) => {
                 if let Some(Overlay::Settings(overlay)) = self.overlay.as_mut() {
                     overlay.set_local_entries(build_theme_entries(&self.ui.settings, &files));
-                }
-                match &mut self.route {
-                    Route::GitReview(screen) => screen.set_theme_choices(review_theme_choices(&files)),
-                    Route::ArtifactReview(screen) => screen.set_theme_choices(review_theme_choices(&files)),
-                    Route::Conversation => {}
                 }
             }
             HostCommandResult::ThemeApplied(result) => self.finish_theme_change(result),

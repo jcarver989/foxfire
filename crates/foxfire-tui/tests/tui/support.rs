@@ -21,7 +21,6 @@ pub(crate) use foxfire_acp::testing::{
 use foxfire_core::composer::file_listing::{FileListing, RepoFiles};
 pub(crate) use foxfire_core::session_core::CommandEntry;
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 pub(crate) use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
@@ -30,9 +29,9 @@ pub(crate) use foxfire_core::testing::{FakeGit, SessionCoreConfigBuilder};
 pub(crate) use foxfire_tui::command::HostCommandResult;
 pub(crate) use foxfire_tui::testing::{
     BackendEvent, ElicitationReply, InstrumentedBackend, TestUi, TestUiBuilder, buffer_text, context_cleared, has_cell,
-    line_text, numbered_lines, position_of, render_surface, row_cells, row_containing, row_text, session_update,
-    sub_agent_finished, sub_agent_started, sub_agent_tool_update, text_chunk, text_chunk_with_id, thought_chunk,
-    tool_completed, tool_status,
+    line_text, numbered_lines, position_of, row_cells, row_containing, row_text, session_update, sub_agent_finished,
+    sub_agent_started, sub_agent_tool_update, text_chunk, text_chunk_with_id, thought_chunk, tool_completed,
+    tool_status,
 };
 pub(crate) use ratatui::buffer::{Buffer, Cell};
 pub(crate) use ratatui::layout::Position;
@@ -44,11 +43,7 @@ pub(crate) use std::path::{Path, PathBuf};
 pub(crate) use std::time::{Duration, Instant};
 pub(crate) use unicode_width::UnicodeWidthStr;
 
-use clankerdiff_client::{ClientState, ConnectionState};
-use clankerdiff_ratatui::diff::{DiffDocument, FileDiff};
-pub(crate) use clankerdiff_ratatui::diff::{FileStatus, StageState};
 pub(crate) use foxfire_acp::conversation::{ConversationContent, ConversationItem, ItemState, ToolCall, ToolStatus};
-use foxfire_tui::screens::git_diff::GitDiffScreen;
 pub(crate) use foxfire_tui::settings::UiSettings;
 pub(crate) use foxfire_tui::surfaces::composer::Composer;
 pub(crate) use foxfire_tui::surfaces::picker::SlashCommand;
@@ -185,10 +180,6 @@ pub(crate) fn assert_shell_command_highlighted(ui: &mut TestUi, tool: &str, comm
     assert_ne!(keyword.fg, variable.fg, "shell keywords and variables should use distinct token colors");
 }
 
-pub(crate) fn plan_meta(markdown: &str) -> ArtifactReviewElicitationMeta {
-    ArtifactReviewElicitationMeta::new(Some(PathBuf::from("/tmp/plan.md")), "Review /tmp/plan.md", markdown)
-}
-
 /// Opens `/settings` and then the menu row labelled `label`, wherever it sits.
 pub(crate) fn open_settings_row(ui: &mut TestUi, label: &str) {
     ui.run_command("/settings");
@@ -293,24 +284,6 @@ pub(crate) fn answer_search(ui: &mut TestUi, query: &str, response: Result<Promp
         }
         let _ = responder.respond(prompt_search_response(&request.query, Vec::new()));
     }
-}
-
-/// A git review screen that installed `state`, the way the app installs each
-/// review update.
-pub(crate) fn screen_showing(state: &ClientState) -> GitDiffScreen {
-    let mut screen = GitDiffScreen::new();
-    screen.install(state);
-    screen
-}
-
-/// A git review screen showing `files` in a connected review.
-pub(crate) fn git_diff_screen(files: Vec<FileDiff>) -> GitDiffScreen {
-    let document = DiffDocument { repo_root: "/workspace".into(), files, ..DiffDocument::default() };
-    screen_showing(&ClientState {
-        connection: ConnectionState::Connected,
-        snapshot: Some(Arc::new(document)),
-        ..ClientState::default()
-    })
 }
 
 /// Choices whose labels are just their values.

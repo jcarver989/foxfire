@@ -1,4 +1,3 @@
-use crate::renderer::DrawContext;
 use crate::surfaces::input::{UiOutput, one};
 use crate::theme::Theme;
 use crate::view::edit_buffer::{EditBuffer, apply_edit_key};
@@ -6,9 +5,9 @@ use crate::view::filterable_list::FilterableList;
 use crate::view::selection::Nav;
 use crate::view::widgets::visible_window;
 use crate::view::wrap::as_u16;
-use clankerdiff_ui_core::PickerOption;
 use crossterm::event::{Event, KeyCode};
 use foxfire_core::aether::{WorkspaceEntry, WorkspaceMoveTarget};
+use foxfire_review_ui::PickerOption;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
@@ -120,13 +119,12 @@ impl WorkspacePicker {
         }
     }
 
-    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut DrawContext<'_>) -> Option<Position> {
+    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) -> Option<Position> {
         match &mut self.mode {
             Mode::NamingNew { name } => {
-                Some(Self::render_name_input(self.parent_dir.as_deref(), name, area, buf, cx.theme))
+                Some(Self::render_name_input(self.parent_dir.as_deref(), name, area, buf, theme))
             }
             Mode::List => {
-                let theme = cx.theme;
                 self.rows.render_pane("Workspaces", "  (no matching workspaces)", area, buf, theme, |row| match row {
                     WorkspaceRow::Existing(entry) => {
                         Line::styled(format!("  {}", entry.path.display()), theme.text_secondary)

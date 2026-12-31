@@ -4,7 +4,6 @@ mod form;
 pub(crate) mod frame;
 mod url;
 
-use crate::renderer::DrawContext;
 use crossterm::event::{Event, KeyEvent, MouseEventKind};
 use foxfire_core::elicitation::{
     ElicitationAnswer, ElicitationId, FieldInput, FormField, FormFieldKind, PermissionChoice, SelectOption,
@@ -147,13 +146,13 @@ impl ElicitationModal {
         matches!(self.kind, ModalKind::Form { .. })
     }
 
-    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, cx: &mut DrawContext<'_>) -> Option<Position> {
+    pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) -> Option<Position> {
         // The modal hugs its content: wide enough to read, never more than a
         // fraction of the screen, and only as tall as the page it is asking
         // about (plus a scroll bar when a long page cannot fit).
         let width = area.width.min(76).min(area.width.saturating_mul(92) / 100);
         let content_width = width.saturating_sub(MODAL_HORIZONTAL_PADDING * 2);
-        let page = self.layout(cx.theme, content_width);
+        let page = self.layout(theme, content_width);
         let height = as_u16(page.rows.len() + usize::from(MODAL_VERTICAL_CHROME))
             .min(area.height.saturating_mul(70) / 100)
             .clamp(3.min(area.height), area.height);
@@ -162,8 +161,8 @@ impl ElicitationModal {
             ModalKind::Form { form, .. } => ("Request", &form.server_name),
             ModalKind::Url(url) => ("Authorization", &url.server_name),
         };
-        let footer = key_hints(&self.key_hints(), cx.theme);
-        let frame = ModalFrame::new(title, footer, Constraint::Length(width), Constraint::Length(height), cx.theme)
+        let footer = key_hints(&self.key_hints(), theme);
+        let frame = ModalFrame::new(title, footer, Constraint::Length(width), Constraint::Length(height), theme)
             .title_right(server_name);
         let inner = frame.inner(area);
         (&frame).render(area, buf);

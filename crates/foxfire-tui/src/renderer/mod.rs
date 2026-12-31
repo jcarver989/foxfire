@@ -38,15 +38,6 @@ use layout::FrameLayout;
 pub use stats::RenderStats;
 use streaming::StreamEntry;
 
-/// Shared rendering services, borrowed for the duration of one draw.
-///
-/// `theme_generation` lets a route or overlay cache styled text across frames and
-/// rebuild it only when the theme actually changes.
-pub struct DrawContext<'a> {
-    pub theme: &'a Theme,
-    pub theme_generation: Generation,
-}
-
 #[derive(Default)]
 pub struct Renderer {
     theme: Theme,
@@ -90,17 +81,10 @@ impl Renderer {
         let layout = FrameLayout::new(area, app, self);
         let capacity = usize::from(layout.transcript_height).saturating_sub(usize::from(layout.progress_height));
         let live = self.commit_overflow(terminal, app, area.width, capacity)?;
-        let live = if app.full_screen_active() { Vec::new() } else { live };
         terminal.draw(|frame| draw_frame(frame, app, self, &layout, &live)).map_err(RenderError::Backend)?;
         self.stats.frames += 1;
         self.render_cache.current = mem::take(&mut self.render_cache.frame);
         Ok(())
-    }
-
-    /// The rendering services a full-screen route or overlay draws with.
-    fn context(&mut self) -> DrawContext<'_> {
-        let theme_generation = self.generation();
-        DrawContext { theme: &self.theme, theme_generation }
     }
 
     fn sync_conversation(&mut self, conversation_id: ConversationId) {

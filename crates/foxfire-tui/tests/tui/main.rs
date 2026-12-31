@@ -6,7 +6,6 @@
 mod support;
 
 mod acp_reduction;
-mod artifact_review;
 mod attachments;
 mod composer;
 mod configuration;
@@ -17,7 +16,6 @@ mod elicitation;
 mod filterable_list;
 mod foundation;
 mod frame;
-mod git_diff;
 mod host;
 mod perf;
 mod permissions;
@@ -26,7 +24,6 @@ mod plans;
 mod progress_indicator;
 mod prompt_search;
 mod queued_prompts;
-mod review_rendering;
 mod scrollback;
 mod selection;
 mod sessions;
