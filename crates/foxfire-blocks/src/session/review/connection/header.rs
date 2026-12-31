@@ -1,6 +1,6 @@
-use http::{HeaderName, HeaderValue};
 use std::{fmt, str::FromStr};
 use thiserror::Error;
+use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 
 #[derive(Clone)]
 pub struct ConnectionHeader {
