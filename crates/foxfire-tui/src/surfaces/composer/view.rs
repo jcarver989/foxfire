@@ -1,12 +1,11 @@
 use super::{Composer, ComposerLayout};
 use crate::theme::Theme;
 use crate::view::widgets::render_rows;
-use crate::view::wrap::{fit_prefix, wrap_text_char};
+use crate::view::wrap::{as_u16, fit_prefix, styled_runs, wrap_text_char};
 use foxfire_core::composer::attachment::{AttachmentKind, classify_attachment};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Widget;
 use std::ops::Range;
 use unicode_width::UnicodeWidthStr;
 
@@ -59,33 +58,14 @@ impl InputLayout {
     }
 }
 
-/// The composer body as a clipped, one-frame widget. Its cursor calculation
-/// uses the same visible range as its painting, so terminal placement cannot
-/// drift from wrapped input rows.
-pub(crate) struct ComposerBodyView<'a> {
-    layout: &'a ComposerLayout,
-    first_row: usize,
-}
-
-impl<'a> ComposerBodyView<'a> {
-    pub(crate) fn new(layout: &'a ComposerLayout, first_row: usize) -> Self {
-        Self { layout, first_row }
-    }
-
-    pub(crate) fn cursor_position(&self, area: Rect) -> Option<Position> {
-        let cursor = self.layout.cursor;
-        if usize::from(cursor.y) < self.first_row {
-            return None;
-        }
-        let x = area.x.saturating_add(cursor.x);
-        let y = area.y.saturating_add(u16::try_from(usize::from(cursor.y) - self.first_row).unwrap_or(u16::MAX));
-        (x < area.right() && y < area.bottom()).then_some(Position::new(x, y))
-    }
-}
-
-impl Widget for ComposerBodyView<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        render_rows(&self.layout.lines[self.first_row.min(self.layout.lines.len())..], area, buf);
+impl ComposerLayout {
+    /// Draws the last rows that fit `area`, returning where the cursor sits among them.
+    pub(crate) fn render(&self, area: Rect, buf: &mut Buffer) -> Option<Position> {
+        let skip = self.lines.len().saturating_sub(usize::from(area.height));
+        render_rows(&self.lines[skip..], area, buf);
+        let row = usize::from(self.cursor.y).checked_sub(skip)?;
+        let position = Position::new(area.x.saturating_add(self.cursor.x), area.y.saturating_add(as_u16(row)));
+        area.contains(position).then_some(position)
     }
 }
 
@@ -133,7 +113,10 @@ impl Composer {
         for (index, row) in layout.rows.iter().enumerate() {
             let prefix = if index == 0 { "> " } else { "  " };
             let mut spans = vec![Span::styled(prefix, theme.accent)];
-            spans.extend(styled_input_chunk(&text[row.clone()], row.start, &mentions, theme));
+            spans.extend(styled_runs(text[row.clone()].char_indices().map(|(offset, character)| {
+                let mentioned = mentions.iter().any(|mention| mention.contains(&(row.start + offset)));
+                (character, if mentioned { theme.info } else { theme.text_primary }.into())
+            })));
             lines.push(Line::from(spans));
         }
 
@@ -142,36 +125,4 @@ impl Composer {
             first_row.saturating_add(u16::try_from(layout.cursor_row).unwrap_or(u16::MAX)),
         )
     }
-}
-
-/// Split a wrapped input chunk into styled spans, colouring any `@mention` bytes that overlap
-/// the chunk (identified by their absolute byte offset in the full composer text) in the info
-/// colour and everything else in the primary text colour.
-fn styled_input_chunk(
-    chunk: &str,
-    chunk_start: usize,
-    mention_ranges: &[Range<usize>],
-    theme: &Theme,
-) -> Vec<Span<'static>> {
-    let in_mention_at = |relative: usize| mention_ranges.iter().any(|range| range.contains(&(chunk_start + relative)));
-
-    if mention_ranges.is_empty() || !chunk.contains('@') {
-        return vec![Span::styled(chunk.to_string(), theme.text_primary)];
-    }
-
-    let mut spans = Vec::new();
-    let mut run_start = 0;
-    let mut current_info = in_mention_at(0);
-    for (relative, _) in chunk.char_indices().skip(1) {
-        let is_info = in_mention_at(relative);
-        if is_info != current_info {
-            let color = if current_info { theme.info } else { theme.text_primary };
-            spans.push(Span::styled(chunk[run_start..relative].to_string(), color));
-            run_start = relative;
-            current_info = is_info;
-        }
-    }
-    let color = if current_info { theme.info } else { theme.text_primary };
-    spans.push(Span::styled(chunk[run_start..].to_string(), color));
-    spans
 }

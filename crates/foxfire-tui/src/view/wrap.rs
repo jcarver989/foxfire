@@ -14,12 +14,9 @@ pub(crate) fn wrap_line(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
     loop {
         let (row_end, next_row_start) = next_wrapped_row(&characters, row_start, max_width);
         output.push(Line {
-            spans: characters[row_start..row_end]
-                .chunk_by(|left, right| left.style == right.style)
-                .map(|run| {
-                    Span::styled(run.iter().map(|character| character.character).collect::<String>(), run[0].style)
-                })
-                .collect(),
+            spans: styled_runs(
+                characters[row_start..row_end].iter().map(|character| (character.character, character.style)),
+            ),
             style: line.style,
             alignment: line.alignment,
         });
@@ -28,6 +25,18 @@ pub(crate) fn wrap_line(line: Line<'static>, width: u16) -> Vec<Line<'static>> {
         }
         row_start = next_row_start;
     }
+}
+
+/// Characters joined into one span per run of the same style.
+pub(crate) fn styled_runs(characters: impl IntoIterator<Item = (char, Style)>) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (character, style) in characters {
+        match spans.last_mut() {
+            Some(span) if span.style == style => span.content.to_mut().push(character),
+            _ => spans.push(Span::styled(character.to_string(), style)),
+        }
+    }
+    spans
 }
 
 /// Length in bytes, and display width, of the longest prefix of `text` that fits

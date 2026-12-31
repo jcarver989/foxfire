@@ -180,6 +180,20 @@ fn composer_highlights_at_mentions_in_info_color() -> Result<(), &'static str> {
 }
 
 #[test]
+fn a_mention_that_wraps_stays_highlighted_on_every_row() {
+    let theme = Theme::default();
+    let mut composer = Composer::new();
+    composer.insert_str("@src/surfaces/composer.rs");
+
+    let layout = composer.layout(12, &theme);
+    let rows = &layout.lines[1..layout.lines.len() - 1];
+    assert!(rows.len() > 1, "the mention wraps");
+    for row in rows {
+        assert!(row.spans[1..].iter().all(|span| span.style.fg == Some(theme.info)), "{row:?}");
+    }
+}
+
+#[test]
 fn selected_mentions_match_whole_tokens_not_substrings() {
     let mut composer = Composer::new();
     composer.insert_char('@');

@@ -3,7 +3,6 @@ use std::mem;
 mod queued_prompts_view;
 mod view;
 pub(crate) use queued_prompts_view::queued_prompt_lines;
-pub(crate) use view::ComposerBodyView;
 
 use crate::surfaces::picker::{CompletionEntry, CompletionOverlay, SlashCommand};
 use crate::surfaces::prompt_search::PromptSearchPicker;

@@ -1,13 +1,13 @@
 use crate::theme::Theme;
 use crate::view::list_view::ListView;
 use crate::view::selection::{Nav, SelectionState};
-use crate::view::wrap::truncate_spans;
+use crate::view::wrap::{styled_runs, truncate_spans};
 use crossterm::event::Event;
 use foxfire_core::aether::PromptSearchResult;
 use foxfire_core::composer::prompt_search::{PromptSearchState, PromptSearchStatus};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, StatefulWidget, Widget};
 
@@ -87,8 +87,12 @@ fn result_line(result: &PromptSearchResult, max_width: usize, theme: &Theme) -> 
     let shows_cwd = cwd_width > 0 && max_width >= cwd_width + CWD_GAP + MIN_PROMPT_WIDTH;
     let prompt_budget = if shows_cwd { max_width - cwd_width - CWD_GAP } else { max_width };
 
-    let prompt =
-        prompt_spans(&result.prompt, result.match_start..result.match_end, theme.text_secondary, theme.warning);
+    let prompt = prompt_spans(
+        &result.prompt,
+        result.match_start..result.match_end,
+        theme.text_secondary.into(),
+        theme.warning.into(),
+    );
     let mut spans = truncate_spans(&prompt, prompt_budget, Style::default());
     if shows_cwd {
         let used: usize = spans.iter().map(Span::width).sum();
@@ -102,7 +106,7 @@ fn result_line(result: &PromptSearchResult, max_width: usize, theme: &Theme) -> 
 ///
 /// Runs of whitespace collapse to a single space so a multi-line prompt reads as
 /// one row; the space counts as matched when any character it stands in for did.
-fn prompt_spans(prompt: &str, matched: Range<usize>, base: Color, highlight: Color) -> Vec<Span<'static>> {
+fn prompt_spans(prompt: &str, matched: Range<usize>, base: Style, highlight: Style) -> Vec<Span<'static>> {
     let mut characters: Vec<(char, bool)> = Vec::new();
     let mut last_was_whitespace = false;
     for (index, character) in prompt.char_indices() {
@@ -121,11 +125,5 @@ fn prompt_spans(prompt: &str, matched: Range<usize>, base: Color, highlight: Col
         }
     }
 
-    characters
-        .chunk_by(|left, right| left.1 == right.1)
-        .map(|run| {
-            let style = if run[0].1 { highlight } else { base };
-            Span::styled(run.iter().map(|(character, _)| *character).collect::<String>(), style)
-        })
-        .collect()
+    styled_runs(characters.into_iter().map(|(character, matched)| (character, if matched { highlight } else { base })))
 }

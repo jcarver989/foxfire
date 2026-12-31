@@ -5,7 +5,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Widget};
+use ratatui::widgets::Widget;
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
@@ -110,11 +110,13 @@ impl ProgressIndicator {
         if self.is_active() { 3 } else { 0 }
     }
 
-    fn lines(&self, theme: &Theme, tick: usize, width: u16) -> Vec<Line<'static>> {
-        if !self.is_active() {
-            return Vec::new();
+    /// Drops the blank rows around the activity before the activity itself when `area` is short.
+    pub(crate) fn render(&self, theme: &Theme, tick: usize, area: Rect, buf: &mut Buffer) {
+        if !self.is_active() || area.is_empty() {
+            return;
         }
-        vec![Line::default(), self.activity_line(theme, tick, width), Line::default()]
+        let row = Rect { y: area.y + u16::from(area.height > 1), height: 1, ..area };
+        self.activity_line(theme, tick, area.width).render(row, buf);
     }
 
     fn activity_line(&self, theme: &Theme, tick: usize, width: u16) -> Line<'static> {
@@ -142,36 +144,6 @@ impl ProgressIndicator {
 
     fn has_thought(&self) -> bool {
         self.phase == ProgressPhase::Thinking && !self.thought.is_empty()
-    }
-}
-
-pub struct ProgressIndicatorView<'a> {
-    indicator: &'a ProgressIndicator,
-    theme: &'a Theme,
-    tick: usize,
-}
-
-impl<'a> ProgressIndicatorView<'a> {
-    pub fn new(indicator: &'a ProgressIndicator, theme: &'a Theme, tick: usize) -> Self {
-        Self { indicator, theme, tick }
-    }
-}
-
-impl Widget for ProgressIndicatorView<'_> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        let height = usize::from(area.height);
-        if height == 0 {
-            return;
-        }
-        let mut lines = self.indicator.lines(self.theme, self.tick, area.width);
-        if lines.len() > height {
-            lines.pop();
-        }
-        if lines.len() > height {
-            lines.remove(0);
-        }
-        lines.truncate(height);
-        Paragraph::new(lines).render(area, buf);
     }
 }
 

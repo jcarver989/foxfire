@@ -1,8 +1,7 @@
 use super::Renderer;
 use super::layout::FrameLayout;
 use crate::app::App;
-use crate::conversation::progress_indicator::{ProgressIndicator, ProgressIndicatorView};
-use crate::surfaces::composer::ComposerBodyView;
+use crate::conversation::progress_indicator::ProgressIndicator;
 use crate::theme::Theme;
 use crate::view::widgets::render_rows;
 use crate::view::wrap::as_u16;
@@ -66,7 +65,7 @@ fn draw_transcript(
         Layout::vertical([Constraint::Length(as_u16(live.len())), Constraint::Length(as_u16(progress_height))])
             .areas(area);
     render_rows(live, live_area, buf);
-    ProgressIndicatorView::new(progress, theme, spinner_tick).render(layout.indent(progress_area), buf);
+    progress.render(theme, spinner_tick, layout.indent(progress_area), buf);
 }
 
 /// Lays out the composer: history search on top, then the text area, then the
@@ -95,9 +94,5 @@ fn render_composer(
         StatefulWidget::render(view, completion_area, buf, selection);
     }
 
-    let skip = layout.composer_layout.lines.len().saturating_sub(usize::from(body_area.height));
-    let body = ComposerBodyView::new(&layout.composer_layout, skip);
-    let cursor = body.cursor_position(body_area);
-    body.render(body_area, buf);
-    cursor
+    layout.composer_layout.render(body_area, buf)
 }
