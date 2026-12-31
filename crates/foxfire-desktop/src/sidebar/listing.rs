@@ -162,12 +162,12 @@ impl Listing<'_> {
     ) -> Row {
         let status = thread.map(|thread| thread.status());
         let state = instance.map(|instance| instance.state);
-        let stop_instance = instance_id.is_some() && remote.can_change(Lifecycle::Stop);
+        let stop_instance = instance_id.is_some() && remote.can(Lifecycle::Stop);
         let mut actions: Vec<RowAction> =
             thread.filter(|_| !stop_instance).map(|_| RowAction::Stop).into_iter().collect();
         match state {
-            Some(InstanceState::Running) if remote.can_change(Lifecycle::Suspend) => actions.push(RowAction::Suspend),
-            Some(InstanceState::Suspended) if remote.can_change(Lifecycle::Resume) => actions.push(RowAction::Resume),
+            Some(InstanceState::Running) if remote.can(Lifecycle::Suspend) => actions.push(RowAction::Suspend),
+            Some(InstanceState::Suspended) if remote.can(Lifecycle::Resume) => actions.push(RowAction::Resume),
             _ => {}
         }
         actions.extend(stop_instance.then_some(RowAction::StopInstance));

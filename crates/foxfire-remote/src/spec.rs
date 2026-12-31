@@ -105,13 +105,8 @@ impl RemoteSpec {
     }
 
     #[must_use]
-    pub fn can(&self, action: Action) -> bool {
-        self.command(action).is_some()
-    }
-
-    #[must_use]
-    pub fn can_change(&self, change: Lifecycle) -> bool {
-        self.can(Action::from(change))
+    pub fn can(&self, action: impl Into<Action>) -> bool {
+        self.command(action.into()).is_some()
     }
 
     pub fn invocation(&self, action: Action, instance: Option<&str>) -> Result<Option<Invocation>, RemoteError> {

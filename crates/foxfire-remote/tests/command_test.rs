@@ -150,12 +150,4 @@ enum TestError {
     Io(#[from] io::Error),
     #[error(transparent)]
     Remote(#[from] RemoteError),
-    #[error("missing: {0}")]
-    Missing(&'static str),
-}
-
-impl From<&'static str> for TestError {
-    fn from(expected: &'static str) -> Self {
-        Self::Missing(expected)
-    }
 }

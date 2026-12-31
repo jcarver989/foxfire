@@ -34,7 +34,7 @@ pub enum InstanceState {
 
 impl Remotes for CommandRemotes {
     fn list(&self, remote: &RemoteSpec) -> Result<Vec<Instance>, RemoteError> {
-        let listed: Listed = required(remote, Action::List)?.run_json()?;
+        let listed: Listed = required(remote, Action::List, None)?.run_json()?;
         listed
             .instances
             .into_iter()
@@ -44,7 +44,7 @@ impl Remotes for CommandRemotes {
     }
 
     fn launch(&self, remote: &RemoteSpec) -> Result<String, RemoteError> {
-        let invocation = required(remote, Action::Launch)?;
+        let invocation = required(remote, Action::Launch, None)?;
         let stdout = invocation.run()?;
         let text = String::from_utf8_lossy(&stdout);
         let text = text.trim();
@@ -62,10 +62,7 @@ impl Remotes for CommandRemotes {
     }
 
     fn change(&self, remote: &RemoteSpec, id: &str, change: Lifecycle) -> Result<(), RemoteError> {
-        let invocation = remote
-            .invocation(Action::from(change), Some(id))?
-            .ok_or_else(|| unsupported(remote, Action::from(change)))?;
-        invocation.run().map(drop)
+        required(remote, change.into(), Some(id))?.run().map(drop)
     }
 }
 
@@ -146,10 +143,7 @@ impl TryFrom<ListedInstance> for Instance {
     }
 }
 
-fn required(remote: &RemoteSpec, action: Action) -> Result<Invocation, RemoteError> {
-    remote.invocation(action, None)?.ok_or_else(|| unsupported(remote, action))
-}
-
-fn unsupported(remote: &RemoteSpec, action: Action) -> RemoteError {
-    RemoteError::Unsupported { remote: remote.name.clone(), action }
+fn required(remote: &RemoteSpec, action: Action, instance: Option<&str>) -> Result<Invocation, RemoteError> {
+    let unsupported = || RemoteError::Unsupported { remote: remote.name.clone(), action };
+    remote.invocation(action, instance)?.ok_or_else(unsupported)
 }

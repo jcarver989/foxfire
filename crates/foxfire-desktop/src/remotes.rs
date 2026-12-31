@@ -1,8 +1,7 @@
-use crate::tasks::blocking;
 use crate::ui::spawn_in;
 use foxfire_core::settings::SettingsFile;
 use foxfire_remote::Remotes;
-use rouge::reactive::{Scope, Signal, Stored, signal, sleep, stored};
+use rouge::reactive::{Scope, Signal, Stored, signal, sleep, spawn_blocking, stored};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -108,7 +107,7 @@ impl Fleet {
         };
         let (fleet, remotes) = (*self, self.remotes.get());
         spawn_in(self.scope, async move {
-            let Some(listed) = blocking(move || listing.run(&*remotes)).await else {
+            let Ok(listed) = spawn_blocking(move || listing.run(&*remotes)).await else {
                 return;
             };
             let again = fleet.state.try_update(|state| state.inventory.finish_listing(listed));
@@ -119,14 +118,13 @@ impl Fleet {
     }
 
     pub fn change(&self, remote: &str, id: &str, change: Lifecycle) {
-        let spec =
-            self.with_inventory(|inventory| inventory.remote(remote).filter(|spec| spec.can_change(change)).cloned());
+        let spec = self.with_inventory(|inventory| inventory.remote(remote).filter(|spec| spec.can(change)).cloned());
         let Some(spec) = spec else { return };
         self.state.update(|state| state.inventory.begin_change(remote, id, change));
         let (fleet, remotes, id) = (*self, self.remotes.get(), id.to_owned());
         spawn_in(self.scope, async move {
-            let changed = blocking(move || remotes.change(&spec, &id, change)).await;
-            if let Some(Err(error)) = changed {
+            let changed = spawn_blocking(move || remotes.change(&spec, &id, change)).await;
+            if let Ok(Err(error)) = changed {
                 tracing::warn!(%error, ?change, "could not change an instance");
             }
             if fleet.state.try_update(|state| state.inventory.finish_change()).is_some() {

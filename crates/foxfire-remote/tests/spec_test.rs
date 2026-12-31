@@ -23,8 +23,8 @@ fn a_remote_is_named_with_one_command_per_action() -> TestResult {
     let [patchwave, devbox] = remotes.as_slice() else { panic!("two remotes") };
     assert_eq!(patchwave.name, "patchwave");
     assert!(!patchwave.is_static());
-    assert!(patchwave.can(Action::List) && patchwave.can_change(Lifecycle::Stop));
-    assert!(!patchwave.can(Action::Launch) && !patchwave.can_change(Lifecycle::Suspend));
+    assert!(patchwave.can(Action::List) && patchwave.can(Lifecycle::Stop));
+    assert!(!patchwave.can(Action::Launch) && !patchwave.can(Lifecycle::Suspend));
     let endpoint = patchwave.runtime(Some("vm-1"))?.ok_or("runtime endpoint")?;
     assert_eq!(endpoint.program, "clankervm");
     assert_eq!(endpoint.args, ["connect", "vm-1", "--print-endpoint"]);
