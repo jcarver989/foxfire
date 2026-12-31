@@ -3034,7 +3034,6 @@ dependencies = [
  "clankerdiff-client",
  "clankerdiff-core",
  "clankerdiff-lspd",
- "clankerdiff-markdown",
  "clankerdiff-rouge",
  "clankerdiff-server",
  "clankerdiff-symbols",

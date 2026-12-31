@@ -1,4 +1,4 @@
-use crate::agents::{AUTO_ADDED_AGENT, AgentProfile, Agents, Catalogs};
+use crate::agents::{AUTO_ADDED_AGENT, AgentProfile, Agents};
 use crate::chat::PastSessions;
 use crate::clock::Clock;
 use crate::file_picker::file_picker;
@@ -27,7 +27,7 @@ use foxfire_remote::Remotes;
 use foxfire_ui::workspace::ThreadTab;
 use rouge::core::{AnyView, Div, View, WindowHandle, dynamic, window_focused, window_handle, window_size, zoom};
 use rouge::persist::Storage;
-use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, stored, untrack};
+use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, stored, untrack, watch};
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -79,7 +79,7 @@ pub struct DesktopApp {
     pub registry: Registry,
     pub preferences: Preferences,
     settings: Stored<Option<SettingsFile>>,
-    agents: Catalogs,
+    agents: Signal<Agents>,
     pub fleet: Fleet,
     sidebar: Sidebar,
     shell: ThreadShell,
@@ -101,14 +101,7 @@ enum Modal {
     SettingsFile,
 }
 
-pub(crate) const NEW_THREAD_KEYS: &str = "secondary-n";
-pub(crate) const NEW_CLOUD_THREAD_KEYS: &str = "secondary-alt-n";
 pub(crate) const SWITCHER_KEYS: &str = "secondary-k";
-pub(crate) const NEXT_THREAD_KEYS: &str = "secondary-]";
-pub(crate) const PREVIOUS_THREAD_KEYS: &str = "secondary-[";
-pub(crate) const SHOW_CHAT_KEYS: &str = "secondary-1";
-pub(crate) const SHOW_FILES_KEYS: &str = "secondary-2";
-pub(crate) const OPEN_FILE_KEYS: &str = "secondary-p";
 pub(crate) const SETTINGS_KEYS: &str = "secondary-,";
 
 impl DesktopApp {
@@ -157,7 +150,7 @@ impl DesktopApp {
                 });
             });
         });
-        let agents = Catalogs::new(auto_add_agent(agents, platform.as_ref(), registry));
+        let agents = signal(auto_add_agent(agents, platform.as_ref(), registry));
         let threads = ThreadManager::new(connector, agents, clock.clone());
         let history = History::new(sessions);
         let fleet = Fleet::new(remotes, settings.clone());
@@ -194,7 +187,7 @@ impl DesktopApp {
 
     pub fn diff_review(&self, thread: Thread) -> Option<ReviewHandle> {
         let view = self.views.with(|views| views.get(&thread.number()).copied())?;
-        view.files().review()
+        view.workspace.files().review()
     }
 
     pub fn view(self) -> impl View {
@@ -215,16 +208,6 @@ impl DesktopApp {
     }
 
     fn bind(self, root: Div) -> Div {
-        let root = root
-            .bind_key(chord(NEW_THREAD_KEYS), NewThread)
-            .bind_key(chord(NEW_CLOUD_THREAD_KEYS), NewCloudThread)
-            .bind_key(chord(SWITCHER_KEYS), OpenThreadSwitcher)
-            .bind_key(chord(NEXT_THREAD_KEYS), SelectNextThread)
-            .bind_key(chord(PREVIOUS_THREAD_KEYS), SelectPreviousThread)
-            .bind_key(chord(SHOW_CHAT_KEYS), ShowChat)
-            .bind_key(chord(SHOW_FILES_KEYS), ShowFiles)
-            .bind_key(chord(OPEN_FILE_KEYS), OpenFile)
-            .bind_key(chord(SETTINGS_KEYS), OpenSettings);
         root.on_action(move |_: &NewThread| self.sidebar.new_thread())
             .on_action(move |_: &NewCloudThread| self.sidebar.new_cloud_thread())
             .on_action(move |_: &SelectNextThread| self.step_selection(1))
@@ -252,58 +235,48 @@ impl DesktopApp {
             });
         });
         let (size, zoom) = (window_size(), zoom());
-        effect(move || {
-            let (size, zoom) = (size.get(), zoom.get());
-            untrack(|| {
+        watch(
+            move || (size.get(), zoom.get()),
+            move |(size, zoom), _| {
                 self.registry.update(|state| {
                     state.window_size = Some(WindowSize { width: size.width * zoom, height: size.height * zoom });
                 });
-            });
-        });
-        let live = memo(move || threads.threads());
-        effect(move || {
-            let live = live.get();
-            untrack(|| self.drop_views(&live));
-        });
-        let followed = memo(move || {
-            threads
-                .threads()
-                .iter()
-                .map(|thread| (thread.project(), thread.target().instance().map(str::to_owned)))
-                .collect::<Vec<_>>()
-        });
+            },
+        );
+        watch(move || threads.threads(), move |live, _| self.drop_views(live));
+        let followed = move || {
+            let threads = threads.threads();
+            let follow = |thread: &Thread| (thread.project(), thread.target().instance().map(str::to_owned));
+            threads.iter().map(follow).collect::<Vec<_>>()
+        };
         let launched = stored(BTreeSet::new());
-        effect(move || {
-            let followed = followed.get();
-            untrack(|| self.follow_threads(&followed, launched));
-        });
-        let selected_session = memo(move || threads.selected().and_then(|thread| thread.session_key()));
-        let remembered = Cell::new(false);
-        effect(move || {
-            let session_id = selected_session.get();
-            if remembered.replace(true) || session_id.is_some() {
-                untrack(|| self.registry.update(|state| state.last_selected = session_id));
-            }
-        });
+        watch(followed, move |followed, _| self.follow_threads(followed, launched));
+        watch(
+            move || threads.selected().and_then(|thread| thread.session_key()),
+            move |session_id, previous| {
+                if previous.is_some() || session_id.is_some() {
+                    self.registry.update(|state| state.last_selected.clone_from(session_id));
+                }
+            },
+        );
         let roots = memo(move || self.registry.with(|state| state.projects.clone()));
         effect(move || {
-            self.agents.revision();
+            self.agents.with(|_| ());
             roots.with(|roots| untrack(|| self.list_restorable(roots)));
         });
         if let Some(key) = self.restore.get() {
-            let candidate = memo(move || self.history.restorable(&key));
-            effect(move || {
-                let (ready, session) = candidate.get();
-                untrack(|| {
-                    if ready
+            watch(
+                move || self.history.restorable(&key),
+                move |(ready, session), _| {
+                    if *ready
                         && self.threads.selected().is_none()
                         && self.restore.update(Option::take).is_some()
-                        && let Some(session) = session
+                        && let Some(session) = session.clone()
                     {
                         self.threads.resume(session.id, session.agent);
                     }
-                });
-            });
+                },
+            );
         }
     }
 
@@ -352,7 +325,7 @@ impl DesktopApp {
         };
         let agents: Vec<AgentProfile> = roots
             .iter()
-            .filter_map(|root| self.agents.catalog(root).get(&name).cloned())
+            .filter_map(|root| self.agents.with(|agents| agents.catalog(root)).get(&name).cloned())
             .filter(|agent| self.history.listing(agent).is_none())
             .collect();
         self.history.list(&agents);
@@ -436,7 +409,7 @@ impl DesktopApp {
 
     fn reload_settings(self) {
         self.preferences.reload();
-        self.agents.reload();
+        self.agents.update(Agents::reload);
         self.fleet.reload();
     }
 
@@ -446,13 +419,13 @@ impl DesktopApp {
 
     fn show_tab(self, tab: ThreadTab) {
         if let Some(thread) = self.threads.selected() {
-            self.view_of(thread).show(tab);
+            self.view_of(thread).workspace.show(tab);
         }
     }
 
     fn open_file(self, thread: Thread, path: RepoPath) {
         self.threads.select(thread);
-        self.view_of(thread).open_file(path, None);
+        self.view_of(thread).workspace.open_file(path, None);
     }
 
     fn render_modal(self, modal: Modal) -> AnyView {

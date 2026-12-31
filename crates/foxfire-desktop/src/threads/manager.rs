@@ -1,5 +1,5 @@
 use super::thread::{Thread, ThreadEvent};
-use crate::agents::{AgentProfile, Catalogs};
+use crate::agents::{AgentProfile, Agents};
 use crate::clock::Clock;
 use crate::history::git_root;
 use crate::remotes::RemoteSpec;
@@ -16,7 +16,7 @@ use std::sync::Arc;
 pub struct ThreadManager {
     state: Signal<Manager>,
     connector: Stored<Arc<AgentConnector>>,
-    agents: Catalogs,
+    agents: Signal<Agents>,
     clock: Stored<Arc<dyn Clock>>,
     attention: Stored<Callback<(Attention,)>>,
     scope: Scope,
@@ -39,7 +39,7 @@ pub struct Attention {
 }
 
 impl ThreadManager {
-    pub fn new(connector: Arc<AgentConnector>, agents: Catalogs, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(connector: Arc<AgentConnector>, agents: Signal<Agents>, clock: Arc<dyn Clock>) -> Self {
         Self {
             state: signal(Manager::default()),
             connector: stored(connector),
@@ -132,7 +132,7 @@ impl ThreadManager {
     }
 
     pub fn default_agent(&self, cwd: &Path) -> Option<AgentProfile> {
-        self.agents.catalog(&git_root(cwd)).default_agent().cloned()
+        self.agents.with(|agents| agents.catalog(&git_root(cwd))).default_agent().cloned()
     }
 
     pub fn stop(&self, thread: Thread) {

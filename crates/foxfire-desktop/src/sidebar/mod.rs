@@ -3,7 +3,7 @@ mod row;
 
 pub(crate) use listing::{SwitcherEntry, project_name};
 
-use crate::agents::{AGENTS_SECTION, AgentProfile, Catalogs, KNOWN_AGENTS, KnownAgent};
+use crate::agents::{AGENTS_SECTION, AgentProfile, Agents, KNOWN_AGENTS, KnownAgent};
 use crate::app::{EditSettingsFile, OpenSettings, OpenThreadSwitcher, SETTINGS_KEYS, SWITCHER_KEYS, chord};
 use crate::clock::Clock;
 use crate::history::git_root;
@@ -37,7 +37,7 @@ pub use crate::ui::MIN_MAIN_WIDTH;
 pub struct Sidebar {
     threads: ThreadManager,
     registry: Registry,
-    agents: Catalogs,
+    agents: Signal<Agents>,
     fleet: Fleet,
     platform: Stored<Rc<dyn Platform>>,
     toasts: Toasts,
@@ -60,7 +60,7 @@ impl Sidebar {
     pub(crate) fn new(
         threads: ThreadManager,
         registry: Registry,
-        agents: Catalogs,
+        agents: Signal<Agents>,
         fleet: Fleet,
         clock: Arc<dyn Clock>,
         platform: Stored<Rc<dyn Platform>>,
@@ -139,7 +139,7 @@ impl Sidebar {
     }
 
     fn new_thread_in(self, root: &Path) {
-        let catalog = self.agents.catalog(root);
+        let catalog = self.agents.with(|agents| agents.catalog(root));
         let last = self.registry.with(|state| state.last_agents.get(root).cloned());
         let agent = last.and_then(|name| catalog.get(&name)).or_else(|| catalog.default_agent()).cloned();
         if let Some(agent) = agent {
@@ -148,7 +148,8 @@ impl Sidebar {
     }
 
     fn add_agent(self, root: &Path, agent: KnownAgent) {
-        match self.agents.add(agent) {
+        let Some(added) = self.agents.try_update(|agents| agents.add(agent)) else { return };
+        match added {
             Ok(()) => self.new_thread_in(root),
             Err(error) => {
                 tracing::warn!(%error, agent = agent.name, "could not add an agent");
@@ -160,7 +161,7 @@ impl Sidebar {
     }
 
     fn define_agent(self) {
-        let Some(settings) = self.agents.settings() else {
+        let Some(settings) = self.agents.with(|agents| agents.settings().cloned()) else {
             return;
         };
         let added = settings.update(|sections| {
@@ -173,7 +174,7 @@ impl Sidebar {
     }
 
     fn open_problem(self, file: &Path) {
-        if self.agents.settings().is_some_and(|settings| settings.path() == file) {
+        if self.agents.with(|agents| agents.settings().cloned()).is_some_and(|settings| settings.path() == file) {
             dispatch(EditSettingsFile);
         } else {
             self.open_path(file);
@@ -328,7 +329,7 @@ impl Sidebar {
             let (root, name, id) = (root.clone(), name.clone(), id.clone());
             move || {
                 let collapsed = collapsed.get();
-                self.agents.revision();
+                self.agents.with(|_| ());
                 untrack(|| {
                     let folder = if collapsed { IconName::Folder } else { IconName::FolderOpen };
                     let actions_root = root.clone();
@@ -365,7 +366,7 @@ impl Sidebar {
     }
 
     fn new_thread_button(self, id: &str, name: &str, root: &Path) -> AnyView {
-        let catalog = self.agents.catalog(root);
+        let catalog = self.agents.with(|agents| agents.catalog(root));
         let button_id = format!("{id}-new-thread");
         let label = format!("New thread in {name}");
         if catalog.agents().len() == 1 && catalog.problems().is_empty() {
@@ -410,7 +411,7 @@ impl Sidebar {
                     .id(format!("new-thread-add-{}", agent.name))
                     .icon(IconName::Plus)
             });
-        let edit = self.agents.settings().map(|_| {
+        let edit = self.agents.with(|agents| agents.settings().cloned()).map(|_| {
             MenuItem::callback("Define an agent in settings.json…", move || self.define_agent())
                 .id("new-thread-define-agent")
                 .icon(IconName::FileText)
@@ -511,7 +512,7 @@ impl Sidebar {
         let refresh = MenuItem::callback("Refresh", move || fleet.refresh())
             .id("menu-refresh-instances")
             .icon(IconName::RotateCw);
-        let edit = self.agents.settings().map(|_| {
+        let edit = self.agents.with(|agents| agents.settings().cloned()).map(|_| {
             MenuItem::callback("Edit remotes in settings.json…", || dispatch(EditSettingsFile))
                 .id("menu-edit-remotes")
                 .icon(IconName::Pencil)

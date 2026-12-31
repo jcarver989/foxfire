@@ -5,9 +5,9 @@ use agent_client_protocol::AcpAgent;
 use foxfire_acp::websocket::Endpoint;
 use foxfire_core::fs::{JsonFileError, read_json};
 use foxfire_core::settings::SettingsFile;
-use rouge::reactive::{Signal, Stored, signal, stored};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -32,7 +32,7 @@ pub const KNOWN_AGENTS: &[KnownAgent] = &[
 pub struct Agents {
     extra: Option<CommandLine>,
     settings: Option<SettingsFile>,
-    catalogs: HashMap<PathBuf, Rc<AgentCatalog>>,
+    catalogs: RefCell<HashMap<PathBuf, Rc<AgentCatalog>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,16 +102,12 @@ pub fn project_agents_file(project: &Path) -> PathBuf {
 impl Agents {
     /// `extra` is offered first in every project, under its program's name.
     pub fn new(extra: Option<CommandLine>, settings: Option<SettingsFile>) -> Self {
-        Self { extra, settings, catalogs: HashMap::new() }
+        Self { extra, settings, catalogs: RefCell::default() }
     }
 
-    pub fn catalog(&mut self, project: &Path) -> Rc<AgentCatalog> {
-        if let Some(catalog) = self.catalogs.get(project) {
-            return catalog.clone();
-        }
-        let catalog = Rc::new(read_catalog(self.extra.as_ref(), self.settings.as_ref(), project));
-        self.catalogs.insert(project.to_path_buf(), catalog.clone());
-        catalog
+    pub fn catalog(&self, project: &Path) -> Rc<AgentCatalog> {
+        let read = || Rc::new(read_catalog(self.extra.as_ref(), self.settings.as_ref(), project));
+        self.catalogs.borrow_mut().entry(project.to_path_buf()).or_insert_with(read).clone()
     }
 
     pub fn settings(&self) -> Option<&SettingsFile> {
@@ -131,43 +127,7 @@ impl Agents {
     }
 
     pub fn reload(&mut self) {
-        self.catalogs.clear();
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct Catalogs {
-    agents: Stored<Agents>,
-    revision: Signal<u64>,
-}
-
-impl Catalogs {
-    pub fn new(agents: Agents) -> Self {
-        Self { agents: stored(agents), revision: signal(0) }
-    }
-
-    pub fn catalog(&self, project: &Path) -> Rc<AgentCatalog> {
-        self.revision.get();
-        self.agents.update(|agents| agents.catalog(project))
-    }
-
-    pub fn revision(&self) -> u64 {
-        self.revision.get()
-    }
-
-    pub fn settings(&self) -> Option<SettingsFile> {
-        self.agents.with(|agents| agents.settings().cloned())
-    }
-
-    pub fn add(&self, agent: KnownAgent) -> Result<(), AddAgentError> {
-        self.agents.update(|agents| agents.add(agent))?;
-        self.revision.update(|revision| *revision += 1);
-        Ok(())
-    }
-
-    pub fn reload(&self) {
-        self.agents.update(Agents::reload);
-        self.revision.update(|revision| *revision += 1);
+        self.catalogs.get_mut().clear();
     }
 }
 

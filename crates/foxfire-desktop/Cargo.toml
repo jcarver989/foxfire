@@ -63,7 +63,6 @@ foxfire-ui = { workspace = true }
 clankerdiff-client = { workspace = true }
 clankerdiff-core = { workspace = true }
 clankerdiff-lspd = { workspace = true, features = ["daemon"] }
-clankerdiff-markdown = { workspace = true }
 clankerdiff-rouge = { workspace = true }
 clankerdiff-ui-core = { workspace = true }
 clap = { workspace = true }

@@ -2,7 +2,7 @@ use crate::threads::Thread;
 use crate::ui::{PickerItem, SearchPickerEvent, SearchPickerHandle, search_modal};
 use clankerdiff_core::RepoPath;
 use rouge::core::View;
-use rouge::reactive::{Callback, effect, memo, signal, untrack};
+use rouge::reactive::{Callback, signal, watch};
 
 pub(crate) fn file_picker(thread: Thread, on_picked: impl Fn(Option<RepoPath>) + 'static) -> impl View {
     let on_picked = Callback::from(on_picked);
@@ -18,20 +18,14 @@ pub(crate) fn file_picker(thread: Thread, on_picked: impl Fn(Option<RepoPath>) +
     })
     .max_matches(MAX_MATCHES);
     let status = signal(None);
-    let listing = memo(move || thread.listed_files());
-    effect(move || {
-        let listing = listing.get();
-        untrack(|| match listing {
-            Ok(files) => {
-                status.set(None);
-                handle.set_items(files.paths.iter().map(item).collect());
-            }
-            Err(problem) => {
-                status.set(Some(problem));
-                handle.set_items(Vec::new());
-            }
-        });
-    });
+    watch(
+        move || thread.listed_files(),
+        move |listing, _| {
+            let items = listing.as_ref().map_or_default(|files| files.paths.iter().map(item).collect());
+            status.set(listing.as_ref().err().cloned());
+            handle.set_items(items);
+        },
+    );
     let dismiss = move || on_picked.call(None);
     search_modal("file-picker", handle, "Search files…", "No matching files", status, dismiss)
 }

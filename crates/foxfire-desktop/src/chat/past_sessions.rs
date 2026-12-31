@@ -1,4 +1,4 @@
-use crate::agents::{AgentProfile, Catalogs};
+use crate::agents::{AgentProfile, Agents};
 use crate::clock::{Clock, age};
 use crate::history::{History, Listing, SavedSession};
 use crate::registry::Registry;
@@ -30,7 +30,7 @@ pub(crate) struct PastSessions {
     thread: Thread,
     threads: ThreadManager,
     history: History,
-    agents: Catalogs,
+    agents: Signal<Agents>,
     registry: Registry,
     clock: Stored<Arc<dyn Clock>>,
     open: Signal<bool>,
@@ -44,7 +44,7 @@ impl PastSessions {
         thread: Thread,
         threads: ThreadManager,
         history: History,
-        agents: Catalogs,
+        agents: Signal<Agents>,
         registry: Registry,
         clock: Stored<Arc<dyn Clock>>,
     ) -> Self {
@@ -195,7 +195,7 @@ impl PastSessions {
     }
 
     fn project_agents(self) -> Vec<AgentProfile> {
-        self.home().map_or_default(|home| self.agents.catalog(&home.workspace).agents().to_vec())
+        self.home().map_or_default(|home| self.agents.with(|agents| agents.catalog(&home.workspace)).agents().to_vec())
     }
 
     fn list(self) {

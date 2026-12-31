@@ -12,10 +12,9 @@ use rouge::core::access::Role;
 use rouge::core::editor::{Document, EditError, Editor, ReplicaId, Selection, ViewId};
 use rouge::core::{AnyView, Styled, View, div, dynamic, px, text, view, window_focused, window_size};
 use rouge::reactive::{Callback, Memo, Signal, Stored, effect, memo, signal, stored, untrack};
-use rouge::syntax::{DocumentHighlights, analyze};
+use rouge::widgets::document_highlights;
 use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) struct EditorActions {
@@ -70,9 +69,7 @@ struct SettingsEditor {
     text: Memo<String>,
     opened: Signal<String>,
     notice: Signal<Option<Notice>>,
-    saved: Callback,
-    open_elsewhere: Callback,
-    close: Callback,
+    actions: EditorActions,
 }
 
 #[derive(Clone, PartialEq)]
@@ -88,28 +85,13 @@ impl SettingsEditor {
         let view = model.attach(Selection::caret(0)).map_err(|error| error.to_string())?;
         let editor = signal(model);
         let text = memo(move || editor.with(|model| model.document().text().to_string()));
-        let EditorActions { saved, open_elsewhere, close } = actions;
-        let editor = Self {
-            file: stored(file),
-            editor,
-            view,
-            text,
-            opened: signal(opened),
-            notice: signal(None),
-            saved,
-            open_elsewhere,
-            close,
-        };
+        let editor =
+            Self { file: stored(file), editor, view, text, opened: signal(opened), notice: signal(None), actions };
         editor.follow_the_file();
         Ok(editor)
     }
 
     fn view(self) -> AnyView {
-        let highlights = signal(Arc::<DocumentHighlights>::default());
-        effect(move || {
-            let syntax = self.text.with(|text| analyze("json", text));
-            highlights.set(syntax.highlights);
-        });
         let theme = ActiveReviewTheme::current().review_signal();
         let invalid = memo(move || self.text.with(|text| check(text).err().map(|error| error.to_string())));
         let notice = memo(move || self.notice.get());
@@ -117,7 +99,7 @@ impl SettingsEditor {
         view! {
             <div flex col flex_1 min_h=0.0 gap=Space::X2>
                 <code_editor binding={(self.editor, self.view)} test_id="settings-json" tab_size=2
-                             highlights={highlights} syntax={theme.select(|theme| theme.syntax.clone())}
+                             highlights={document_highlights(self.editor, "json")} syntax={theme.select(|theme| theme.syntax.clone())}
                              flex_1 min_h=0.0/>
                 <dynamic>{invalid.get().map(|problem| view! {
                     <text small muted test_id="settings-file-invalid">{problem}</text>
@@ -130,10 +112,10 @@ impl SettingsEditor {
                 })}</dynamic>
                 <div flex gap=Space::X2>
                     <button test_id="settings-file-open-elsewhere" label="Open in Another App"
-                            variant=ButtonVariant::Ghost on_click={move || self.open_elsewhere.call()}/>
+                            variant=ButtonVariant::Ghost on_click={move || self.actions.open_elsewhere.call()}/>
                     <div flex_1/>
                     <button test_id="settings-file-cancel" label="Cancel" variant=ButtonVariant::Secondary
-                            on_click={move || self.close.call()}/>
+                            on_click={move || self.actions.close.call()}/>
                     <button test_id="settings-file-save" label="Save" disabled={move || invalid.with(Option::is_some)}
                             on_click={move || self.save()}/>
                 </div>
@@ -156,8 +138,8 @@ impl SettingsEditor {
         let replaced = self.opened.with_untracked(|opened| self.file.with(|file| file.replace(&text, opened)));
         match replaced {
             Ok(()) => {
-                self.saved.call();
-                self.close.call();
+                self.actions.saved.call();
+                self.actions.close.call();
             }
             Err(ReplaceError::Changed { current, .. }) => {
                 self.opened.set(current);
@@ -171,7 +153,7 @@ impl SettingsEditor {
         if self.is_edited() && self.notice.with_untracked(|notice| notice != &Some(Notice::Unsaved)) {
             self.notice.set(Some(Notice::Unsaved));
         } else {
-            self.close.call();
+            self.actions.close.call();
         }
     }
 

@@ -6,8 +6,6 @@ use crate::sidebar::project_name;
 use crate::threads::Thread;
 use crate::ui::tokens::TINT_ALPHA;
 use crate::ui::{Theme, ThreadShell, breadcrumb, grid_overlay, presence, thread_header};
-use clankerdiff_core::RepoPath;
-use foxfire_ui::Files;
 use foxfire_ui::workspace::{Header, ThreadTab, Workspace};
 use rouge::core::{Color, FileDropEvent, FileDropPhase, Motion, Styled, View, div, dynamic, px, show, view};
 use rouge::reactive::{Signal, Stored, memo, signal, stored};
@@ -18,7 +16,7 @@ pub(crate) struct ThreadView {
     thread: Thread,
     registry: Registry,
     platform: Stored<Rc<dyn Platform>>,
-    workspace: Workspace,
+    pub(crate) workspace: Workspace,
     dropping: Signal<bool>,
     grid_shown: Signal<bool>,
     past: PastSessions,
@@ -40,18 +38,6 @@ impl ThreadView {
             grid_shown: signal(false),
             past: *past,
         }
-    }
-
-    pub(crate) fn files(self) -> Files {
-        self.workspace.files()
-    }
-
-    pub(crate) fn show(self, tab: ThreadTab) {
-        self.workspace.show(tab);
-    }
-
-    pub(crate) fn open_file(self, path: RepoPath, line: Option<u32>) {
-        self.workspace.open_file(path, line);
     }
 
     pub(crate) fn view(self, shell: ThreadShell) -> impl View {
@@ -79,14 +65,7 @@ impl ThreadView {
             };
             crumbs.current(title.get())
         });
-        let gutter = workspace.chat().transcript.gutter();
-        thread_header(
-            move || if workspace.tab() == ThreadTab::Chat { gutter.get() } else { 0.0 },
-            shell.reopen(),
-            path,
-            move || agent.clone(),
-            workspace.switch(),
-        )
+        thread_header(move || workspace.gutter(), shell.reopen(), path, move || agent.clone(), workspace.switch())
     }
 
     fn body(self) -> impl View {
@@ -108,8 +87,8 @@ impl ThreadView {
                 }
             }
         };
-        let (grid_shown, gutter) = (self.grid_shown, workspace.chat().transcript.gutter());
-        let scrollbar = move || px(if chat.get() { gutter.get() } else { 0.0 });
+        let grid_shown = self.grid_shown;
+        let scrollbar = move || px(workspace.gutter());
         let grid = view! {
             <div absolute top=0.0 bottom=0.0 left=0.0 right=scrollbar pass_through>
                 <grid_overlay visible={move || grid_shown.get()}/>
