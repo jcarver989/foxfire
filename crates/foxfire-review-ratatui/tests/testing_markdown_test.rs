@@ -1,5 +1,5 @@
 use clankerdiff_markdown::MarkdownDocument;
-use clankerdiff_ratatui::{MarkdownRenderStats, MarkdownRenderer, testing::MarkdownStreamFixture};
+use foxfire_review_ratatui::{MarkdownRenderStats, MarkdownRenderer, testing::MarkdownStreamFixture};
 
 #[test]
 fn reference_renders_leave_the_streaming_state_untouched() {

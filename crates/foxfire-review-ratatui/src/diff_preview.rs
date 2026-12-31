@@ -11,7 +11,7 @@ use clankerdiff_core::{
     ViewMode,
 };
 use clankerdiff_symbols::DocumentSyntax;
-use clankerdiff_ui_core::{Fingerprint, ReviewTheme};
+use foxfire_review_ui::{Fingerprint, ReviewTheme};
 use ratatui::{
     style::Style,
     text::{Line, Span},

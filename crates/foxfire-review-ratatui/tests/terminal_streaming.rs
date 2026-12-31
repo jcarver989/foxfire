@@ -1,19 +1,21 @@
 #![cfg(feature = "test-support")]
 
+#[path = "support/error.rs"]
+mod error;
+
 use clankerdiff_markdown::MarkdownStream;
-use clankerdiff_ratatui::{
+use error::TestError;
+use foxfire_review_ratatui::{
     MarkdownCommitError, MarkdownPresentation, MarkdownRow, MarkdownStreamError, StreamingMarkdownPolicy,
     StreamingMarkdownState, testing::MarkdownStreamFixture,
 };
-use clankerdiff_ui_core::ReviewTheme;
-use std::{error::Error, fmt::Write, sync::Arc};
-
-type TestResult = Result<(), Box<dyn Error>>;
+use foxfire_review_ui::ReviewTheme;
+use std::{fmt::Write, sync::Arc};
 
 const HEIGHT: usize = 12;
 
 #[test]
-fn commit_requests_are_validated() -> TestResult {
+fn commit_requests_are_validated() -> Result<(), MarkdownCommitError> {
     let mut reflowable = MarkdownStreamFixture::from_source("one\n\ntwo\n");
     reflowable.apply_update();
     assert_eq!(reflowable.state.commit_rows(reflowable.revision, 1), Err(MarkdownCommitError::Reflowable));
@@ -49,7 +51,7 @@ fn commit_requests_are_validated() -> TestResult {
 }
 
 #[test]
-fn prefix_bookkeeping_scales_with_changed_blocks_not_history() -> TestResult {
+fn prefix_bookkeeping_scales_with_changed_blocks_not_history() -> Result<(), MarkdownCommitError> {
     for terminal in [false, true] {
         for count in [128, 256, 512] {
             let mut fixture =
@@ -72,7 +74,7 @@ fn prefix_bookkeeping_scales_with_changed_blocks_not_history() -> TestResult {
 }
 
 #[test]
-fn cached_updates_never_cross_a_new_commit_boundary() -> TestResult {
+fn cached_updates_never_cross_a_new_commit_boundary() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.stream.push("one\n\ntwo\n\nthree\n");
     let update = fixture.apply_update();
@@ -90,7 +92,7 @@ fn cached_updates_never_cross_a_new_commit_boundary() -> TestResult {
 }
 
 #[test]
-fn committed_rows_stay_frozen_across_finish_resize_and_theme_changes() -> TestResult {
+fn committed_rows_stay_frozen_across_finish_resize_and_theme_changes() -> Result<(), TestError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.options.width = 30;
     for chunk in chunk_message(&exactness_message(), 61) {
@@ -127,7 +129,7 @@ fn committed_rows_stay_frozen_across_finish_resize_and_theme_changes() -> TestRe
 }
 
 #[test]
-fn terminal_output_matches_one_shot_for_append_safe_fixtures() -> TestResult {
+fn terminal_output_matches_one_shot_for_append_safe_fixtures() -> Result<(), MarkdownCommitError> {
     let message = format!("{}\n{}", prose_message(4096), code_block_message(4096));
     for chunk_bytes in [7, 37, 128, 1024] {
         let mut fixture = MarkdownStreamFixture::terminal();
@@ -146,7 +148,7 @@ fn terminal_output_matches_one_shot_for_append_safe_fixtures() -> TestResult {
 }
 
 #[test]
-fn rows_kept_live_after_a_failed_write_can_be_committed_later() -> TestResult {
+fn rows_kept_live_after_a_failed_write_can_be_committed_later() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.stream.push("one\n\ntwo\n\nthree\n\n");
     fixture.apply_update();
@@ -163,7 +165,7 @@ fn rows_kept_live_after_a_failed_write_can_be_committed_later() -> TestResult {
 }
 
 #[test]
-fn equal_rows_keep_host_identity_when_a_fence_closes() -> TestResult {
+fn equal_rows_keep_host_identity_when_a_fence_closes() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.stream.push("```rust\nlet a = 1;\nlet b = 2;");
     fixture.apply_update();
@@ -181,7 +183,7 @@ fn equal_rows_keep_host_identity_when_a_fence_closes() -> TestResult {
 }
 
 #[test]
-fn late_markdown_reinterpretation_keeps_history_and_continues_after_it() -> TestResult {
+fn late_markdown_reinterpretation_keeps_history_and_continues_after_it() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.stream.push("See [the docs] now.\n\nSecond paragraph.\n\nThird.\n");
     fixture.apply_update();
@@ -207,7 +209,7 @@ fn late_markdown_reinterpretation_keeps_history_and_continues_after_it() -> Test
 }
 
 #[test]
-fn a_vanished_block_at_the_boundary_neither_duplicates_nor_loses_source() -> TestResult {
+fn a_vanished_block_at_the_boundary_neither_duplicates_nor_loses_source() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.stream.push("[x]:");
     fixture.apply_update();
@@ -224,7 +226,7 @@ fn a_vanished_block_at_the_boundary_neither_duplicates_nor_loses_source() -> Tes
 }
 
 #[test]
-fn replacing_committed_source_is_rejected() -> TestResult {
+fn replacing_committed_source_is_rejected() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.stream.push("one\n\ntwo\n\nthree\n");
     fixture.apply_update();
@@ -245,7 +247,7 @@ fn replacing_committed_source_is_rejected() -> TestResult {
 }
 
 #[test]
-fn reset_preserves_committed_history() -> TestResult {
+fn reset_preserves_committed_history() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.stream.push("one\n\ntwo\n\nthree\n");
     fixture.apply_update();
@@ -263,7 +265,7 @@ fn reset_preserves_committed_history() -> TestResult {
 }
 
 #[test]
-fn open_code_blocks_reuse_rows_and_highlight_incrementally() -> TestResult {
+fn open_code_blocks_reuse_rows_and_highlight_incrementally() -> Result<(), MarkdownCommitError> {
     let source = code_block_message(24 * 1024);
     for policy in [StreamingMarkdownPolicy::Reflowable, StreamingMarkdownPolicy::Terminal] {
         let mut fixture =
@@ -300,7 +302,7 @@ fn open_code_blocks_reuse_rows_and_highlight_incrementally() -> TestResult {
 }
 
 #[test]
-fn live_region_stays_bounded_while_streaming_prose_and_code() -> TestResult {
+fn live_region_stays_bounded_while_streaming_prose_and_code() -> Result<(), MarkdownCommitError> {
     for (source, code) in [(prose_message(16 * 1024), false), (code_block_message(24 * 1024), true)] {
         let mut fixture = MarkdownStreamFixture::terminal();
         fixture.options.width = 120;
@@ -329,7 +331,7 @@ fn live_region_stays_bounded_while_streaming_prose_and_code() -> TestResult {
 }
 
 #[test]
-fn retroactive_code_styles_only_change_uncommitted_rows() -> TestResult {
+fn retroactive_code_styles_only_change_uncommitted_rows() -> Result<(), MarkdownCommitError> {
     for chunk_bytes in [7, 37, 128, 1024] {
         let mut terminal = MarkdownStreamFixture::terminal();
         let mut reflowable = MarkdownStreamFixture::default();
@@ -361,7 +363,7 @@ fn retroactive_code_styles_only_change_uncommitted_rows() -> TestResult {
 }
 
 #[test]
-fn partial_row_checkpoints_survive_repeated_resizes_and_commits() -> TestResult {
+fn partial_row_checkpoints_survive_repeated_resizes_and_commits() -> Result<(), MarkdownCommitError> {
     for source in [
         "```text\n0123456789abcdefghijklmnopqrstuvwxyz",
         "0123456789abcdefghijklmnopqrstuvwxyz",
@@ -386,7 +388,7 @@ fn partial_row_checkpoints_survive_repeated_resizes_and_commits() -> TestResult 
 }
 
 #[test]
-fn hard_break_checkpoint_resumes_with_the_quote_prefix() -> TestResult {
+fn hard_break_checkpoint_resumes_with_the_quote_prefix() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.options.width = 4;
     fixture.stream.push("> a  \n> bcdef");
@@ -400,7 +402,7 @@ fn hard_break_checkpoint_resumes_with_the_quote_prefix() -> TestResult {
 }
 
 #[test]
-fn partial_tab_checkpoint_survives_append_and_resize() -> TestResult {
+fn partial_tab_checkpoint_survives_append_and_resize() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.options.presentation = MarkdownPresentation::SourceLines;
     fixture.options.width = 2;
@@ -418,7 +420,7 @@ fn partial_tab_checkpoint_survives_append_and_resize() -> TestResult {
 }
 
 #[test]
-fn source_line_caches_follow_width_and_theme_changes() -> TestResult {
+fn source_line_caches_follow_width_and_theme_changes() -> Result<(), TestError> {
     let mut fixture = MarkdownStreamFixture::from_source(
         "# Heading\n\nA **styled** paragraph with enough text to wrap.\n\n```rust\nlet value = 123;\n```\n",
     );
@@ -438,7 +440,7 @@ fn source_line_caches_follow_width_and_theme_changes() -> TestResult {
 }
 
 #[test]
-fn source_line_checkpoints_preserve_text_on_resize_and_append() -> TestResult {
+fn source_line_checkpoints_preserve_text_on_resize_and_append() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.options.presentation = MarkdownPresentation::SourceLines;
     fixture.options.width = 3;
@@ -459,7 +461,7 @@ fn source_line_checkpoints_preserve_text_on_resize_and_append() -> TestResult {
 }
 
 #[test]
-fn inline_reinterpretation_does_not_drop_the_live_suffix() -> TestResult {
+fn inline_reinterpretation_does_not_drop_the_live_suffix() -> Result<(), MarkdownCommitError> {
     let mut fixture = MarkdownStreamFixture::terminal();
     fixture.options.width = 5;
     fixture.stream.push("**abcdefghij");
@@ -474,7 +476,7 @@ fn inline_reinterpretation_does_not_drop_the_live_suffix() -> TestResult {
 }
 
 #[test]
-fn structured_boundaries_and_final_commits_preserve_history() -> TestResult {
+fn structured_boundaries_and_final_commits_preserve_history() -> Result<(), TestError> {
     for source in [
         "1. alpha one two three\n2. beta four five six\n3. gamma seven eight nine\n",
         "| name | value |\n| --- | --- |\n| alpha | one two three |\n| beta | four five six |\n",
@@ -512,7 +514,7 @@ fn structured_boundaries_and_final_commits_preserve_history() -> TestResult {
 }
 
 #[test]
-fn growing_fence_bookkeeping_reuses_its_row_prefix() -> TestResult {
+fn growing_fence_bookkeeping_reuses_its_row_prefix() -> Result<(), MarkdownCommitError> {
     for terminal in [false, true] {
         let mut fixture = if terminal { MarkdownStreamFixture::terminal() } else { MarkdownStreamFixture::default() };
         fixture.stream.push("intro\n\n```rust\n");

@@ -1,12 +1,16 @@
 #![cfg(feature = "test-support")]
 
+#[path = "support/error.rs"]
+mod error;
+
 use clankerdiff_markdown::MarkdownStream;
-use clankerdiff_ratatui::{MarkdownLayoutOptions, MarkdownPresentation, testing::MarkdownStreamFixture};
+use error::TestError;
+use foxfire_review_ratatui::{MarkdownLayoutOptions, MarkdownPresentation, testing::MarkdownStreamFixture};
 use ratatui::style::Modifier;
-use std::{error::Error, sync::Arc};
+use std::sync::Arc;
 
 #[test]
-fn source_lines_preserve_identity_and_graphemes() -> Result<(), Box<dyn Error>> {
+fn source_lines_preserve_identity_and_graphemes() -> Result<(), TestError> {
     let source = "# e\u{301}界\r\n\r\n```rust\r\nlet x = 1;\r\n```\r\n";
     let mut fixture = MarkdownStreamFixture::from_source(source).with_options(MarkdownLayoutOptions {
         presentation: MarkdownPresentation::SourceLines,
@@ -33,7 +37,7 @@ fn source_lines_preserve_identity_and_graphemes() -> Result<(), Box<dyn Error>> 
 }
 
 #[test]
-fn chunk_slices_share_rows_and_materialization() -> Result<(), Box<dyn Error>> {
+fn chunk_slices_share_rows_and_materialization() -> Result<(), TestError> {
     let mut fixture = MarkdownStreamFixture::from_source("# One\n\nA paragraph\n\n## Two\n\nMore text");
     let layout = fixture.layout();
     for start in 0..=layout.row_count() {
@@ -194,7 +198,7 @@ fn source_fitting_preserves_text_within_the_requested_width() {
 }
 
 #[test]
-fn graphemes_crossing_style_boundaries_remain_intact() -> Result<(), Box<dyn Error>> {
+fn graphemes_crossing_style_boundaries_remain_intact() -> Result<(), TestError> {
     let mut fixture = MarkdownStreamFixture::from_source("**e**\u{301}xy");
     fixture.options.width = 1;
     let layout = fixture.layout();

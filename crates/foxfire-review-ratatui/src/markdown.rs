@@ -10,17 +10,13 @@ use crate::{
     text::{FitOptions, FitPosition, fit_spans_from},
 };
 pub use clankerdiff_markdown::{
-    Fingerprint, FingerprintError, MarkdownAnchor, MarkdownBlock, MarkdownBlockAnchor, MarkdownBlockKind,
-    MarkdownCodeBlock, MarkdownCodeLine, MarkdownCodeLineAnchor, MarkdownCommentContext, MarkdownCommentDraft,
-    MarkdownDocument, MarkdownFocusPane, MarkdownHeading, MarkdownLineRange, MarkdownListItem, MarkdownMarks,
-    MarkdownOptions, MarkdownParseStats, MarkdownReview, MarkdownReviewCommand, MarkdownReviewComment,
-    MarkdownReviewDecision, MarkdownReviewError, MarkdownReviewEvent, MarkdownReviewSession, MarkdownReviewSubmission,
-    MarkdownSourceRole, MarkdownSourceStyle, MarkdownStream, MarkdownStreamChanges, MarkdownStreamIdentity,
-    MarkdownStreamUpdate, MarkdownTable, MarkdownTableAlignment, MarkdownTableCell, MarkdownTableRow, MarkdownTarget,
-    MarkdownTargetId, MarkdownTargetKind, MarkdownText, SNAPSHOT_CHAR_LIMIT, SourceRange, anchor_for_target,
-    format_markdown_review, resolve_anchor,
+    Fingerprint, FingerprintError, MarkdownBlock, MarkdownBlockKind, MarkdownCodeBlock, MarkdownCodeLine,
+    MarkdownDocument, MarkdownHeading, MarkdownLineRange, MarkdownListItem, MarkdownMarks, MarkdownOptions,
+    MarkdownParseStats, MarkdownSourceRole, MarkdownSourceStyle, MarkdownStream, MarkdownStreamChanges,
+    MarkdownStreamIdentity, MarkdownStreamUpdate, MarkdownTable, MarkdownTableAlignment, MarkdownTableCell,
+    MarkdownTableRow, MarkdownTarget, MarkdownTargetId, MarkdownTargetKind, MarkdownText, SourceRange,
 };
-use clankerdiff_ui_core::{ReviewTheme, Rgba};
+use foxfire_review_ui::{ReviewTheme, Rgba};
 use ratatui::{
     style::{Modifier, Style},
     text::{Line, Span},

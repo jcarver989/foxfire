@@ -1,8 +1,8 @@
 //! Ratatui conversions for renderer-neutral diff themes.
 
 use crate::color::{composite_color, native_color, page_color};
-use clankerdiff_core::{DiffTone, FileStatus, LineStat};
-use clankerdiff_ui_core::{
+use clankerdiff_core::DiffTone;
+use foxfire_review_ui::{
     ButtonVariant, ControlState, ModalSize, NoticeTone, ReviewTheme, Rgba, SelectionState, SemanticStyle, UiPalette,
 };
 use ratatui::{
@@ -157,20 +157,4 @@ pub(crate) fn diff_indicator(tone: DiffTone, theme: &ReviewTheme, base: Style) -
         DiffTone::Context | DiffTone::Meta => (" ", theme.diff.gutter),
     };
     Span::styled(symbol, base.fg(page_color(theme, foreground)))
-}
-
-pub(crate) const fn file_status_color(status: FileStatus, theme: &RatatuiTheme) -> Color {
-    match status {
-        FileStatus::Added | FileStatus::Untracked => theme.addition,
-        FileStatus::Deleted => theme.deletion,
-        FileStatus::Modified | FileStatus::Renamed | FileStatus::Copied => theme.ui.accent,
-    }
-}
-
-pub(crate) fn stat_spans(stat: LineStat, theme: &RatatuiTheme) -> [Span<'static>; 3] {
-    [
-        Span::styled(format!("+{}", stat.added), Style::new().fg(theme.addition)),
-        Span::raw(" "),
-        Span::styled(format!("−{}", stat.deleted), Style::new().fg(theme.deletion)),
-    ]
 }

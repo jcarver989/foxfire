@@ -1,11 +1,11 @@
 #![cfg(feature = "test-support")]
 
-use clankerdiff_ratatui::testing::{BackendStats, CountingBackend};
+use foxfire_review_ratatui::testing::{BackendStats, CountingBackend};
 use ratatui::{Terminal, backend::Backend, widgets::Paragraph};
-use std::error::Error;
+use std::convert::Infallible;
 
 #[test]
-fn counts_emitted_cells_and_resets_stats() -> Result<(), Box<dyn Error>> {
+fn counts_emitted_cells_and_resets_stats() -> Result<(), Infallible> {
     let mut terminal = Terminal::new(CountingBackend::new(8, 2))?;
     terminal.draw(|frame| frame.render_widget(Paragraph::new("hello"), frame.area()))?;
 
@@ -19,7 +19,7 @@ fn counts_emitted_cells_and_resets_stats() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn delegates_cursor_size_and_clear() -> Result<(), Box<dyn Error>> {
+fn delegates_cursor_size_and_clear() -> Result<(), Infallible> {
     let mut terminal = Terminal::new(CountingBackend::new(8, 2))?;
     terminal.draw(|frame| frame.render_widget(Paragraph::new("hello"), frame.area()))?;
     let backend = terminal.backend_mut();

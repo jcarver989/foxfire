@@ -1,4 +1,4 @@
-use clankerdiff_ui_core::{ReviewTheme, Rgba};
+use foxfire_review_ui::{ReviewTheme, Rgba};
 use ratatui::style::{Color, Style};
 
 #[must_use]

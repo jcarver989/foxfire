@@ -1,6 +1,10 @@
-use clankerdiff_core::{FileDiff, ViewMode};
-use clankerdiff_ratatui::{DiffPreviewOptions, DiffPreviewState, page_color, render_diff_preview};
-use clankerdiff_ui_core::{DiffTone, ReviewTheme};
+#[path = "support/error.rs"]
+mod error;
+
+use clankerdiff_core::{DiffError, FileDiff, ViewMode};
+use error::TestError;
+use foxfire_review_ratatui::{DiffPreviewOptions, DiffPreviewState, page_color, render_diff_preview};
+use foxfire_review_ui::{DiffTone, ReviewTheme};
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -8,10 +12,10 @@ use ratatui::{
     text::Line,
     widgets::{Paragraph, Widget},
 };
-use std::{error::Error, sync::Arc};
+use std::sync::Arc;
 
 #[test]
-fn split_previews_show_one_sided_files_in_one_column() -> Result<(), Box<dyn Error>> {
+fn split_previews_show_one_sided_files_in_one_column() -> Result<(), TestError> {
     let options = DiffPreviewOptions {
         view_mode: ViewMode::Split,
         include_gaps: false,
@@ -28,7 +32,7 @@ fn split_previews_show_one_sided_files_in_one_column() -> Result<(), Box<dyn Err
 }
 
 #[test]
-fn split_replacements_fill_unequal_sides() -> Result<(), Box<dyn Error>> {
+fn split_replacements_fill_unequal_sides() -> Result<(), TestError> {
     let short = "let value = 1;\n";
     let long = "let value = 2;\nlet extra = 3;\n";
     assert_split_backgrounds(
@@ -44,7 +48,7 @@ fn split_replacements_fill_unequal_sides() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn split_divider_does_not_inherit_parent_background() -> Result<(), Box<dyn Error>> {
+fn split_divider_does_not_inherit_parent_background() -> Result<(), TestError> {
     assert_split_backgrounds(
         "let value = 1;\n",
         "let value = 2;\n",
@@ -53,7 +57,7 @@ fn split_divider_does_not_inherit_parent_background() -> Result<(), Box<dyn Erro
 }
 
 #[test]
-fn tabs_use_source_relative_stops_and_invalidate_cached_rows() -> Result<(), Box<dyn Error>> {
+fn tabs_use_source_relative_stops_and_invalidate_cached_rows() -> Result<(), DiffError> {
     assert_eq!(DiffPreviewOptions::default().tab_width, 2);
     let mut state =
         DiffPreviewState::new(FileDiff::from_texts("tabs.rs", "", "\tlet a = 1;\na\tb\n界\tx\n    spaces\n")?);
@@ -87,7 +91,7 @@ fn tabs_use_source_relative_stops_and_invalidate_cached_rows() -> Result<(), Box
 }
 
 #[test]
-fn expanded_tabs_preserve_syntax_styles() -> Result<(), Box<dyn Error>> {
+fn expanded_tabs_preserve_syntax_styles() -> Result<(), DiffError> {
     let theme = ReviewTheme::default();
     let options = DiffPreviewOptions::default();
     let mut actual = DiffPreviewState::new(FileDiff::from_texts("tabs.rs", "", "\tlet a = 1;\n")?);
@@ -97,7 +101,7 @@ fn expanded_tabs_preserve_syntax_styles() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn previews_reuse_rows_and_invalidate_replaced_files() -> Result<(), Box<dyn Error>> {
+fn previews_reuse_rows_and_invalidate_replaced_files() -> Result<(), DiffError> {
     let file = FileDiff::from_texts("src/main.rs", "old\n", "new\n")?;
     let mut state = DiffPreviewState::new(file);
     let theme = ReviewTheme::default();
@@ -114,7 +118,7 @@ fn previews_reuse_rows_and_invalidate_replaced_files() -> Result<(), Box<dyn Err
 }
 
 #[test]
-fn theme_changes_recolor_previews_without_parsing() -> Result<(), Box<dyn Error>> {
+fn theme_changes_recolor_previews_without_parsing() -> Result<(), TestError> {
     let mut state =
         DiffPreviewState::new(FileDiff::from_texts("src/main.rs", "let before = 1;\n", "let after = 2;\n")?);
     let options = DiffPreviewOptions::default();
@@ -129,7 +133,7 @@ fn theme_changes_recolor_previews_without_parsing() -> Result<(), Box<dyn Error>
 }
 
 #[test]
-fn preview_rows_remain_bounded_at_tiny_and_split_widths() -> Result<(), Box<dyn Error>> {
+fn preview_rows_remain_bounded_at_tiny_and_split_widths() -> Result<(), DiffError> {
     let mut state = DiffPreviewState::new(FileDiff::from_texts("wide.rs", "界界界\te\u{301}\n", "changed\n")?);
     for (width, expected_rows) in [(0, 0), (1, 2), (2, 2), (5, 2), (10, 5), (95, 2), (96, 1), (120, 1)] {
         let rows = state.render(
@@ -144,7 +148,7 @@ fn preview_rows_remain_bounded_at_tiny_and_split_widths() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn unified_previews_wrap_source_rows_and_preserve_gutters() -> Result<(), Box<dyn Error>> {
+fn unified_previews_wrap_source_rows_and_preserve_gutters() -> Result<(), DiffError> {
     let file = FileDiff::from_texts("example.txt", "abcdefghij\ncontext123\n", "ABCDEFGHIJ\ncontext123\n")?;
     let rows = render_diff_preview(
         file,
@@ -161,7 +165,7 @@ fn unified_previews_wrap_source_rows_and_preserve_gutters() -> Result<(), Box<dy
 }
 
 #[test]
-fn split_previews_align_continuations_before_the_next_source_row() -> Result<(), Box<dyn Error>> {
+fn split_previews_align_continuations_before_the_next_source_row() -> Result<(), DiffError> {
     for (before, after, expected) in [
         (
             "abcdefghij\nsame\n",
@@ -197,7 +201,7 @@ fn split_previews_align_continuations_before_the_next_source_row() -> Result<(),
 }
 
 #[test]
-fn preview_budget_counts_visual_rows_and_reports_partial_source_rows() -> Result<(), Box<dyn Error>> {
+fn preview_budget_counts_visual_rows_and_reports_partial_source_rows() -> Result<(), DiffError> {
     for (view_mode, width) in [(ViewMode::Unified, 24), (ViewMode::Split, 49)] {
         let file = FileDiff::from_texts("example.txt", "", &format!("{}\nnext\n", "x".repeat(100_000)))?;
         let mut state = DiffPreviewState::new(file);
@@ -231,7 +235,7 @@ fn preview_budget_counts_visual_rows_and_reports_partial_source_rows() -> Result
 }
 
 #[test]
-fn exact_preview_budget_does_not_report_overflow() -> Result<(), Box<dyn Error>> {
+fn exact_preview_budget_does_not_report_overflow() -> Result<(), DiffError> {
     for (after, budget, count) in
         [("abcde\n", 1, 1), ("abcdef\n", 2, 2), ("\n", 1, 1), ("abcdef\n", usize::MAX, 2), ("abcde\nnext\n", 1, 2)]
     {
@@ -255,7 +259,7 @@ fn exact_preview_budget_does_not_report_overflow() -> Result<(), Box<dyn Error>>
 }
 
 #[test]
-fn wrapped_tabs_unicode_and_styles_match_expanded_source() -> Result<(), Box<dyn Error>> {
+fn wrapped_tabs_unicode_and_styles_match_expanded_source() -> Result<(), DiffError> {
     let theme = ReviewTheme::default();
     let options =
         DiffPreviewOptions { view_mode: ViewMode::Unified, include_gaps: false, tab_width: 4, ..Default::default() };
@@ -275,7 +279,7 @@ fn wrapped_tabs_unicode_and_styles_match_expanded_source() -> Result<(), Box<dyn
 }
 
 #[test]
-fn split_wrapped_rows_keep_diff_backgrounds_on_padding() -> Result<(), Box<dyn Error>> {
+fn split_wrapped_rows_keep_diff_backgrounds_on_padding() -> Result<(), TestError> {
     let long = format!("{}\n", "x".repeat(110));
     for whitespace in ["\n", "   \n", "\t\n"] {
         assert_split_backgrounds(whitespace, &long, &[(Some(DiffTone::Removed), Some(DiffTone::Added)); 3])?;
@@ -293,7 +297,7 @@ fn assert_split_backgrounds(
     before: &str,
     after: &str,
     expected: &[(Option<DiffTone>, Option<DiffTone>)],
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(), TestError> {
     let mut state = DiffPreviewState::new(FileDiff::from_texts("example.rs", before, after)?);
     let options = DiffPreviewOptions {
         view_mode: ViewMode::Split,

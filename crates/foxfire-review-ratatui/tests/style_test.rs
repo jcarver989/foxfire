@@ -1,13 +1,12 @@
 use clankerdiff_core::DiffTone;
-use clankerdiff_ratatui::{RatatuiTheme, RatatuiUiTheme, composite_color, layered_style};
-use clankerdiff_ui_core::{
-    ButtonVariant, ControlState, InteractionState, NoticeTone, ReviewTheme, Rgba, SelectionState,
+use foxfire_review_ratatui::{RatatuiTheme, RatatuiUiTheme, composite_color, layered_style};
+use foxfire_review_ui::{
+    ButtonVariant, ControlState, InteractionState, NoticeTone, ReviewTheme, Rgba, SelectionState, ThemeError,
 };
 use ratatui::style::{Color, Modifier, Style};
-use std::error::Error;
 
 #[test]
-fn all_catalog_roles_convert_from_ui_not_diff() -> Result<(), Box<dyn Error>> {
+fn all_catalog_roles_convert_from_ui_not_diff() -> Result<(), ThemeError> {
     for descriptor in ReviewTheme::catalog() {
         let mut theme = ReviewTheme::builtin(&descriptor.id)?;
         theme.diff.background = Rgba::new(1, 2, 3, 255);

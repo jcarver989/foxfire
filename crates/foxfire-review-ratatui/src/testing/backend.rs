@@ -3,7 +3,7 @@ use ratatui::{
     buffer::{Buffer, Cell},
     layout::{Position, Size},
 };
-use std::mem;
+use std::{mem, ops::Range};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct BackendStats {
@@ -73,6 +73,14 @@ impl Backend for CountingBackend {
 
     fn clear_region(&mut self, clear_type: ClearType) -> Result<(), Self::Error> {
         self.inner.clear_region(clear_type)
+    }
+
+    fn scroll_region_up(&mut self, region: Range<u16>, line_count: u16) -> Result<(), Self::Error> {
+        self.inner.scroll_region_up(region, line_count)
+    }
+
+    fn scroll_region_down(&mut self, region: Range<u16>, line_count: u16) -> Result<(), Self::Error> {
+        self.inner.scroll_region_down(region, line_count)
     }
 
     fn size(&self) -> Result<Size, Self::Error> {

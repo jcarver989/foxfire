@@ -34,10 +34,6 @@ impl<'a> FitCursor<'a> {
         Self { options, position: from, resume: from != FitPosition::default(), prefix_width: None, exhausted: false }
     }
 
-    pub(crate) const fn position(&self) -> FitPosition {
-        self.position
-    }
-
     pub(crate) fn next_row(&mut self, text: &str, mut emit: impl FnMut(usize, &str)) -> Option<FitPosition> {
         if self.exhausted {
             return None;
@@ -128,16 +124,6 @@ pub(crate) fn fit_spans_from<'a>(
         })?;
         Some((Line::from(spans), end))
     })
-}
-
-pub(crate) fn row_pieces(text: &str, options: FitOptions<'_>, from: FitPosition) -> Vec<(usize, usize, usize)> {
-    let mut used = 0;
-    let mut pieces = Vec::new();
-    FitCursor::new(options, from).next_row(text, |offset, piece| {
-        pieces.push((offset, used, piece.width()));
-        used += piece.width();
-    });
-    pieces
 }
 
 fn emit_continuation(options: FitOptions<'_>, next_width: usize, mut emit: impl FnMut(&str)) -> usize {

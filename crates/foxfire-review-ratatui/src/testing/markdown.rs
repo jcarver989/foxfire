@@ -3,7 +3,7 @@ use crate::{
     MarkdownStreamError, StreamingMarkdownPolicy, StreamingMarkdownState,
 };
 use clankerdiff_markdown::{MarkdownDocument, MarkdownStream};
-use clankerdiff_ui_core::ReviewTheme;
+use foxfire_review_ui::ReviewTheme;
 use ratatui::text::Line;
 use std::sync::Arc;
 
