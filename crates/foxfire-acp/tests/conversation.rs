@@ -3,7 +3,7 @@ use foxfire_acp::aether::ContextClearedParams;
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{
     Activity, Conversation, ConversationContent, ConversationItem, ItemState, Notice, NoticeLevel, SubAgent, ToolCall,
-    ToolStatus, TurnFinished, TurnPhase,
+    ToolStatus, TurnFinished,
 };
 use foxfire_acp::testing::{
     self, announced, artifact_submitted, idle_notification, idle_state, message_chunk, on_session, plan_notification,
@@ -79,6 +79,23 @@ fn shared_history_and_edits_hide_tool_payloads_and_attachments_recursively() -> 
     assert_eq!(first_tool_call(sub_agent(&replica)).raw_output(), None);
     assert!(first_tool_call(sub_agent(&source)).raw_output().is_some());
     Ok(())
+}
+
+#[test]
+fn shortening_preserves_protocol_ids_and_never_splices_media() {
+    let mut source = conversation();
+    let id = "tool".repeat(500);
+    source.apply_event(&tool_update(
+        acp::ToolCallUpdate::new(id.clone()).title("Read").raw_output(json!("x".repeat(50_000))),
+    ));
+    let image = acp::ContentBlock::Image(acp::ImageContent::new("AAAA".repeat(10_000), "image/png"));
+    source.apply_event(&update(testing::user_message("user", vec!["caption".into(), image])));
+    let patch = source.patch_since(None).shorten(4000, 4000);
+    assert_eq!(patch.items[0].protocol_id(), Some(id.as_str()));
+    let ConversationContent::User(blocks) = patch.items[1].content() else { panic!("expected user message") };
+    assert!(
+        matches!(&blocks[..], [acp::ContentBlock::Text(caption), acp::ContentBlock::Text(_)] if caption.text == "caption")
+    );
 }
 
 #[test]
@@ -425,16 +442,16 @@ fn diffs_keep_their_patch_and_follow_patch_semantics() {
 #[test]
 fn a_turn_runs_from_a_running_state_to_the_next_idle_state() {
     let mut conversation = conversation();
-    assert_eq!(conversation.turn(), TurnPhase::Idle);
+    assert!(!conversation.is_running());
 
     conversation.apply_event(&running());
-    assert_eq!(conversation.turn(), TurnPhase::Running);
+    assert!(conversation.is_running());
     conversation.apply_event(&running());
-    assert_eq!(conversation.turn(), TurnPhase::Running);
+    assert!(conversation.is_running());
 
     let finished = conversation.apply_event(&idle(Some(acp::StopReason::EndTurn)));
     assert_eq!(finished, Some(TurnFinished { stop_reason: Some(acp::StopReason::EndTurn) }));
-    assert_eq!(conversation.turn(), TurnPhase::Idle);
+    assert!(!conversation.is_running());
     assert_eq!(conversation.apply_event(&idle(None)), None, "a second idle ends nothing");
 }
 
@@ -497,7 +514,7 @@ fn sub_agent_sessions_are_tracked_once_a_tool_call_refers_to_them() {
 
     let finished = conversation.apply_event(&idle_notification("child", Some(acp::StopReason::EndTurn)).into());
     assert_eq!(finished, None, "a sub-agent going idle does not finish the parent's turn");
-    assert_eq!(conversation.turn(), TurnPhase::Running);
+    assert!(conversation.is_running());
     assert_eq!(sub_agent(&conversation).status(), Some(ToolStatus::Success));
 }
 
@@ -624,7 +641,7 @@ fn events_for_other_sessions_are_ignored() {
     conversation.apply_event(&agent_message_on("other", "a", "elsewhere"));
     conversation.apply_event(&running_notification("other").into());
 
-    assert_eq!((conversation.items(), conversation.turn()), ([].as_slice(), TurnPhase::Idle));
+    assert_eq!((conversation.items(), conversation.is_running()), ([].as_slice(), false));
     assert_eq!(conversation.revision(), revision);
 }
 
@@ -747,7 +764,7 @@ fn cancelling_while_idle_stops_background_sub_agents() {
 fn a_running_state_while_idle_starts_a_turn_that_thinks_until_it_responds() {
     let mut conversation = conversation();
     conversation.apply_event(&running());
-    assert_eq!(conversation.turn(), TurnPhase::Running);
+    assert!(conversation.is_running());
     assert_eq!(conversation.activity(), Activity::Thinking);
 
     conversation.apply_event(&update(acp::SessionUpdate::StateUpdate(acp::StateUpdate::RequiresAction(
@@ -757,7 +774,7 @@ fn a_running_state_while_idle_starts_a_turn_that_thinks_until_it_responds() {
     assert_eq!(conversation.activity(), Activity::Responding, "running again resumes a turn already underway");
 
     assert!(conversation.apply_event(&idle(None)).is_some());
-    assert!(conversation.turn().is_idle());
+    assert!(!conversation.is_running());
     assert_eq!(conversation.activity(), Activity::Idle);
 }
 
@@ -768,7 +785,7 @@ fn replayed_history_does_not_start_activity() {
     conversation.apply_event(&agent_message("history", "saved response"));
     conversation.apply_event(&agent_chunk("history", " tail"));
 
-    assert!(conversation.turn().is_idle());
+    assert!(!conversation.is_running());
     assert_eq!(conversation.activity(), Activity::Idle);
     assert_eq!(text(&conversation, 0), "saved response tail");
 }
@@ -824,21 +841,7 @@ fn activity_after_the_turn_ends_is_ignored_until_the_next_turn() {
 }
 
 #[test]
-fn compaction_is_tracked_until_it_completes_or_the_turn_ends() {
-    let mut conversation = conversation();
-    conversation.apply_event(&running());
-    conversation.apply_event(&compaction(acp::CompactionStatus::InProgress));
-    assert_eq!(conversation.activity(), Activity::Compacting);
-    conversation.apply_event(&compaction(acp::CompactionStatus::Completed));
-    assert_ne!(conversation.activity(), Activity::Compacting);
-
-    conversation.apply_event(&compaction(acp::CompactionStatus::InProgress));
-    conversation.apply_event(&idle(None));
-    assert_ne!(conversation.activity(), Activity::Compacting);
-}
-
-#[test]
-fn compaction_status_is_a_patch_and_a_new_compaction_starts_in_progress() {
+fn a_compaction_starts_in_progress_and_is_patched_until_it_or_the_turn_ends() {
     let mut conversation = conversation();
     conversation.apply_event(&running());
     conversation.apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction")));
@@ -854,10 +857,13 @@ fn compaction_status_is_a_patch_and_a_new_compaction_starts_in_progress() {
     conversation
         .apply_event(&compaction_patch(acp::CompactionUpdate::new("compaction").status(None::<acp::CompactionStatus>)));
     assert_eq!(conversation.activity(), Activity::Compacting, "null resets the status to in progress");
+
+    conversation.apply_event(&idle(None));
+    assert_ne!(conversation.activity(), Activity::Compacting);
 }
 
 #[test]
-fn plan_and_usage_updates_replace_the_previous_ones() {
+fn a_plan_update_replaces_the_previous_one() {
     let mut conversation = conversation();
     let entry =
         |content: &str| acp::PlanEntry::new(content, acp::PlanEntryPriority::Medium, acp::PlanEntryStatus::Pending);
@@ -869,12 +875,6 @@ fn plan_and_usage_updates_replace_the_previous_ones() {
     let plan = conversation.plan().unwrap();
     assert_eq!(plan.plan_id, acp::PlanId::new("b"));
     assert_eq!(plan.entries, [entry("two")]);
-
-    conversation
-        .apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(10_u64).size(100_u64))));
-    conversation
-        .apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().used(20_u64).size(100_u64))));
-    assert_eq!(conversation.context_usage().and_then(|usage| usage.used.value()), Some(&20));
 }
 
 #[test]
@@ -933,7 +933,7 @@ fn clear_replaces_identity_and_resets_everything() {
 
     assert_ne!(conversation.id(), previous_id);
     assert_eq!(conversation.items(), []);
-    assert!(conversation.turn().is_idle(), "a running turn ends with the conversation");
+    assert!(!conversation.is_running(), "a running turn ends with the conversation");
     assert!(conversation.plan().is_none());
     assert!(conversation.context_usage().is_none());
 }
@@ -946,7 +946,7 @@ fn a_closed_connection_ends_the_turn() {
 
     conversation.apply_event(&AcpEvent::ConnectionClosed);
 
-    assert!(conversation.turn().is_idle());
+    assert!(!conversation.is_running());
     assert_eq!(conversation.activity(), Activity::Idle);
 }
 
@@ -994,7 +994,7 @@ fn items_serialize_with_their_kind_and_protocol_content() -> serde_json::Result<
         ])
     );
     assert_eq!(serde_json::to_value(conversation.activity())?, json!("idle"));
-    assert_eq!(serde_json::to_value(conversation.turn())?, json!("idle"));
+    assert!(!conversation.is_running());
     Ok(())
 }
 

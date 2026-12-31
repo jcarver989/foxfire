@@ -5,10 +5,11 @@ mod turn;
 
 pub use activity::Activity;
 pub use items::{
-    ConversationContent, ConversationId, ConversationItem, ConversationItemId, ItemState, Notice, NoticeLevel, Revision,
+    ConversationContent, ConversationId, ConversationItem, ConversationItemId, ItemState, Notice, NoticeLevel,
+    Revision, encoded_len,
 };
 pub use tool_calls::{SubAgent, ToolCall, ToolStatus, diff_change_label};
-pub use turn::{TurnFinished, TurnPhase};
+pub use turn::TurnFinished;
 
 use crate::artifact::comment::CommentThread;
 use crate::artifact::{Artifact, ArtifactSet, ArtifactSlot};
@@ -108,7 +109,20 @@ impl ConversationPatch {
         self
     }
 
-    /// Shorten items whose encoding exceeds these byte limits, so that each fits in a transport frame.
+    /// Signal a gap without sending the state that exceeded the frame budget.
+    pub fn into_resync(mut self) -> Self {
+        self.from = Some(self.revision);
+        self.session_id = "".into();
+        self.items.clear();
+        self.append = None;
+        self.compactions.clear();
+        self.plan = None;
+        self.context_usage = None;
+        self
+    }
+
+    /// Shorten display content only. Callers must still check the encoded envelope:
+    /// protocol identities and indivisible fields can exceed the requested limits.
     pub fn shorten(mut self, message_limit: usize, tool_limit: usize) -> Self {
         for item in &mut self.items {
             let is_tool = matches!(item.content, ConversationContent::Tool(_));
@@ -416,8 +430,8 @@ impl Conversation {
         &self.items
     }
 
-    pub fn turn(&self) -> TurnPhase {
-        self.work.phase()
+    pub fn is_running(&self) -> bool {
+        self.work == WorkState::Running
     }
 
     pub fn activity(&self) -> Activity {
@@ -742,10 +756,7 @@ impl Conversation {
             return index;
         }
         let index = self.items.len();
-        self.push(
-            ItemState::Open,
-            ConversationContent::Tool(ToolCall::from_update(&acp::ToolCallUpdate::new(id.clone()))),
-        );
+        self.push(ItemState::Open, ConversationContent::Tool(ToolCall::new(id.clone())));
         self.tool_index.insert(id.to_string(), index);
         index
     }

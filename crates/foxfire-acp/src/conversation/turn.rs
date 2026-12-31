@@ -4,14 +4,6 @@ use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnPhase {
-    #[default]
-    Idle,
-    Running,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnFinished {
     pub stop_reason: Option<acp::StopReason>,
@@ -27,12 +19,6 @@ impl TurnFinished {
     }
 }
 
-impl TurnPhase {
-    pub fn is_idle(self) -> bool {
-        self == Self::Idle
-    }
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
 pub(super) enum WorkState {
     #[default]
@@ -42,13 +28,6 @@ pub(super) enum WorkState {
 }
 
 impl WorkState {
-    pub(super) fn phase(self) -> TurnPhase {
-        match self {
-            Self::Running => TurnPhase::Running,
-            Self::Unconfirmed | Self::Idle(_) => TurnPhase::Idle,
-        }
-    }
-
     pub(super) fn status(self) -> Option<ToolStatus> {
         match self {
             Self::Unconfirmed => None,

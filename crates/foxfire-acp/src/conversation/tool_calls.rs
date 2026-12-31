@@ -1,3 +1,4 @@
+use super::items::shorten_text;
 use super::{Conversation, ConversationContent, ConversationItem, WorkState};
 use crate::client::AcpEvent;
 use crate::content::first_line;
@@ -5,6 +6,7 @@ use agent_client_protocol::{schema::MaybeUndefined, v2::schema as acp};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -27,6 +29,20 @@ pub struct ToolCall {
 pub use crate::ToolStatus;
 
 impl ToolCall {
+    pub(super) fn shorten(&mut self, limit: usize) {
+        if let MaybeUndefined::Value(title) = &mut self.protocol.title {
+            shorten_text(title, limit);
+        }
+        if let MaybeUndefined::Value(Value::String(text)) = &mut self.protocol.raw_output {
+            shorten_text(text, limit);
+        }
+        for child in &mut self.sub_agents {
+            for item in &mut child.conversation.items {
+                item.shorten(limit);
+            }
+        }
+    }
+
     pub(super) fn redact(&mut self) {
         let mut visible = acp::ToolCallUpdate::new(self.protocol.tool_call_id.clone());
         visible.title = self.protocol.title.clone();
@@ -101,16 +117,15 @@ impl ToolCall {
     }
 
     pub fn bash_command(&self) -> Option<&str> {
-        if self.known() != Some(KnownTool::Bash) {
+        if !self.is_tool("bash") {
             return None;
         }
         self.protocol.raw_input.value()?.get("command")?.as_str()
     }
 
-    pub(super) fn from_update(update: &acp::ToolCallUpdate) -> Self {
-        let mut tool = Self { status: ToolStatus::Running, sub_agents: Vec::new(), protocol: Box::new(update.clone()) };
-        tool.refresh_status();
-        tool
+    pub(super) fn new(id: acp::ToolCallId) -> Self {
+        let protocol = Box::new(acp::ToolCallUpdate::new(id));
+        Self { status: ToolStatus::Running, sub_agents: Vec::new(), protocol }
     }
 
     pub(super) fn apply_update(&mut self, update: &acp::ToolCallUpdate) -> bool {
@@ -175,11 +190,12 @@ impl ToolCall {
     }
 
     pub(super) fn rendering_final(&self) -> bool {
-        self.is_settled() && (self.known() != Some(KnownTool::SpawnSubagent) || !self.sub_agents.is_empty())
+        self.is_settled() && (!self.is_tool("spawn_subagent") || !self.sub_agents.is_empty())
     }
 
-    fn known(&self) -> Option<KnownTool> {
-        known_tool(self.protocol.name.value().map_or_else(|| self.title(), String::as_str))
+    fn is_tool(&self, name: &str) -> bool {
+        let called = self.protocol.name.value().map_or_else(|| self.title(), String::as_str);
+        called.rsplit("__").next().is_some_and(|called| called.eq_ignore_ascii_case(name))
     }
 
     fn refresh_status(&mut self) {
@@ -212,19 +228,6 @@ pub fn diff_change_label(change: &acp::DiffChange) -> String {
 }
 
 impl SubAgent {
-    fn from_snapshot(
-        announcement: acp::SubagentUpdate,
-        mut conversation: Conversation,
-        status: Option<ToolStatus>,
-    ) -> Self {
-        conversation.work = match status {
-            None => WorkState::Unconfirmed,
-            Some(ToolStatus::Running) => WorkState::Running,
-            Some(status) => WorkState::Idle(status),
-        };
-        Self { announcement, conversation }
-    }
-
     pub fn session_id(&self) -> &acp::SessionId {
         &self.announcement.session_id
     }
@@ -331,7 +334,12 @@ impl<'de> Deserialize<'de> for SubAgent {
         }
         conversation.revision = view.items.iter().map(ConversationItem::revision).max().unwrap_or_default();
         conversation.install_items(view.items.into_owned());
-        Ok(Self::from_snapshot(announcement, conversation, view.status))
+        conversation.work = match view.status {
+            None => WorkState::Unconfirmed,
+            Some(ToolStatus::Running) => WorkState::Running,
+            Some(status) => WorkState::Idle(status),
+        };
+        Ok(Self { announcement, conversation })
     }
 }
 
@@ -371,23 +379,6 @@ fn patch<T: Clone>(stored: &mut MaybeUndefined<T>, update: &MaybeUndefined<T>) {
 
 fn raw_input_text(raw_input: &serde_json::Value) -> String {
     raw_input.as_str().map_or_else(|| raw_input.to_string(), str::to_string)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KnownTool {
-    Bash,
-    SpawnSubagent,
-}
-
-fn known_tool(tool_name: &str) -> Option<KnownTool> {
-    let name = tool_name.rsplit("__").next().unwrap_or(tool_name);
-    if name.eq_ignore_ascii_case("bash") {
-        Some(KnownTool::Bash)
-    } else if name.eq_ignore_ascii_case("spawn_subagent") {
-        Some(KnownTool::SpawnSubagent)
-    } else {
-        None
-    }
 }
 
 fn change_path(change: &acp::DiffChange) -> Option<&Path> {

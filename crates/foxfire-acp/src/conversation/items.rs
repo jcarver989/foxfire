@@ -3,7 +3,6 @@ use crate::content::{block_text, display_block, display_content_blocks, map_cont
 use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::borrow::Cow;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -114,38 +113,59 @@ impl ConversationItem {
 
     /// The bytes this item takes as JSON.
     pub fn encoded_len(&self) -> usize {
-        let mut length = ByteCount(0);
-        serde_json::to_writer(&mut length, self).map_or(usize::MAX, |()| length.0)
+        encoded_len(self)
     }
 
     pub(super) fn shorten(&mut self, limit: usize) {
-        for longest in [64 * 1024, 4 * 1024, 1024] {
-            if self.encoded_len() <= limit {
-                return;
-            }
-            self.shorten_strings(longest);
+        if self.encoded_len() <= limit {
+            return;
         }
-        if self.encoded_len() > limit {
-            match &mut self.content {
-                ConversationContent::Tool(tool) => {
-                    tool.redact();
-                    tool.sub_agents.clear();
+        // Leave space for JSON escaping and the rest of the item. If a typed preview
+        // still cannot fit, omit its body rather than repeatedly re-encoding it.
+        let longest = (limit / 3).min(64 * 1024);
+        match &mut self.content {
+            ConversationContent::Tool(tool) => tool.shorten(longest),
+            ConversationContent::User(blocks)
+            | ConversationContent::Assistant(blocks)
+            | ConversationContent::Thought(blocks) => {
+                for block in blocks {
+                    match block {
+                        acp::ContentBlock::Text(text) => {
+                            shorten_text(&mut text.text, longest);
+                            if (text.meta.is_some() || text.annotations.is_some()) && encoded_len(text) > longest {
+                                text.meta = None;
+                                text.annotations = None;
+                            }
+                        }
+                        _ if encoded_len(block) > longest => *block = SHORTENED.into(),
+                        _ => {}
+                    }
                 }
-                ConversationContent::User(blocks)
-                | ConversationContent::Assistant(blocks)
-                | ConversationContent::Thought(blocks) => *blocks = vec![SHORTENED.into()],
-                ConversationContent::Notice(_) | ConversationContent::Artifact(_) => {}
+            }
+            ConversationContent::Notice(notice) => shorten_text(&mut notice.text, longest),
+            ConversationContent::Artifact(set) => {
+                for artifact in set.members_mut() {
+                    shorten_text(&mut artifact.title, longest);
+                }
             }
         }
-    }
-
-    fn shorten_strings(&mut self, longest: usize) {
-        let shortened = serde_json::to_value(&self.content).and_then(|mut content| {
-            shorten_value(&mut content, longest);
-            serde_json::from_value(content)
-        });
-        if let Ok(content) = shortened {
-            self.content = content;
+        if self.encoded_len() <= limit {
+            return;
+        }
+        match &mut self.content {
+            ConversationContent::Tool(tool) => {
+                tool.sub_agents.clear();
+                tool.redact();
+            }
+            ConversationContent::User(blocks)
+            | ConversationContent::Assistant(blocks)
+            | ConversationContent::Thought(blocks) => *blocks = vec![SHORTENED.into()],
+            ConversationContent::Notice(notice) => notice.text = SHORTENED.into(),
+            ConversationContent::Artifact(set) => {
+                for artifact in set.members_mut() {
+                    artifact.comments.clear();
+                }
+            }
         }
     }
 
@@ -274,7 +294,7 @@ struct ByteCount(usize);
 
 impl Write for ByteCount {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 += bytes.len();
+        self.0 = self.0.saturating_add(bytes.len());
         Ok(bytes.len())
     }
 
@@ -283,15 +303,16 @@ impl Write for ByteCount {
     }
 }
 
-fn shorten_value(value: &mut Value, longest: usize) {
-    match value {
-        Value::String(text) if text.len() > longest => {
-            text.truncate(text.floor_char_boundary(longest));
-            text.push_str(SHORTENED);
-        }
-        Value::Array(values) => values.iter_mut().for_each(|value| shorten_value(value, longest)),
-        Value::Object(fields) => fields.values_mut().for_each(|value| shorten_value(value, longest)),
-        _ => {}
+/// Compact JSON byte count, treating an encoding failure as unbounded.
+pub fn encoded_len<T: Serialize>(value: &T) -> usize {
+    let mut length = ByteCount(0);
+    serde_json::to_writer(&mut length, value).map_or(usize::MAX, |()| length.0)
+}
+
+pub(super) fn shorten_text(text: &mut String, longest: usize) {
+    if text.len() > longest {
+        text.truncate(text.floor_char_boundary(longest.saturating_sub(SHORTENED.len())));
+        text.push_str(SHORTENED);
     }
 }
 
