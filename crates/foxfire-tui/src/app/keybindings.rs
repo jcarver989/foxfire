@@ -67,7 +67,7 @@ pub(super) struct KeyBindingParseError(pub String);
 impl FromStr for KeyBinding {
     type Err = KeyBindingParseError;
 
-    /// Parses `"ctrl+g"`, `"shift+backtab"`, `"esc"`, `"f5"`, `"@"`, ...:
+    /// Parses `"ctrl+r"`, `"shift+backtab"`, `"esc"`, `"f5"`, `"@"`, ...:
     /// any number of modifier tokens followed by one key token, joined by `+`.
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         let error = || KeyBindingParseError(input.to_string());
@@ -98,7 +98,6 @@ impl KeyAction {
             Self::Submit => (KeyCode::Enter, KeyModifiers::NONE),
             Self::OpenCommandPicker => (KeyCode::Char('/'), KeyModifiers::NONE),
             Self::OpenFilePicker => (KeyCode::Char('@'), KeyModifiers::NONE),
-            Self::ToggleGitDiff => (KeyCode::Char('g'), KeyModifiers::CONTROL),
             Self::CycleReasoning => (KeyCode::Tab, KeyModifiers::NONE),
             Self::CycleMode => (KeyCode::BackTab, KeyModifiers::SHIFT),
             Self::OpenPromptSearch => (KeyCode::Char('r'), KeyModifiers::CONTROL),

@@ -1,7 +1,7 @@
 use super::support::*;
-use clankerdiff_ratatui::theme::ReviewTheme;
 use foxfire_acp::ReasoningEffort;
 use foxfire_acp::aether::McpRequest;
+use foxfire_review_ratatui::theme::ReviewTheme;
 use foxfire_tui::settings::StatusLineSegmentConfig::{Agent, Cwd, GitRef, Model, Text};
 use foxfire_tui::settings::{KeyAction, StatusLineSettings, StatusLineStyle, ThemeFile, ThemeSettings};
 use foxfire_tui::theme::{ThemeApplicationError, ThemeLoadError};
@@ -896,7 +896,7 @@ fn config_option_update_refreshes_the_rows_in_place_and_keeps_the_selection() {
 #[test]
 fn configured_keybinding_replaces_the_default_and_an_unparseable_one_keeps_it() {
     let chord = |code, modifiers| KeyEvent::new(code, modifiers);
-    let default = ctrl('g');
+    let default = ctrl('r');
     for (text, opens, ignored) in [
         ("ctrl+d", ctrl('d'), default),
         ("Ctrl+Shift+p", chord(KeyCode::Char('p'), KeyModifiers::CONTROL | KeyModifiers::SHIFT), ctrl('p')),
@@ -904,24 +904,22 @@ fn configured_keybinding_replaces_the_default_and_an_unparseable_one_keeps_it() 
         ("esc", key(KeyCode::Esc), chord(KeyCode::Esc, KeyModifiers::ALT)),
         ("f5", key(KeyCode::F(5)), default),
         ("@", key(KeyCode::Char('@')), default),
-        ("ctrl+", default, chord(KeyCode::Char('g'), KeyModifiers::CONTROL | KeyModifiers::SHIFT)),
+        ("ctrl+", default, chord(KeyCode::Char('r'), KeyModifiers::CONTROL | KeyModifiers::SHIFT)),
         ("bogus+x", default, key(KeyCode::Char('x'))),
         ("not a key at all", default, key(KeyCode::Char('n'))),
     ] {
         let settings = UiSettings {
-            keybindings: BTreeMap::from([(KeyAction::ToggleGitDiff, text.to_string())]),
+            keybindings: BTreeMap::from([(KeyAction::OpenPromptSearch, text.to_string())]),
             ..UiSettings::default()
         };
-        let mut ui = TestUiBuilder::new().settings(settings).build();
+        let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::prompt_search).settings(settings).build();
 
         ui.key(ignored);
-        ui.assert_viewport_not_contains("Git Diff");
+        assert!(ui.app().composer().prompt_search().is_none(), "{text}");
         ui.key(opens);
-        ui.assert_viewport_contains("Git Diff");
-        ui.key(ignored);
-        ui.assert_viewport_contains("Git Diff");
-        ui.key(opens);
-        ui.assert_viewport_not_contains("Git Diff");
+        assert!(ui.app().composer().prompt_search().is_some(), "{text}");
+        ui.key(key(KeyCode::Enter));
+        assert!(ui.app().composer().prompt_search().is_none(), "{text}");
     }
 }
 

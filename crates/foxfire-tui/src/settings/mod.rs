@@ -1,10 +1,9 @@
 pub(crate) mod overlay;
 mod themes;
 
-use clankerdiff_ratatui::theme::ReviewTheme;
+use foxfire_review_ratatui::theme::ReviewTheme;
 use serde_json::json;
 use std::io;
-pub(crate) use themes::review_theme_choices;
 pub use themes::{ThemeFile, list_theme_files, load_theme_file};
 
 use foxfire_core::settings::SettingsFile;
@@ -23,7 +22,7 @@ pub struct UiSettings {
     pub content_padding: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_line: Option<StatusLineSettings>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(default, deserialize_with = "deserialize_keybindings", skip_serializing_if = "BTreeMap::is_empty")]
     pub keybindings: BTreeMap<KeyAction, String>,
 }
 
@@ -35,7 +34,6 @@ pub enum KeyAction {
     Submit,
     OpenCommandPicker,
     OpenFilePicker,
-    ToggleGitDiff,
     CycleReasoning,
     CycleMode,
     OpenPromptSearch,
@@ -79,6 +77,20 @@ impl ThemeSettings {
             Err(ThemeLoadError::InvalidFile(value.into()))
         }
     }
+}
+
+fn deserialize_keybindings<'de, T: Deserializer<'de>>(
+    deserializer: T,
+) -> Result<BTreeMap<KeyAction, String>, T::Error> {
+    let mut bindings = BTreeMap::<String, String>::deserialize(deserializer)?;
+    bindings.remove("toggleGitDiff");
+    bindings
+        .into_iter()
+        .map(|(name, binding)| {
+            let action = KeyAction::deserialize(de::value::StringDeserializer::<T::Error>::new(name))?;
+            Ok((action, binding))
+        })
+        .collect()
 }
 
 fn deserialize_theme_file<'de, T: Deserializer<'de>>(deserializer: T) -> Result<String, T::Error> {

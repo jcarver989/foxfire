@@ -1,11 +1,26 @@
-use clankerdiff_ratatui::theme::ReviewTheme;
-use foxfire_tui::settings::{ThemeSettings, UiSettings, list_theme_files, load_or_create_settings, save_settings};
+use foxfire_review_ratatui::theme::ReviewTheme;
+use foxfire_tui::settings::{
+    KeyAction, ThemeSettings, UiSettings, list_theme_files, load_or_create_settings, save_settings,
+};
 use foxfire_tui::theme::Theme;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::Command;
 use std::{env, fs, io};
 use tempfile::tempdir;
+
+#[test]
+fn retired_git_binding_does_not_discard_active_settings() -> serde_json::Result<()> {
+    let settings: UiSettings = serde_json::from_value(json!({
+        "contentPadding": 4,
+        "keybindings": { "toggleGitDiff": "ctrl+d", "openPromptSearch": "ctrl+s" }
+    }))?;
+    assert_eq!(settings.content_padding, Some(4));
+    assert_eq!(settings.keybindings.len(), 1);
+    assert_eq!(settings.keybindings[&KeyAction::OpenPromptSearch], "ctrl+s");
+    assert!(serde_json::from_value::<UiSettings>(json!({"keybindings": {"typo": "ctrl+s"}})).is_err());
+    Ok(())
+}
 
 #[test]
 fn missing_settings_are_created_with_defaults() -> io::Result<()> {
