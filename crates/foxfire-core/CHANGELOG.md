@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - *(core)* share the rules for mentions and suspicious links
 - *(core)* support concurrent questions in live agent sessions
 
+### Fixed
+
+- Remove the unused `foxfire-remote` development dependency so `foxfire-core` can be published independently.
+
 ### Other
 
 - remove review migration comments and preserve relay CLI help
