@@ -102,7 +102,7 @@ impl ArtifactReviewScreen {
         if self.confirming_approval {
             let frame = ModalFrame::new(
                 "Approve and continue",
-                Some("Enter: approve · Esc: return to review".into()),
+                "Enter: approve · Esc: return to review".into(),
                 Constraint::Length(60),
                 Constraint::Length(9),
                 cx.theme,

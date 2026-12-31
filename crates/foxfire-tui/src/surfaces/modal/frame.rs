@@ -16,7 +16,7 @@ pub(crate) const MODAL_VERTICAL_CHROME: u16 = 2 + 2 * HEADER_FOOTER_VERTICAL_PAD
 pub(crate) struct ModalFrame<'a> {
     title: &'a str,
     title_right: Option<&'a str>,
-    footer: Option<Line<'a>>,
+    footer: Line<'a>,
     width: Constraint,
     height: Constraint,
     theme: &'a Theme,
@@ -25,7 +25,7 @@ pub(crate) struct ModalFrame<'a> {
 impl<'a> ModalFrame<'a> {
     pub(crate) fn new(
         title: &'a str,
-        footer: Option<Line<'a>>,
+        footer: Line<'a>,
         width: Constraint,
         height: Constraint,
         theme: &'a Theme,
@@ -64,12 +64,10 @@ impl<'a> ModalFrame<'a> {
             );
         }
 
-        if let Some(mut footer) = self.footer.clone() {
-            footer.spans.insert(0, Span::raw(horizontal_padding.clone()));
-            footer.spans.push(Span::raw(horizontal_padding));
-            block = block.title_bottom(footer);
-        }
-        block
+        let mut footer = self.footer.clone();
+        footer.spans.insert(0, Span::raw(horizontal_padding.clone()));
+        footer.spans.push(Span::raw(horizontal_padding));
+        block.title_bottom(footer)
     }
 }
 

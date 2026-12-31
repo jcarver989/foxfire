@@ -1,5 +1,5 @@
 use crate::renderer::DrawContext;
-use crate::surfaces::input::UiOutput;
+use crate::surfaces::input::{UiOutput, one};
 use crate::theme::Theme;
 use crate::view::edit_buffer::{EditBuffer, apply_edit_key};
 use crate::view::filterable_list::FilterableList;
@@ -7,7 +7,7 @@ use crate::view::selection::Nav;
 use crate::view::widgets::visible_window;
 use crate::view::wrap::as_u16;
 use clankerdiff_ui_core::PickerOption;
-use crossterm::event::{Event, KeyCode, KeyEvent};
+use crossterm::event::{Event, KeyCode};
 use foxfire_core::aether::{WorkspaceEntry, WorkspaceMoveTarget};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -51,36 +51,6 @@ impl WorkspacePicker {
         }
     }
 
-    fn on_naming_key(&mut self, key: KeyEvent) -> Vec<UiOutput> {
-        let Mode::NamingNew { name } = &mut self.mode else {
-            return Vec::new();
-        };
-        match key.code {
-            KeyCode::Esc => {
-                self.mode = Mode::List;
-                Vec::new()
-            }
-            KeyCode::Enter => {
-                let trimmed = name.text().trim().to_string();
-                if trimmed.is_empty() {
-                    return Vec::new();
-                }
-                vec![UiOutput::MoveWorkspace(WorkspaceMoveTarget::New { name: trimmed })]
-            }
-            _ => {
-                apply_edit_key(name, key);
-                Vec::new()
-            }
-        }
-    }
-
-    fn render_list(&mut self, area: Rect, buf: &mut Buffer, theme: &Theme) {
-        self.rows.render_pane("Workspaces", "  (no matching workspaces)", area, buf, theme, |row| match row {
-            WorkspaceRow::Existing(entry) => Line::styled(format!("  {}", entry.path.display()), theme.text_secondary),
-            WorkspaceRow::CreateNew => Line::styled(format!("  {CREATE_NEW_LABEL}"), theme.info),
-        });
-    }
-
     fn render_name_input(
         parent_dir: Option<&Path>,
         name: &EditBuffer,
@@ -105,12 +75,23 @@ impl WorkspacePicker {
     }
 
     pub(crate) fn on_ui_event(&mut self, event: &Event) -> Vec<UiOutput> {
-        if matches!(self.mode, Mode::NamingNew { .. }) {
-            return match event {
-                Event::Key(key) => self.on_naming_key(*key),
-                Event::Paste(text) => self.on_paste(text),
-                _ => Vec::new(),
-            };
+        if let Mode::NamingNew { name } = &mut self.mode {
+            match event {
+                Event::Key(key) => match key.code {
+                    KeyCode::Esc => self.mode = Mode::List,
+                    KeyCode::Enter => {
+                        let name = name.text().trim().to_string();
+                        let target = (!name.is_empty()).then_some(WorkspaceMoveTarget::New { name });
+                        return one(target.map(UiOutput::MoveWorkspace));
+                    }
+                    _ => {
+                        apply_edit_key(name, *key);
+                    }
+                },
+                Event::Paste(text) => name.insert_paste(text),
+                _ => {}
+            }
+            return Vec::new();
         }
         if let Event::Key(key) = event
             && key.code == KeyCode::Tab
@@ -122,13 +103,6 @@ impl WorkspacePicker {
             Nav::Activate | Nav::Clicked => self.activate(),
             Nav::Moved | Nav::Unhandled => Vec::new(),
         }
-    }
-
-    fn on_paste(&mut self, text: &str) -> Vec<UiOutput> {
-        if let Mode::NamingNew { name } = &mut self.mode {
-            name.insert_paste(text);
-        }
-        Vec::new()
     }
 
     /// Acts on the focused row: existing workspaces move immediately, while
@@ -152,7 +126,13 @@ impl WorkspacePicker {
                 Some(Self::render_name_input(self.parent_dir.as_deref(), name, area, buf, cx.theme))
             }
             Mode::List => {
-                self.render_list(area, buf, cx.theme);
+                let theme = cx.theme;
+                self.rows.render_pane("Workspaces", "  (no matching workspaces)", area, buf, theme, |row| match row {
+                    WorkspaceRow::Existing(entry) => {
+                        Line::styled(format!("  {}", entry.path.display()), theme.text_secondary)
+                    }
+                    WorkspaceRow::CreateNew => Line::styled(format!("  {CREATE_NEW_LABEL}"), theme.info),
+                });
                 None
             }
         }

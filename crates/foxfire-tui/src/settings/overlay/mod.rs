@@ -196,13 +196,8 @@ impl SettingsOverlay {
             None => self.footer_hints(),
         };
         let footer = key_hints(&hints, theme);
-        let frame = ModalFrame::new(
-            "Configuration",
-            Some(footer),
-            Constraint::Percentage(80),
-            Constraint::Percentage(80),
-            theme,
-        );
+        let frame =
+            ModalFrame::new("Configuration", footer, Constraint::Percentage(80), Constraint::Percentage(80), theme);
         let inner = frame.inner(area);
         (&frame).render(area, buf);
 

@@ -78,7 +78,7 @@ impl App {
             Route::ArtifactReview(screen) => screen.on_ui_event(event),
             Route::Conversation => {
                 return match event {
-                    Event::Key(key) => self.dispatch_key(*key),
+                    Event::Key(key) => self.on_composer_key(*key),
                     Event::Paste(text) => self.on_composer_paste(text),
                     _ => self.composer.on_overlay_mouse(event, self.core.prompt_search()),
                 };
@@ -96,17 +96,6 @@ impl App {
         }
     }
 
-    /// Routes a keystroke the conversation owns. Routes and overlays are handled by
-    /// [`Self::on_ui_event`] before this is reached.
-    fn dispatch_key(&mut self, key: KeyEvent) {
-        if let Some(outcome) = self.composer.on_prompt_search_key(key, self.core.prompt_search()) {
-            self.apply_composer_outcome(outcome);
-            return;
-        }
-
-        self.on_composer_key(key);
-    }
-
     /// Acts on the little the composer's overlays cannot do for themselves.
     fn apply_composer_outcome(&mut self, outcome: ComposerOutcome) {
         match outcome {
@@ -116,7 +105,13 @@ impl App {
         }
     }
 
+    /// Routes a keystroke the conversation owns. Routes and overlays are handled by
+    /// [`Self::on_ui_event`] before this is reached.
     fn on_composer_key(&mut self, key: KeyEvent) {
+        if let Some(outcome) = self.composer.on_prompt_search_key(key, self.core.prompt_search()) {
+            self.apply_composer_outcome(outcome);
+            return;
+        }
         if self.ui.keybindings.matches(KeyAction::OpenPromptSearch, key)
             && self.core.session().capabilities().prompt_search
             && self.composer.completion().is_none()

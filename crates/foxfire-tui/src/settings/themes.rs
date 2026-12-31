@@ -1,5 +1,5 @@
-use crate::settings::foxfire_home;
 use clankerdiff_ratatui::theme::{ReviewTheme, ThemeChoice};
+use foxfire_core::path::app_home;
 use std::fs;
 use tracing::warn;
 
@@ -58,7 +58,8 @@ pub fn list_theme_files() -> Vec<ThemeFile> {
 }
 
 pub fn load_theme_file(file: &str) -> Result<Theme, ThemeLoadError> {
-    let path = resolve_theme_file_path_from_name(file)?;
+    validate_file_name(file)?;
+    let path = themes_dir_path().ok_or_else(|| ThemeLoadError::InvalidFile(file.into()))?.join(file);
     if !fs::symlink_metadata(&path)?.file_type().is_file() {
         return Err(ThemeLoadError::InvalidFile(file.into()));
     }
@@ -78,11 +79,6 @@ pub(super) fn validate_file_name(file: &str) -> Result<(), ThemeLoadError> {
     Ok(())
 }
 
-fn resolve_theme_file_path_from_name(file: &str) -> Result<PathBuf, ThemeLoadError> {
-    validate_file_name(file)?;
-    themes_dir_path().map(|directory| directory.join(file)).ok_or_else(|| ThemeLoadError::InvalidFile(file.into()))
-}
-
 fn themes_dir_path() -> Option<PathBuf> {
-    foxfire_home().map(|home| home.join("themes"))
+    app_home("FOXFIRE_HOME", ".foxfire").map(|home| home.join("themes"))
 }

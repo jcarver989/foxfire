@@ -5,8 +5,7 @@ use crate::conversation::progress_indicator::{ProgressIndicator, ProgressPhase};
 use crate::conversation::status_line::{ContextUsageDisplay, StatusLineModel};
 use crate::error::AppError;
 use crate::settings::{
-    ResolvedStatusLineSettings, ThemeSettings, UiSettings, resolve_content_padding, resolve_status_line_settings,
-    review_theme_choices,
+    ResolvedStatusLineSettings, ThemeSettings, UiSettings, resolve_content_padding, review_theme_choices,
 };
 use crate::surfaces::composer::Composer;
 use crate::surfaces::modal::ElicitationModal;
@@ -51,11 +50,6 @@ pub struct App {
     commands: VecDeque<Command>,
 }
 
-pub struct AppConfig {
-    pub session: SessionViewConfig,
-    pub settings: UiSettings,
-}
-
 pub enum Message {
     Terminal(Event),
     Session(Box<ViewInput>),
@@ -73,23 +67,27 @@ pub enum ExitState {
 }
 
 impl App {
-    pub(crate) fn with_initial_inputs(config: AppConfig, inputs: impl IntoIterator<Item = ViewInput>) -> Self {
-        let (theme, theme_error) = match Theme::load_selection(&config.settings.theme) {
+    pub(crate) fn with_initial_inputs(
+        session: SessionViewConfig,
+        settings: UiSettings,
+        inputs: impl IntoIterator<Item = ViewInput>,
+    ) -> Self {
+        let (theme, theme_error) = match Theme::load_selection(&settings.theme) {
             Ok(theme) => (theme, None),
             Err(error) => (Theme::default(), Some(error)),
         };
         let ui = UiConfig {
-            content_padding: resolve_content_padding(&config.settings),
-            status_line: resolve_status_line_settings(&config.settings),
-            keybindings: Keybindings::from_settings(&config.settings),
+            content_padding: resolve_content_padding(&settings),
+            status_line: settings.status_line.clone().unwrap_or_default().resolve(),
+            keybindings: Keybindings::from_settings(&settings),
             theme,
             theme_generation: Generation::default(),
-            settings: config.settings,
+            settings,
             theme_in_flight: false,
             queued_theme: None,
         };
         let mut app = Self {
-            core: SessionView::new(config.session),
+            core: SessionView::new(session),
             plan_tracker: PlanTracker::default(),
             ui,
             route: Route::Conversation,

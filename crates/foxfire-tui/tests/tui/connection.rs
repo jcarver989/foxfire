@@ -54,7 +54,7 @@ fn terminal_sign_in_uses_the_selected_method_and_only_retries_on_acceptance() ->
                 agent.serve()
             };
             let mut output = Vec::new();
-            let result = open_session(start, PathBuf::from("."), input.as_bytes(), &mut output).await;
+            let result = open_session(|| Ok(start()), PathBuf::from("."), input.as_bytes(), &mut output).await;
             let menu = String::from_utf8_lossy(&output);
             assert!(menu.contains("1. Log in with Google") && menu.contains("2. Gemini API key"), "{menu}");
             if accepts {

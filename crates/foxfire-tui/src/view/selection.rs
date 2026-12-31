@@ -21,7 +21,7 @@ pub struct SelectionState {
 impl SelectionState {
     pub fn new(len: usize) -> Self {
         let mut state = Self::default();
-        state.select_first(len);
+        state.select(Some(0), len);
         state
     }
 
@@ -44,20 +44,8 @@ impl SelectionState {
     }
 
     pub fn select(&mut self, selected: Option<usize>, len: usize) {
-        self.selected = selected.filter(|index| *index < len);
-        self.clamp(len);
-        if selected.is_none() {
-            self.selected = None;
-        }
-    }
-
-    pub fn select_first(&mut self, len: usize) {
-        self.selected = (len > 0).then_some(0);
-        self.clamp(len);
-    }
-
-    pub fn select_row(&mut self, visible_row: usize, len: usize) {
-        self.select(self.offset().checked_add(visible_row), len);
+        self.selected = selected.filter(|_| len > 0).map(|index| index.min(len - 1));
+        self.offset = self.offset.min(len.saturating_sub(1));
     }
 
     /// Records where the rows were drawn, so clicks can be mapped back to an
@@ -78,7 +66,7 @@ impl SelectionState {
             return false;
         }
         let previous = self.selected;
-        self.select_row(usize::from(row - rows_area.y), len);
+        self.select(Some(self.offset + usize::from(row - rows_area.y)), len);
         let hit = self.selected.is_some_and(selectable);
         if !hit {
             self.select(previous, len);
@@ -134,18 +122,6 @@ impl SelectionState {
         };
         self.step(len, direction, selectable);
         Nav::Moved
-    }
-
-    pub fn clamp(&mut self, len: usize) {
-        if len == 0 {
-            self.selected = None;
-            self.offset = 0;
-        } else if self.selected().is_none_or(|selected| selected >= len) {
-            self.selected = Some(len - 1);
-        }
-        if self.offset >= len {
-            self.offset = len.saturating_sub(1);
-        }
     }
 }
 

@@ -7,11 +7,9 @@ use std::io;
 pub(crate) use themes::review_theme_choices;
 pub use themes::{ThemeFile, list_theme_files, load_theme_file};
 
-use foxfire_core::path::app_home;
 use foxfire_core::settings::SettingsFile;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use tracing::warn;
 
 use crate::theme::ThemeLoadError;
@@ -167,7 +165,7 @@ impl UiSettings {
 impl StatusLineSettings {
     pub fn resolve(self) -> ResolvedStatusLineSettings {
         ResolvedStatusLineSettings {
-            separator: self.separator.unwrap_or_else(default_separator),
+            separator: self.separator.unwrap_or_else(|| " · ".to_string()),
             left: self.left.unwrap_or_else(default_left_segments),
             right: self.right.unwrap_or_else(default_right_segments),
         }
@@ -192,10 +190,6 @@ fn deserialize_segments<'de, T: Deserializer<'de>>(
     segments.map(|segments| segments.into_iter().map(parse).collect()).transpose()
 }
 
-fn default_separator() -> String {
-    " · ".to_string()
-}
-
 fn default_left_segments() -> Vec<StatusLineSegmentConfig> {
     vec![StatusLineSegmentConfig::Cwd { max_width: None }, StatusLineSegmentConfig::GitRef]
 }
@@ -209,10 +203,6 @@ fn default_right_segments() -> Vec<StatusLineSegmentConfig> {
         StatusLineSegmentConfig::Context,
         StatusLineSegmentConfig::ServerHealth,
     ]
-}
-
-pub fn resolve_status_line_settings(settings: &UiSettings) -> ResolvedStatusLineSettings {
-    settings.status_line.clone().unwrap_or_default().resolve()
 }
 
 pub fn resolve_content_padding(settings: &UiSettings) -> usize {
@@ -235,10 +225,6 @@ pub fn save_settings(settings: &UiSettings) -> io::Result<()> {
     let file = SettingsFile::user()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Unable to resolve Foxfire settings path"))?;
     file.write(TUI_SECTION, settings).map_err(io::Error::other)
-}
-
-fn foxfire_home() -> Option<PathBuf> {
-    app_home("FOXFIRE_HOME", ".foxfire")
 }
 
 fn load_or_create(file: &SettingsFile) -> UiSettings {

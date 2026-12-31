@@ -163,9 +163,8 @@ impl ElicitationModal {
             ModalKind::Url(url) => ("Authorization", &url.server_name),
         };
         let footer = key_hints(&self.key_hints(), cx.theme);
-        let frame =
-            ModalFrame::new(title, Some(footer), Constraint::Length(width), Constraint::Length(height), cx.theme)
-                .title_right(server_name);
+        let frame = ModalFrame::new(title, footer, Constraint::Length(width), Constraint::Length(height), cx.theme)
+            .title_right(server_name);
         let inner = frame.inner(area);
         (&frame).render(area, buf);
         self.draw(page, inner, buf)

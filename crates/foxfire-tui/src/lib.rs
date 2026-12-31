@@ -23,7 +23,7 @@ use foxfire_core::session_core::SessionViewConfig;
 use foxfire_core::session_model::agent_sign_in_methods;
 use std::io;
 
-use app::{App, AppConfig};
+use app::App;
 use error::AppError;
 use renderer::Renderer;
 use settings::UiSettings;
@@ -45,7 +45,7 @@ pub async fn run_tui(agent_command: &str, settings: UiSettings, log_dir: Option<
     let agent = AcpAgent::from_str(agent_command).map_err(AppError::InvalidAgentCommand)?;
     let working_dir = current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let (app, runtime) = open_local_session(|| AcpAgent::new(agent.config().clone()), working_dir, settings).await?;
-    Box::pin(runtime::run(app, Renderer::new(), runtime)).await
+    Box::pin(runtime::run(app, Renderer::default(), runtime)).await
 }
 
 async fn open_local_session<T: ConnectTo<Client> + 'static>(
@@ -53,7 +53,7 @@ async fn open_local_session<T: ConnectTo<Client> + 'static>(
     working_dir: PathBuf,
     settings: UiSettings,
 ) -> Result<(App, BlockSession), AppError> {
-    let session = open_with_launcher(
+    let session = open_session(
         || ArtifactHost::temporary(start()).map_err(AppError::from),
         working_dir,
         stdin().lock(),
@@ -65,21 +65,12 @@ async fn open_local_session<T: ConnectTo<Client> + 'static>(
 }
 
 fn attached_app(session: SessionViewConfig, runtime: &mut BlockSession, settings: UiSettings) -> App {
-    App::with_initial_inputs(AppConfig { session, settings }, from_fn(|| runtime.try_next()))
+    App::with_initial_inputs(session, settings, from_fn(|| runtime.try_next()))
 }
 
 /// Opens a new session on an agent that `start` launches. When the agent needs its user to sign in first, asks on
 /// `output` which of its methods to sign in with, then launches it again to sign in and open the session.
 pub async fn open_session<T: ConnectTo<Client> + 'static>(
-    start: impl Fn() -> T,
-    working_dir: PathBuf,
-    input: impl BufRead,
-    output: impl Write,
-) -> Result<Session, AppError> {
-    open_with_launcher(|| Ok(start()), working_dir, input, output).await
-}
-
-async fn open_with_launcher<T: ConnectTo<Client> + 'static>(
     start: impl Fn() -> Result<T, AppError>,
     working_dir: PathBuf,
     input: impl BufRead,
@@ -105,7 +96,7 @@ pub async fn run_remote_tui(
 ) -> Result<(), AppError> {
     setup_logging(log_dir);
     let app = attached_app(session, &mut runtime, settings);
-    Box::pin(runtime::run(app, Renderer::new(), runtime)).await
+    Box::pin(runtime::run(app, Renderer::default(), runtime)).await
 }
 
 pub fn client_info() -> Implementation {

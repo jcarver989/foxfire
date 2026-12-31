@@ -1,15 +1,13 @@
 use crate::theme::Theme;
 use crate::view::selection::{SelectionState, scroll_into_view};
 use crate::view::widgets::{MODAL_HORIZONTAL_PADDING, render_vertical_scrollbar, rows_and_track};
-use crate::view::wrap::{as_u16, fit_line};
+use crate::view::wrap::fit_line;
 use clankerdiff_ratatui::theme::SelectionState as ThemeSelectionState;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, StatefulWidget, Widget};
-use std::mem;
-use unicode_width::UnicodeWidthStr;
 
 /// Rows drawn against a [`SelectionState`], with the chrome every list pane in
 /// the UI puts around one: an optional border, an optional scrollbar, and a
@@ -19,7 +17,7 @@ use unicode_width::UnicodeWidthStr;
 /// tree cost a screenful of work per frame rather than one row per entry.
 ///
 /// Rows are fitted to the columns actually left over here, so callers building
-/// them never work out how much the border, highlight symbol, and scrollbar
+/// them never work out how much the border and scrollbar
 /// take. Rendering records where the rows landed, so a later click can be
 /// hit-tested against the same area they were drawn into.
 pub struct ListView<'a> {
@@ -29,19 +27,10 @@ pub struct ListView<'a> {
     block: Option<Block<'static>>,
     scrollbar: bool,
     highlight: Option<Style>,
-    highlight_symbol: Option<&'static str>,
     highlight_horizontal_padding: u16,
 }
 
 impl<'a> ListView<'a> {
-    /// Rows already in hand, for the lists short enough that building them all
-    /// costs nothing.
-    pub fn new(rows: Vec<Line<'static>>, theme: &'a Theme) -> Self {
-        let len = rows.len();
-        let mut rows = rows;
-        Self::lazy(len, move |index| mem::take(&mut rows[index]), theme)
-    }
-
     /// `len` rows, each built by `row` only if it is drawn.
     pub fn lazy(len: usize, row: impl FnMut(usize) -> Line<'static> + 'a, theme: &'a Theme) -> Self {
         Self {
@@ -51,7 +40,6 @@ impl<'a> ListView<'a> {
             block: None,
             scrollbar: false,
             highlight: None,
-            highlight_symbol: None,
             highlight_horizontal_padding: 0,
         }
     }
@@ -91,27 +79,13 @@ impl<'a> ListView<'a> {
         self.highlight = Some(style.into());
         self
     }
-
-    pub fn highlight_symbol(mut self, symbol: &'static str) -> Self {
-        self.highlight_symbol = Some(symbol);
-        self
-    }
 }
 
 impl StatefulWidget for ListView<'_> {
     type State = SelectionState;
 
     fn render(self, area: Rect, buf: &mut Buffer, selection: &mut Self::State) {
-        let Self {
-            mut rows,
-            theme,
-            empty_message,
-            block,
-            scrollbar,
-            highlight,
-            highlight_symbol,
-            highlight_horizontal_padding,
-        } = self;
+        let Self { mut rows, theme, empty_message, block, scrollbar, highlight, highlight_horizontal_padding } = self;
         let inner = block.as_ref().map_or(area, |block| block.inner(area));
         if let Some(block) = block {
             block.render(area, buf);
@@ -136,13 +110,11 @@ impl StatefulWidget for ListView<'_> {
         // the window this frame settled on has to be written back.
         selection.set_offset(offset);
 
-        let symbol_width = as_u16(highlight_symbol.map_or(0, str::width));
-        let content_width = usize::from(rows_area.width.saturating_sub(symbol_width));
+        let content_width = usize::from(rows_area.width);
         let highlight = highlight.unwrap_or_else(|| theme.selection_style(ThemeSelectionState::Selected));
 
         for (index, whole) in (offset..rows.len.min(offset + height)).zip(rows_area.rows()) {
-            let content = Rect { x: whole.x + symbol_width, width: whole.width.saturating_sub(symbol_width), ..whole };
-            fit_line(rows.build(index), content_width, Style::default()).render(content, buf);
+            fit_line(rows.build(index), content_width, Style::default()).render(whole, buf);
             if selected == Some(index) {
                 // Painted over the row rather than patched into its spans, so a
                 // highlight always wins against whatever colours the row uses.
@@ -155,9 +127,6 @@ impl StatefulWidget for ListView<'_> {
                     ..whole
                 };
                 buf.set_style(highlight_area, highlight);
-                if let Some(symbol) = highlight_symbol {
-                    Line::raw(symbol).render(Rect { width: symbol_width, ..whole }, buf);
-                }
             }
         }
 

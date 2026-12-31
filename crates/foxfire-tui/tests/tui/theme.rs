@@ -5,16 +5,6 @@ use foxfire_tui::view::{list_view::ListView, selection::SelectionState};
 use ratatui::{layout::Rect, text::Line, widgets::StatefulWidget};
 
 #[test]
-fn sage_retains_semantic_status_and_text_roles() -> Result<(), ThemeError> {
-    let theme = Theme::from_review(ReviewTheme::sage()?);
-    assert_eq!(theme.info, Color::Rgb(130, 177, 204));
-    assert_eq!(theme.warning, Color::Rgb(216, 181, 106));
-    assert_eq!(theme.muted, Color::Rgb(92, 112, 104));
-    assert_ne!(theme.text_secondary, theme.muted);
-    Ok(())
-}
-
-#[test]
 fn every_builtin_maps_semantic_roles_directly() -> Result<(), ThemeError> {
     for descriptor in ReviewTheme::catalog() {
         let review = ReviewTheme::builtin(&descriptor.id)?;
@@ -44,8 +34,8 @@ fn lists_use_shared_selection_instead_of_ordinary_surfaces() -> Result<(), Theme
             let area = Rect::new(0, 0, 30, 2);
             let mut buffer = Buffer::empty(area);
             buffer.set_style(area, theme.surface_style());
-            let rows = vec![Line::styled("selected", theme.info), Line::styled("ordinary", theme.warning)];
-            let list = ListView::new(rows, &theme);
+            let rows = [Line::styled("selected", theme.info), Line::styled("ordinary", theme.warning)];
+            let list = ListView::lazy(rows.len(), |index| rows[index].clone(), &theme);
             let list = if focused { list.pane("empty") } else { list };
             list.render(area, &mut buffer, &mut SelectionState::new(2));
             let selected = native.selection_style(if focused {

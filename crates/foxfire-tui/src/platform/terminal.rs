@@ -135,29 +135,22 @@ impl TerminalSession {
             }
         }
     }
-
-    fn undo_modes(&mut self) {
-        if self.mouse_capture {
-            let _ = execute!(io::stdout(), DisableMouseCapture);
-            self.mouse_capture = false;
-        }
-        if self.bracketed_paste {
-            let _ = execute!(io::stdout(), DisableBracketedPaste);
-            self.bracketed_paste = false;
-        }
-        let _ = execute!(io::stdout(), DisableFocusChange);
-        if self.keyboard_enhancement {
-            let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
-            self.keyboard_enhancement = false;
-        }
-    }
 }
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
         // Reverse order: the UI's escapes are torn down while raw mode is still
         // on, then ratatui (raw mode off) is restored.
-        self.undo_modes();
+        if self.mouse_capture {
+            let _ = execute!(io::stdout(), DisableMouseCapture);
+        }
+        if self.bracketed_paste {
+            let _ = execute!(io::stdout(), DisableBracketedPaste);
+        }
+        let _ = execute!(io::stdout(), DisableFocusChange);
+        if self.keyboard_enhancement {
+            let _ = execute!(io::stdout(), PopKeyboardEnhancementFlags);
+        }
         // On a panic, ratatui's global panic hook already restored before
         // unwinding reached this `Drop`; skip our own restore so ratatui is
         // restored exactly once instead of twice.

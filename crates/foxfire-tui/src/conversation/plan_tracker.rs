@@ -48,10 +48,11 @@ impl PlanTracker {
         self.plan = Some((plan_id, entries));
     }
 
-    /// Entries to draw at `now`, ordered in-progress, then pending, then the
+    /// Entries to draw as of the last tick, ordered in-progress, then pending, then the
     /// completed ones still inside their grace period.
-    pub(crate) fn visible_entries(&self, now: Instant) -> Vec<acp::PlanEntry> {
-        let mut visible: Vec<_> = self.entries().iter().filter(|entry| self.is_visible(entry, now)).cloned().collect();
+    pub(crate) fn current_entries(&self) -> Vec<acp::PlanEntry> {
+        let mut visible: Vec<_> =
+            self.entries().iter().filter(|entry| self.is_visible(entry, self.last_tick)).cloned().collect();
         visible.sort_by_key(|entry| match entry.status {
             acp::PlanEntryStatus::InProgress => 0,
             acp::PlanEntryStatus::Pending => 1,
@@ -59,11 +60,6 @@ impl PlanTracker {
             _ => 3,
         });
         visible
-    }
-
-    /// Entries to draw as of the last tick.
-    pub(crate) fn current_entries(&self) -> Vec<acp::PlanEntry> {
-        self.visible_entries(self.last_tick)
     }
 
     /// Whether a completed entry is still counting down, which is what keeps the

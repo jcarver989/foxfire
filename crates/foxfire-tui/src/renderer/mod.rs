@@ -47,6 +47,7 @@ pub struct DrawContext<'a> {
     pub theme_generation: Generation,
 }
 
+#[derive(Default)]
 pub struct Renderer {
     theme: Theme,
     theme_generation: Option<Generation>,
@@ -56,24 +57,7 @@ pub struct Renderer {
     stats: RenderStats,
 }
 
-impl Default for Renderer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Renderer {
-    pub fn new() -> Self {
-        Self {
-            theme: Theme::default(),
-            theme_generation: None,
-            render_cache: RenderCache::default(),
-            native_history: NativeHistoryCursor::default(),
-            stream_cache: HashMap::new(),
-            stats: RenderStats::default(),
-        }
-    }
-
     pub fn take_stats(&mut self) -> RenderStats {
         mem::take(&mut self.stats)
     }

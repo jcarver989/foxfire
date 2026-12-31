@@ -1,4 +1,5 @@
 use foxfire_tui::view::selection::{Direction, SelectionState, scroll_into_view};
+use ratatui::layout::Rect;
 
 #[test]
 fn scroll_into_view_moves_the_least_it_can() {
@@ -40,9 +41,10 @@ fn step_wraps_skips_unselectable_rows_and_stops_at_the_ends_when_clamped() {
 fn a_visible_row_counts_from_the_offset_and_an_emptied_list_selects_nothing() {
     let mut state = SelectionState::new(10);
     state.set_offset(4);
-    state.select_row(2, 10);
+    state.set_rows_area(Rect::new(0, 0, 1, 5));
+    assert!(state.select_at(2, 10, |_| true));
     assert_eq!(state.selected(), Some(6));
 
-    state.clamp(0);
+    state.select(state.selected(), 0);
     assert_eq!(state.selected(), None);
 }

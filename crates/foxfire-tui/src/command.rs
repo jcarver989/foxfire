@@ -52,9 +52,3 @@ impl From<HostCommand> for Command {
         Self::Host(command)
     }
 }
-
-impl From<JoinError> for HostCommandResult {
-    fn from(error: JoinError) -> Self {
-        Self::TaskFailed(error)
-    }
-}

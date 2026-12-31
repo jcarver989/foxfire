@@ -418,7 +418,7 @@ impl Question {
             Control::Choice { options, cursor, checked }
         };
         let control = match &field.default_input {
-            FieldInput::Text(text) => Control::Text(text.clone().into()),
+            FieldInput::Text(text) => Control::Text(EditBuffer::new(text.clone())),
             FieldInput::Boolean(yes) => choice(usize::from(!yes), None),
             FieldInput::Single(chosen) => choice(*chosen, None),
             FieldInput::Multi(checked) => choice(0, Some(checked.clone())),

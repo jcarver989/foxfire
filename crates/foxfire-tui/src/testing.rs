@@ -780,7 +780,7 @@ impl TestUiBuilder {
         let host = FakeTuiHost { themes: self.themes, held_urls, ..FakeTuiHost::default() };
         let mut ui = TestUi {
             app,
-            renderer: Renderer::new(),
+            renderer: Renderer::default(),
             terminal: test_terminal(backend),
             world: World {
                 tokio,

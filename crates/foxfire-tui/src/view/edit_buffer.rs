@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::mem;
-use std::ops::{Deref, Range};
+use std::ops::Range;
 
 /// A text buffer addressed by byte cursor, shared by every text input in the UI
 /// (composer, commit message, review drafts, form fields).
@@ -62,35 +62,22 @@ impl EditBuffer {
         }
     }
 
-    pub(crate) fn backspace(&mut self) -> bool {
-        let Some(previous) = self.previous_boundary() else {
-            return false;
-        };
-        self.text.replace_range(previous..self.cursor, "");
-        self.cursor = previous;
-        true
+    pub(crate) fn backspace(&mut self) {
+        let end = self.cursor;
+        self.move_left();
+        self.text.replace_range(self.cursor..end, "");
     }
 
-    pub(crate) fn delete(&mut self) -> bool {
-        let Some(next) = self.next_boundary() else {
-            return false;
-        };
-        self.text.replace_range(self.cursor..next, "");
-        true
+    pub(crate) fn delete(&mut self) {
+        self.text.replace_range(self.cursor..self.next_boundary(), "");
     }
 
-    pub(crate) fn move_left(&mut self) -> bool {
-        self.previous_boundary().is_some_and(|previous| {
-            self.cursor = previous;
-            true
-        })
+    pub(crate) fn move_left(&mut self) {
+        self.cursor -= self.text[..self.cursor].chars().next_back().map_or(0, char::len_utf8);
     }
 
-    pub(crate) fn move_right(&mut self) -> bool {
-        self.next_boundary().is_some_and(|next| {
-            self.cursor = next;
-            true
-        })
+    pub(crate) fn move_right(&mut self) {
+        self.cursor = self.next_boundary();
     }
 
     pub(crate) fn move_line_start(&mut self) {
@@ -121,12 +108,8 @@ impl EditBuffer {
         self.text[self.cursor..].find('\n').map_or(self.text.len(), |index| self.cursor + index)
     }
 
-    fn previous_boundary(&self) -> Option<usize> {
-        self.text[..self.cursor].chars().next_back().map(|character| self.cursor - character.len_utf8())
-    }
-
-    fn next_boundary(&self) -> Option<usize> {
-        self.text[self.cursor..].chars().next().map(|character| self.cursor + character.len_utf8())
+    fn next_boundary(&self) -> usize {
+        self.cursor + self.text[self.cursor..].chars().next().map_or(0, char::len_utf8)
     }
 }
 
@@ -150,50 +133,14 @@ pub(crate) fn apply_edit_key(buffer: &mut EditBuffer, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Char('a') if key.modifiers.contains(KeyModifiers::CONTROL) => buffer.move_line_start(),
         KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => buffer.move_line_end(),
-        KeyCode::Char(character) if !is_composed_char(key) => {
-            buffer.insert_char(character);
-        }
-        KeyCode::Backspace => {
-            buffer.backspace();
-        }
-        KeyCode::Delete => {
-            buffer.delete();
-        }
-        KeyCode::Left => {
-            buffer.move_left();
-        }
-        KeyCode::Right => {
-            buffer.move_right();
-        }
+        KeyCode::Char(character) if !is_composed_char(key) => buffer.insert_char(character),
+        KeyCode::Backspace => buffer.backspace(),
+        KeyCode::Delete => buffer.delete(),
+        KeyCode::Left => buffer.move_left(),
+        KeyCode::Right => buffer.move_right(),
         KeyCode::Home => buffer.move_line_start(),
         KeyCode::End => buffer.move_line_end(),
         _ => return false,
     }
     true
-}
-
-impl From<String> for EditBuffer {
-    fn from(text: String) -> Self {
-        Self::new(text)
-    }
-}
-
-impl From<&str> for EditBuffer {
-    fn from(text: &str) -> Self {
-        Self::new(text)
-    }
-}
-
-impl Deref for EditBuffer {
-    type Target = str;
-
-    fn deref(&self) -> &Self::Target {
-        self.text()
-    }
-}
-
-impl PartialEq<str> for EditBuffer {
-    fn eq(&self, other: &str) -> bool {
-        self.text() == other
-    }
 }

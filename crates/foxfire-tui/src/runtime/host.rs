@@ -62,7 +62,7 @@ impl TuiHost {
                 }
                 Some(Ok((_, result))) => return result,
                 Some(Err(error)) if error.is_cancelled() => {}
-                Some(Err(error)) => return HostCommandResult::from(error),
+                Some(Err(error)) => return HostCommandResult::TaskFailed(error),
                 None => return pending().await,
             }
         }
