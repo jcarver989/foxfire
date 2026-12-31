@@ -162,27 +162,27 @@ fn an_agent_needs_exactly_one_transport() {
 }
 
 #[test]
-fn a_diff_server_is_reached_over_stdio_or_where_a_command_says() -> TestResult {
+fn a_review_host_is_reached_over_stdio_or_where_a_command_says() -> TestResult {
     let remotes = parse(json!([
-        { "name": "docker", "diff": { "stdio": ["remote", "exec", "${ID}", "clankerdiff", "serve", "--stdio"] } },
+        { "name": "docker", "diff": { "stdio": ["remote", "exec", "${ID}", "foxfire-relay", "stdio"] } },
         { "name": "patchwave", "diff": { "websocket": ["endpoint", "${ID}", "diff"] } },
     ]))?;
     let [docker, patchwave] = remotes.as_slice() else { panic!("two remotes") };
 
-    let Some(Channel::Stdio(stdio)) = docker.diff(Some("c1"))? else { panic!("a stdio diff server") };
-    let Some(Channel::Websocket(endpoint)) = patchwave.diff(Some("mvm-1"))? else { panic!("a websocket diff server") };
+    let Some(Channel::Stdio(stdio)) = docker.diff(Some("c1"))? else { panic!("a stdio review host") };
+    let Some(Channel::Websocket(endpoint)) = patchwave.diff(Some("mvm-1"))? else { panic!("a websocket review host") };
 
     assert_eq!(stdio.program, "remote");
-    assert_eq!(stdio.args, ["exec", "c1", "clankerdiff", "serve", "--stdio"]);
+    assert_eq!(stdio.args, ["exec", "c1", "foxfire-relay", "stdio"]);
     assert_eq!(endpoint.args, ["mvm-1", "diff"]);
     assert_eq!(RemoteSpec::named("devbox").diff(None)?, None);
     Ok(())
 }
 
 #[test]
-fn a_diff_server_needs_exactly_one_transport() {
-    for diff in [json!({}), json!({ "stdio": ["clankerdiff"], "websocket": ["endpoint"] })] {
-        parse(json!([{ "name": "devbox", "diff": diff }])).expect_err("a diff server is reached one way");
+fn a_review_host_needs_exactly_one_transport() {
+    for diff in [json!({}), json!({ "stdio": ["foxfire-relay", "stdio"], "websocket": ["endpoint"] })] {
+        parse(json!([{ "name": "devbox", "diff": diff }])).expect_err("a review host is reached one way");
     }
 }
 

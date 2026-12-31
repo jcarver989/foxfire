@@ -61,6 +61,12 @@ impl From<Transcripts> for TranscriptDetail {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Serve one workspace runtime on stdin and stdout without starting a listener or agent.
+    Stdio {
+        /// Workspace directory. Defaults to the current directory.
+        #[arg(long, env = "FOXFIRE_RELAY_CWD")]
+        cwd: Option<PathBuf>,
+    },
     /// Serve workspace blocks and the shared agent/default.
     Serve {
         #[command(flatten)]

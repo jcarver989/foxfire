@@ -1,6 +1,7 @@
 use crate::events;
 use foxfire_blocks::agent::{Agent, AgentHost, AgentState, TranscriptDetail};
 use foxfire_blocks::diff::{Diff, diff_api::RepositoryAction};
+use foxfire_blocks::session::stdio_transport;
 use foxfire_blocks::workspace;
 use foxfire_runtime::{
     Access, Block, BlockId, BlockKey, FrameTransport, Grants, Method, RpcServer, Runtime, RuntimeError, Watch,
@@ -12,6 +13,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
+use tokio::io::{stdin, stdout};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -104,6 +106,17 @@ impl BlocksRelay {
         self.accept(listener, host).await
     }
 
+    /// Serve a single workspace peer over newline-delimited JSON-RPC until EOF.
+    pub async fn stdio(root: &Path) -> Result<(), BlocksError> {
+        let host = Self::new(Vec::new()).start(root).await?;
+        let (_authority, grants) = watch::channel(workspace_grants(host.workspace));
+        RpcServer::new(&host.runtime, Duration::ZERO)
+            .serve(stdio_transport(stdin(), stdout()), "workspace".into(), grants)
+            .await;
+        host.runtime.shutdown().await?;
+        Ok(())
+    }
+
     async fn start(&mut self, root: &Path) -> Result<Host, BlocksError> {
         let mut builder = workspace::builder(root).await?;
         let has_agent = self.agent.is_some();
@@ -127,14 +140,7 @@ impl BlocksRelay {
         let address = listener.local_addr()?;
         let Host { runtime, workspace: workspace_id, agent } = host;
         let server = RpcServer::new(&runtime, Duration::from_secs(30));
-        let (_authority, grants) = watch::channel(Grants::new(move |access| match access {
-            Access::Create { kind, key, .. } => {
-                kind != Agent::NAME && key.map(BlockKey::as_str) != Some("agent/default")
-            }
-            Access::Call(info, RepositoryAction::NAME) if info.kind == Diff::NAME => false,
-            Access::Close(info) => info.kind != Agent::NAME && info.id != workspace_id,
-            _ => true,
-        }));
+        let (_authority, grants) = watch::channel(workspace_grants(workspace_id));
         let mut connections = JoinSet::new();
         let exited = agent_exit(agent);
         tokio::pin!(exited);
@@ -167,6 +173,15 @@ impl BlocksRelay {
             });
         }
     }
+}
+
+fn workspace_grants(workspace_id: BlockId) -> Grants {
+    Grants::new(move |access| match access {
+        Access::Create { kind, key, .. } => kind != Agent::NAME && key.map(BlockKey::as_str) != Some("agent/default"),
+        Access::Call(info, RepositoryAction::NAME) if info.kind == Diff::NAME => false,
+        Access::Close(info) => info.kind != Agent::NAME && info.id != workspace_id,
+        _ => true,
+    })
 }
 
 /// Wait for the agent to go away and, briefly, for its last events to be written.

@@ -31,6 +31,10 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<(), BlocksError> {
     let runtime = Runtime::new()?;
     let (options, agent) = match cli.command {
+        Some(Command::Stdio { cwd }) => {
+            let root = cwd.map_or_else(current_dir, absolute)?;
+            return runtime.block_on(BlocksRelay::stdio(&root));
+        }
         Some(Command::Validate { url, require_agent, timeout }) => {
             return runtime.block_on(validate(&url, require_agent, Duration::from_secs(timeout)));
         }

@@ -40,12 +40,18 @@ embedded and remote views consume the same agent state watch and revision-pinned
 the embedded host rather than becoming remotely callable operations. Call `shutdown` when
 the conversation ends. No RPC connection or separate server is needed.
 
-`session::ReviewDriver` creates a private `Diff` for each review. The live Clankerdiff
-renderer needs the repository root. A subtree grant still supports scoped patch reads
+`session::ReviewDriver` creates a private `Diff` for each review. Its native actor
+uses `clankerdiff_engine::RepositoryEngine` directly. Live review needs the
+repository root. A subtree grant still supports scoped patch reads
 but cannot open a whole-repository review. Review drafts stay in the renderer. Submit
 sends Clankerdiff's formatted feedback directly to the agent, without creating a
 temporary review outbox. The diff watch carries a revision; `read_live` retrieves that
 revision separately. Source lookups do not change selection.
+
+For an explicit review override, serve the Foxfire block runtime, not the retired
+`ClankerDiff` server. Use the relay's `/blocks/v1` WebSocket endpoint or run
+`foxfire-relay stdio --cwd .` with one JSON-RPC frame per line. Both transports start with
+`runtime.info` and must allow the client to create a private `foxfire.diff` block.
 
 ## Attaching a remote view
 
