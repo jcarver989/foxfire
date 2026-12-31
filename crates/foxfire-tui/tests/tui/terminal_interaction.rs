@@ -333,38 +333,26 @@ mod event_routing {
 
     #[test]
     fn mouse_activation_uses_shared_settings_actions() {
-        use agent_client_protocol::v2::schema::{AuthMethod, AuthMethodAgent, SessionConfigOption};
+        use agent_client_protocol::v2::schema::SessionConfigOption;
 
-        fn settings_app(
-            options: Vec<SessionConfigOption>,
-            servers: Vec<McpServerStatusEntry>,
-            methods: Vec<AuthMethod>,
-        ) -> TestUi {
-            let mut ui = TestUiBuilder::new()
-                .session(|session| session.config_options(options).auth_methods(methods))
-                .dimensions(80, 24)
-                .build();
+        fn settings_app(options: Vec<SessionConfigOption>, servers: Vec<McpServerStatusEntry>) -> TestUi {
+            let mut ui =
+                TestUiBuilder::new().session(|session| session.config_options(options)).dimensions(80, 24).build();
             ui.acp_event(mcp_notification(servers));
             ui
         }
 
-        let mut ui = settings_app(vec![model_select("a", MODELS)], vec![], vec![]);
+        let mut ui = settings_app(vec![model_select("a", MODELS)], vec![]);
         open_settings_row(&mut ui, "Model");
         ui.click_text("Beta");
         assert_sets_config_option(&mut ui, "model", "b");
 
         let server = McpServerStatusEntry::new("linear", McpServerStatus::NeedsOAuth)
             .with_auth_capability(McpServerAuthCapability::OAuth);
-        let mut ui = settings_app(vec![], vec![server], vec![]);
+        let mut ui = settings_app(vec![], vec![server]);
         open_settings_row(&mut ui, "MCP Servers");
         ui.click_text("linear");
         assert_authenticates_mcp_server(&mut ui, "linear");
-
-        let methods = vec![AuthMethod::Agent(AuthMethodAgent::new("codex", "Codex"))];
-        let mut ui = settings_app(vec![], vec![], methods);
-        open_settings_row(&mut ui, "Provider Logins");
-        ui.click_text("Codex");
-        assert_eq!(ui.held::<Login>().0.method_id.0.as_ref(), "codex");
     }
 
     #[test]

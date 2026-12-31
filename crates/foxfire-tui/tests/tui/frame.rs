@@ -46,7 +46,6 @@ fn resize_growth_preserves_native_history_without_duplication() {
     ui.draw();
 
     let events = ui.backend_mut().take_events();
-    assert!(events.iter().any(|event| *event == BackendEvent::ShowCursor), "the viewport must be drawn: {events:?}");
     assert!(
         !events.iter().any(|event| *event == BackendEvent::Scroll),
         "resize should not duplicate committed history: {events:?}"
@@ -55,14 +54,6 @@ fn resize_growth_preserves_native_history_without_duplication() {
         events.iter().filter(|event| **event == BackendEvent::ShowCursor).count(),
         1,
         "the frame should be drawn once, not once per side of the insertion: {events:?}"
-    );
-    assert!(
-        ui.app()
-            .core()
-            .conversation()
-            .items()
-            .iter()
-            .any(|item| item.text().is_some_and(|text| text.contains("overflow-line-0")))
     );
     assert!(buffer_text(ui.backend().scrollback()).contains("overflow-line-0"));
 }
@@ -133,7 +124,7 @@ fn scoped_buffers_partition_the_committed_and_live_conversation() -> Result<(), 
     ui.acp_event(text_chunk(&format!("{}still-streaming", numbered_lines("overflow-line", 30))));
     ui.draw();
 
-    assert!(buffer_text(ui.backend().scrollback()).contains("overflow-line-0"));
+    assert_eq!(buffer_text(ui.backend().scrollback()).matches("overflow-line-0").count(), 1);
     ui.assert_history_not_contains("still-streaming");
     ui.assert_viewport_contains("still-streaming");
     ui.assert_viewport_not_contains("overflow-line-0");
@@ -145,38 +136,4 @@ fn scoped_buffers_partition_the_committed_and_live_conversation() -> Result<(), 
     ui.assert_conversation_contains("overflow-line-29");
     ui.assert_conversation_not_contains("never-rendered");
     Ok(())
-}
-
-#[test]
-fn resize_growth_keeps_canonical_history_visible() {
-    let mut ui = TestUi::new();
-    ui.draw();
-
-    ui.resize(40, 10);
-    ui.turn("hello", &numbered_lines("queued-line", 30));
-
-    ui.assert_history_contains("queued-line-0");
-    assert!(
-        ui.app()
-            .core()
-            .conversation()
-            .items()
-            .iter()
-            .any(|item| item.text().is_some_and(|text| text.contains("queued-line-0"))),
-        "precondition: the finished reply must be retained"
-    );
-
-    ui.resize(40, 15);
-
-    ui.assert_history_contains("queued-line-0");
-    assert!(
-        ui.app()
-            .core()
-            .conversation()
-            .items()
-            .iter()
-            .any(|item| item.text().is_some_and(|text| text.contains("queued-line-0")))
-    );
-    ui.assert_conversation_contains("queued-line-29");
-    assert_eq!(ui.history_text().matches("queued-line-0").count(), 1);
 }

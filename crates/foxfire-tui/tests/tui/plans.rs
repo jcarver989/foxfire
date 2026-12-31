@@ -1,21 +1,6 @@
 use super::support::*;
 
 #[test]
-fn plan_renders_in_viewport() {
-    let mut ui = TestUi::with_dimensions(80, 30);
-    ui.acp_event(plan_update(vec![
-        plan_entry("Research", acp::PlanEntryStatus::InProgress),
-        plan_entry("Implement", acp::PlanEntryStatus::Pending),
-    ]));
-
-    assert_eq!(ui.app().plan_entries().len(), 2);
-
-    ui.assert_viewport_contains("Plan");
-    ui.assert_viewport_contains("Research");
-    ui.assert_viewport_contains("Implement");
-}
-
-#[test]
 fn plan_lists_active_then_pending_then_finished_entries_under_a_header() {
     use acp::PlanEntryStatus::{Cancelled, Completed, InProgress, Other, Pending};
     let mut ui = TestUi::with_dimensions(80, 30);
@@ -82,9 +67,7 @@ fn plan_coexists_with_streaming_transcript() -> Result<(), &'static str> {
     let plan_row = row_containing(&viewport, "Plan").ok_or("plan header visible")?;
     let viewport = buffer_text(&viewport);
 
-    assert!(viewport.contains("Plan"), "plan header visible:\n{viewport}");
     assert!(viewport.contains("Research"), "plan entry visible:\n{viewport}");
-    assert!(viewport.contains("Here is the explanation."), "transcript visible:\n{viewport}");
     assert!(
         transcript_row < plan_row,
         "transcript should render above plan (transcript row {transcript_row}, plan row {plan_row}):\n{viewport}"

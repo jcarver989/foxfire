@@ -33,9 +33,7 @@ fn a_sub_agent_finishes_when_its_own_session_goes_idle() {
 #[test]
 fn a_failed_sub_agent_renders_as_failed() {
     let mut app = TestUi::new();
-    app.acp_event(tool_call("parent-1", "spawn_subagent"));
-    app.acp_event(tool_completed("parent-1"));
-    app.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
+    spawn_child(&mut app, "explorer");
     app.acp_event(sub_agent_finished("child-a", "explorer", acp::ErrorStopReason::new().into()));
 
     app.assert_viewport_contains("✗ explorer");
@@ -61,9 +59,7 @@ fn sub_agents_and_clears_for_another_session_are_ignored() {
 fn sub_agent_wants_tick_while_running() {
     let mut app = TestUi::new();
     app.submit("explore");
-    app.acp_event(tool_call("parent-1", "spawn_subagent"));
-    app.acp_event(tool_completed("parent-1"));
-    app.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
+    spawn_child(&mut app, "explorer");
     app.acp_event(sub_agent_tool_call("child-a", "c1", "grep", "{}"));
 
     assert!(app.app().wants_tick());
@@ -75,24 +71,9 @@ fn sub_agent_wants_tick_while_running() {
 }
 
 #[test]
-fn sub_agent_renders_tree_guides_in_viewport() {
-    let mut ui = TestUi::new();
-    ui.acp_event(tool_call("parent-1", "spawn_subagent"));
-    ui.acp_event(tool_completed("parent-1"));
-
-    ui.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
-    ui.acp_event(sub_agent_tool_call("child-a", "c1", "grep", r#"{"pattern":"test"}"#));
-    ui.acp_event(sub_agent_tool_call("child-a", "c2", "read", r#"{"path":"src/main.rs"}"#));
-
-    ui.assert_viewport_contains("explorer");
-}
-
-#[test]
 fn completed_sub_agent_bash_tool_renders_a_highlighted_command() {
     let mut ui = TestUi::with_dimensions(100, 20);
-    ui.acp_event(tool_call("parent-1", "spawn_subagent"));
-    ui.acp_event(tool_completed("parent-1"));
-    ui.acp_events(sub_agent_started("parent-1", "child-a", "builder"));
+    spawn_child(&mut ui, "builder");
     ui.acp_event(sub_agent_tool_call(
         "child-a",
         "bash-1",
@@ -137,16 +118,20 @@ fn a_replayed_running_sub_agent_is_unconfirmed_once_the_resume_completes() {
 #[test]
 fn sub_agent_multiple_sub_agents_per_parent() {
     let mut ui = TestUi::new();
-    ui.acp_event(tool_call("parent-1", "spawn_subagent"));
-    ui.acp_event(tool_completed("parent-1"));
-
-    ui.acp_events(sub_agent_started("parent-1", "child-a", "explorer"));
+    spawn_child(&mut ui, "explorer");
     ui.acp_event(sub_agent_tool_call("child-a", "c1", "grep", "{}"));
     ui.acp_events(sub_agent_started("parent-1", "child-b", "builder"));
     ui.acp_event(sub_agent_tool_call("child-b", "c2", "write", "{}"));
 
     ui.assert_viewport_contains("explorer");
     ui.assert_viewport_contains("builder");
+}
+
+/// Completes a spawn whose sub-agent `child-a` is still running.
+fn spawn_child(ui: &mut TestUi, name: &str) {
+    ui.acp_event(tool_call("parent-1", "spawn_subagent"));
+    ui.acp_event(tool_completed("parent-1"));
+    ui.acp_events(sub_agent_started("parent-1", "child-a", name));
 }
 
 fn sub_agent_tool_call(session: &str, tool_id: &str, name: &str, args: &str) -> AcpEvent {

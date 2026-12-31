@@ -68,16 +68,6 @@ fn ui_only_theme_switch_recolors_status_mentions_and_message_surfaces() {
 }
 
 #[test]
-fn status_line_renders_all_default_segments() {
-    let mut ui = status_ui();
-    ui.acp_event(context_usage(100_000, 200_000));
-
-    for segment in ["~/code/demo", "main", "aether", "Claude Sonnet"] {
-        ui.assert_viewport_contains(segment);
-    }
-}
-
-#[test]
 fn status_line_reasoning_hidden_without_option() {
     let mut ui = status_ui();
 
@@ -234,19 +224,6 @@ fn status_line_server_health_counts_unhealthy_servers_while_idle() {
             ui.assert_viewport_not_contains("needs auth");
         }
     }
-}
-
-#[test]
-fn status_line_two_row_never_enters_scrollback() {
-    let settings = segments(vec![CWD], vec![Segment::Agent, MODEL]);
-    let mut ui = TestUiBuilder::new()
-        .session(|session| session.config_options(vec![sonnet_model()]))
-        .settings(settings)
-        .dimensions(30, 15)
-        .build();
-
-    ui.assert_history_not_contains("aether");
-    ui.assert_history_not_contains("Claude Sonnet");
 }
 
 #[test]

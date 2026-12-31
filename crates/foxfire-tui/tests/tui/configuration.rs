@@ -32,30 +32,18 @@ fn tab_cycles_reasoning_effort_through_advertised_levels() {
 }
 
 #[test]
-fn shift_backtab_cycles_mode_option_and_wraps() {
-    let options = vec![mode_option("code", &["code", "plan", "ask"])];
-    let mut app = TestUiBuilder::new().session(|session| session.config_options(options)).build();
-
-    app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-    assert_sets_config_option(&mut app, "mode", "plan");
-
-    app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-    assert_sets_config_option(&mut app, "mode", "ask");
-
-    app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-    assert_sets_config_option(&mut app, "mode", "code");
-}
-
-#[test]
-fn shift_backtab_cycles_grouped_mode_options() {
-    let options = vec![grouped_mode_option("code", &[("built-in", &["code", "plan"]), ("custom", &["review"])])];
-    let mut app = TestUiBuilder::new().session(|session| session.config_options(options)).build();
-
-    app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-    assert_sets_config_option(&mut app, "mode", "plan");
-
-    app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
-    assert_sets_config_option(&mut app, "mode", "review");
+fn shift_backtab_cycles_modes_across_groups_and_wraps() {
+    let grouped = grouped_mode_option("code", &[("built-in", &["code", "plan"]), ("custom", &["review"])]);
+    for (option, expected_values) in [
+        (mode_option("code", &["code", "plan", "ask"]), ["plan", "ask", "code"]),
+        (grouped, ["plan", "review", "code"]),
+    ] {
+        let mut app = TestUiBuilder::new().session(|session| session.config_options(vec![option])).build();
+        for expected in expected_values {
+            app.key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+            assert_sets_config_option(&mut app, "mode", expected);
+        }
+    }
 }
 
 #[test]

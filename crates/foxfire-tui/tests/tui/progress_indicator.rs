@@ -18,19 +18,6 @@ fn keeps_status_segments_visible_until_prompt_completes() {
 }
 
 #[test]
-fn native_idle_clears_responding_state() {
-    let (mut ui, _) = progress_ui();
-    ui.acp_event(text_chunk("final answer"));
-    ui.assert_viewport_contains("Responding…");
-
-    ui.acp_event(session_update(idle_notification("test-session", Some(acp::StopReason::EndTurn)).update));
-
-    assert!(!ui.app().core().waiting_for_response());
-    assert!(!ui.app().core().is_agent_busy());
-    ui.assert_viewport_not_contains("Responding…");
-}
-
-#[test]
 fn updates_after_prompt_completion_do_not_restart_progress() {
     let (mut ui, _) = progress_ui();
     ui.acp_event(text_chunk("final answer"));
@@ -177,19 +164,6 @@ fn short_layouts_clip_gracefully() {
         if height >= 7 {
             ui.assert_viewport_contains("Thinking…");
         }
-    }
-}
-
-#[test]
-fn phases_follow_agent_events() {
-    let (mut ui, _) = progress_ui();
-    for (event, expected) in [
-        (thought_chunk("pondering"), "Thinking…"),
-        (text_chunk("answering"), "Responding…"),
-        (tool_call("tool-1", "Edit file"), "Working…"),
-    ] {
-        ui.acp_event(event);
-        ui.assert_viewport_contains(expected);
     }
 }
 
@@ -366,6 +340,7 @@ fn progress_is_not_inserted_into_scrollback() {
     assert!(!SPINNER_FRAMES.iter().any(|frame| scrollback.contains(frame)), "spinner in scrollback:\n{scrollback}");
     assert!(!scrollback.contains("esc to interrupt"), "esc hint in scrollback:\n{scrollback}");
     assert!(!scrollback.contains("Working…"), "progress label in scrollback:\n{scrollback}");
+    assert!(!scrollback.contains("aether"), "status line in scrollback:\n{scrollback}");
 }
 
 fn assert_progress(ticking: bool, scenarios: &[Scenario]) {

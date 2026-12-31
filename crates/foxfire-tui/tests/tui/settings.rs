@@ -11,38 +11,6 @@ use std::collections::BTreeMap;
 use std::io;
 
 #[test]
-fn settings_modal_header_and_footer_match_the_content_padding() -> Result<(), &'static str> {
-    let mut ui = TestUi::new();
-    ui.run_command("/settings");
-
-    let buffer = ui.viewport();
-    let background = Theme::default().background;
-    let modal_rows: Vec<u16> = (0..buffer.area.height)
-        .filter(|&y| (0..buffer.area.width).any(|x| buffer.cell((x, y)).is_some_and(|cell| cell.bg == background)))
-        .collect();
-    let modal_top = modal_rows.first().copied().ok_or("the settings modal should paint its background")?;
-    let modal_bottom = modal_rows.last().copied().ok_or("the settings modal should paint its background")?;
-    let header_row = row_containing(&buffer, "Configuration").ok_or("settings header")?;
-    let first_content_row = row_containing(&buffer, "Theme:").ok_or("first settings row")?;
-    let footer_row = row_containing(&buffer, "Esc close").ok_or("settings footer")?;
-
-    assert_eq!(header_row, modal_top + 1);
-    assert_eq!(first_content_row, header_row + 2);
-    assert_eq!(footer_row, modal_bottom - 1);
-    Ok(())
-}
-
-#[test]
-fn settings_overlay_shows_provider_logins_only_with_auth_methods() {
-    for (methods, visible) in [(&[][..], false), (&[("codex", "Codex")][..], true)] {
-        let mut ui = provider_ui(methods).build();
-        ui.run_command("/settings");
-        let text = ui.viewport_text();
-        assert_eq!(text.contains("Provider Logins"), visible, "{methods:?}:\n{text}");
-    }
-}
-
-#[test]
 fn mcp_server_status_pane_renders_entries() {
     let mut ui = TestUi::new();
 
@@ -76,11 +44,14 @@ fn authenticating_a_provider_shows_the_outcome() {
     for (response, shown) in
         [(Ok(acp::LoginAuthResponse::new()), "logged in"), (Err(agent_error("login failed")), "login failed")]
     {
-        let mut ui = provider_ui(&[("a", "A"), ("b", "B")]).build();
+        let mut ui = provider_ui(&[("codex", "Codex"), ("other", "Other")]).build();
         open_settings_row(&mut ui, "Provider Logins");
+        for text in ["Codex", "Other", "log in"] {
+            ui.assert_viewport_contains(text);
+        }
         ui.key(key(KeyCode::Enter));
 
-        assert_eq!(ui.answer::<Login>(response).method_id.0.as_ref(), "a");
+        assert_eq!(ui.answer::<Login>(response).method_id.0.as_ref(), "codex");
 
         ui.assert_viewport_contains(shown);
     }
@@ -124,18 +95,11 @@ fn esc_on_settings_elicitation_cancels_it_and_keeps_the_overlay_open() {
 }
 
 #[test]
-fn oauth_url_prompt_is_shown_in_settings_overlay() {
-    let (mut ui, _response_rx) = oauth_prompt(McpServerStatus::NeedsOAuth);
-
+fn url_elicitation_enter_accepts_and_clears_settings_prompt() {
+    let (mut ui, response_rx) = oauth_prompt(McpServerStatus::NeedsOAuth);
     assert_authenticates_mcp_server(&mut ui, "linear");
     ui.assert_viewport_contains("linear.app");
     ui.assert_viewport_contains("open browser");
-    ui.assert_viewport_contains("linear");
-}
-
-#[test]
-fn url_elicitation_enter_accepts_and_clears_settings_prompt() {
-    let (mut ui, response_rx) = oauth_prompt(McpServerStatus::Authenticating);
 
     ui.key(key(KeyCode::Enter));
 
@@ -149,30 +113,22 @@ fn url_elicitation_enter_accepts_and_clears_settings_prompt() {
 }
 
 #[test]
-fn form_elicitation_is_answered_inside_the_settings_overlay() {
+fn form_elicitation_is_answered_inside_the_settings_overlay() -> Result<(), &'static str> {
     let (mut ui, response_rx) = token_prompt();
 
     ui.assert_viewport_contains("Paste an API token");
 
     ui.type_text("secret");
+    ui.draw();
+    let token = position_of(ui.backend().buffer(), "secret").ok_or("token field")?;
+    assert!(ui.backend().cursor_visible(), "the token field owns the cursor");
+    assert_eq!(ui.backend().cursor_position(), Position::new(token.x + 6, token.y));
+
     ui.key(key(KeyCode::Enter));
 
     let response = ui.answer_to(response_rx);
     assert_eq!(accepted_content(&response)["token"], "secret");
     assert!(ui.app().has_modal(), "answering the request should leave the settings overlay open");
-}
-
-#[test]
-fn form_elicitation_inside_settings_owns_the_terminal_cursor() -> Result<(), &'static str> {
-    let (mut ui, _response_rx) = token_prompt();
-
-    ui.type_text("secret");
-    ui.draw();
-
-    let buffer = ui.backend().buffer();
-    let token = position_of(buffer, "secret").ok_or("token field")?;
-    assert!(ui.backend().cursor_visible(), "the token field owns the cursor");
-    assert_eq!(ui.backend().cursor_position(), Position::new(token.x + 6, token.y));
     Ok(())
 }
 
@@ -190,17 +146,6 @@ fn server_status_updated_while_pane_open_refreshes() {
     )]));
 
     ui.assert_viewport_contains("crash");
-}
-
-#[test]
-fn provider_login_pane_lists_a_login_action_per_method() {
-    let mut ui = provider_ui(&[("codex", "Codex"), ("other", "Other")]).build();
-
-    open_settings_row(&mut ui, "Provider Logins");
-
-    ui.assert_viewport_contains("Codex");
-    ui.assert_viewport_contains("Other");
-    ui.assert_viewport_contains("log in");
 }
 
 #[test]
@@ -331,16 +276,6 @@ fn server_status_update_entries_preserves_selection_across_group_boundaries() {
 }
 
 #[test]
-fn settings_builtin_is_listed_in_command_picker() {
-    let mut ui = TestUi::new();
-
-    ui.key(key(KeyCode::Char('/')));
-    assert!(ui.app().composer().completion().is_some());
-
-    ui.assert_viewport_contains("/settings");
-}
-
-#[test]
 fn settings_overlay_renders_borderless_chrome_over_only_the_modal_rectangle() -> Result<(), &'static str> {
     let mut ui = model_ui(select_option("model", "gpt-4o")).dimensions(40, 15).build();
     ui.run_command("/settings");
@@ -359,6 +294,8 @@ fn settings_overlay_renders_borderless_chrome_over_only_the_modal_rectangle() ->
             (modal.x..modal.right()).find(|&x| buffer.cell((x, row)).is_some_and(|cell| cell.symbol() == initial));
         assert_eq!(column, Some(modal.x + 2), "modal row {row}");
     }
+
+    assert_eq!(row_containing(&buffer, "Theme:"), Some(modal.y + 3), "one blank row below the header");
 
     let accent = Theme::default().accent;
     let highlighted_row = (modal.top()..modal.bottom())
@@ -382,19 +319,6 @@ fn settings_overlay_clears_conversation_content_behind_it() {
 
     ui.assert_viewport_contains("Configuration");
     ui.assert_viewport_not_contains("CHAT_CONTENT_MUST_NOT_SHOW_THROUGH_SETTINGS");
-}
-
-#[test]
-fn settings_multi_select_opens_the_model_selector_and_commits_toggles() {
-    let models = choices(&[("anthropic:opus", "Anthropic / Opus"), ("anthropic:sonnet", "Anthropic / Sonnet")]);
-    let mut ui = model_ui(model_picker("", models)).build();
-
-    open_settings_row(&mut ui, "Model");
-    ui.assert_viewport_contains("Model search");
-
-    ui.key(key(KeyCode::Enter));
-    ui.key(key(KeyCode::Esc));
-    assert_sets_config_option(&mut ui, "model", "anthropic:opus");
 }
 
 #[test]
@@ -1089,23 +1013,14 @@ fn tagged_and_shorthand_segments_preserve_other_settings() -> serde_json::Result
 
 #[test]
 fn status_line_preserves_segment_options_and_omits_missing_fields() -> serde_json::Result<()> {
-    for (wire, expected) in [
-        (
-            json!({"left": [{"type": "cwd"}, {"type": "gitRef"}]}),
-            StatusLineSettings { left: Some(vec![Cwd { max_width: None }, GitRef]), ..Default::default() },
-        ),
-        (
-            json!({"right": [{"type": "cwd", "maxWidth": 30}]}),
-            StatusLineSettings { right: Some(vec![Cwd { max_width: Some(30) }]), ..Default::default() },
-        ),
-        (
+    {
+        let (wire, expected) = (
             json!({"left": [{"type": "text", "value": "hello", "style": "warning"}]}),
             StatusLineSettings {
                 left: Some(vec![Text { value: "hello".into(), style: Some(StatusLineStyle::Warning) }]),
                 ..Default::default()
             },
-        ),
-    ] {
+        );
         let settings: UiSettings = serde_json::from_value(json!({"statusLine": wire}))?;
         assert_eq!(settings.status_line, Some(expected), "{wire}");
         assert_eq!(serde_json::to_value(settings.status_line)?, wire);

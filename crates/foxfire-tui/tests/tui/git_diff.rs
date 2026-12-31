@@ -14,8 +14,7 @@ use std::{io, iter};
 
 #[test]
 fn external_edits_refresh_an_idle_git_review() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     open_patch(&mut ui);
     git.write_file("lib.rs", "fn external_edit() {}\n");
     ui.settle_tasks();
@@ -51,11 +50,9 @@ fn a_failed_initial_watch_can_be_retried_by_reopening_the_review() {
 
 #[test]
 fn background_refresh_retains_comments_and_selected_file() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("keep this feedback");
+    draft_comment(&mut ui, "keep this feedback");
     ui.key(key(KeyCode::Enter));
     git.add_file("a.rs", "fn another_file() {}\n");
     ui.settle_tasks();
@@ -66,11 +63,9 @@ fn background_refresh_retains_comments_and_selected_file() {
 
 #[test]
 fn background_refresh_waits_until_a_comment_draft_closes() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("unfinished feedback");
+    draft_comment(&mut ui, "unfinished feedback");
     git.write_file("lib.rs", "fn intermediate() {}\n");
     ui.settle_tasks();
     git.write_file("lib.rs", "fn latest_edit() {}\n");
@@ -84,8 +79,7 @@ fn background_refresh_waits_until_a_comment_draft_closes() {
 
 #[test]
 fn background_failure_retains_the_document_and_recovers_without_content_changes() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     git.set_repository_available(false);
     ui.settle_tasks();
     ui.assert_viewport_contains("fn new()");
@@ -98,11 +92,9 @@ fn background_failure_retains_the_document_and_recovers_without_content_changes(
 
 #[test]
 fn retained_watch_snapshot_survives_a_later_failure_while_editing() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("unfinished feedback");
+    draft_comment(&mut ui, "unfinished feedback");
     git.write_file("lib.rs", "fn retained_edit() {}\n");
     ui.settle_tasks();
     git.set_repository_available(false);
@@ -120,8 +112,7 @@ fn retained_watch_snapshot_survives_a_later_failure_while_editing() {
 
 #[test]
 fn manual_refresh_installs_the_latest_watcher_state() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     git.write_file("lib.rs", "fn stale_edit() {}\n");
     git.write_file("lib.rs", "fn current_edit() {}\n");
     run_command(&mut ui, "Refresh repository");
@@ -149,8 +140,7 @@ fn background_snapshots_follow_scope_changes() {
 
 #[test]
 fn background_updates_after_a_repository_action_show_the_latest_snapshot() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     run_command(&mut ui, "Stage all");
     git.write_file("lib.rs", "fn external_version() {}\n");
     ui.settle_tasks();
@@ -163,8 +153,7 @@ fn background_updates_after_a_repository_action_show_the_latest_snapshot() {
 
 #[test]
 fn action_completion_does_not_refresh_or_install_a_snapshot() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     let opened = review_state(&ui);
     git.write_file("lib.rs", "fn watcher_only() {}\n");
     ui.settle_tasks();
@@ -183,8 +172,7 @@ fn action_completion_does_not_refresh_or_install_a_snapshot() {
 
 #[test]
 fn a_snapshot_does_not_complete_an_in_flight_action() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     let opened = review_state(&ui);
     git.stage_all();
     ui.settle_tasks();
@@ -214,8 +202,7 @@ fn initial_watch_document_while_help_is_open_does_not_leave_review_loading() {
 
 #[test]
 fn closing_review_stops_its_watch_and_reopening_starts_fresh() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (git, mut ui) = open_lib_review();
     assert!(ui.app().core().git_review().is_some());
     ui.key(key(KeyCode::Esc));
     assert!(ui.app().core().git_review().is_none());
@@ -238,50 +225,6 @@ fn git_diff_footer_prioritizes_contextual_actions() {
     open_patch(&mut ui);
     ui.assert_viewport_contains("c comment");
     ui.assert_viewport_contains("? commands");
-}
-
-#[test]
-fn git_diff_shortcut_help_opens_and_closes_without_leaving_review() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 120);
-
-    ui.key(key(KeyCode::Char('?')));
-    ui.assert_viewport_contains("┌ Commands ");
-    ui.assert_viewport_contains("Navigation");
-    ui.assert_viewport_contains("Enter run");
-
-    ui.key(key(KeyCode::Esc));
-    ui.assert_viewport_contains("Git Diff");
-    ui.assert_viewport_not_contains("┌ Commands ");
-}
-
-#[test]
-fn ctrl_g_opens_and_esc_closes_git_diff() {
-    let git = FakeGit::new("/workspace");
-    let mut ui = open_diff(git.clone(), 80);
-    ui.assert_viewport_contains("Git Diff");
-
-    ui.key(key(KeyCode::Esc));
-    ui.assert_viewport_not_contains("Git Diff");
-}
-
-#[test]
-fn non_repository_error_does_not_block_close() {
-    let git = FakeGit::not_a_repository("/workspace");
-    let mut ui = open_diff(git.clone(), 80);
-    ui.assert_viewport_contains("path is not inside a Git worktree");
-
-    ui.key(key(KeyCode::Esc));
-    ui.assert_viewport_not_contains("Git Diff");
-}
-
-#[test]
-fn untracked_files_render_from_the_fake_repository() {
-    let git = FakeGit::new("/workspace").with_untracked("README.md", "hello world\n");
-    let mut ui = open_diff(git.clone(), 120);
-
-    ui.assert_viewport_contains("README.md");
-    ui.assert_viewport_contains("hello world");
 }
 
 #[test]
@@ -366,8 +309,7 @@ fn full_file_mode_reads_fake_content_and_binary_files_have_a_label() {
 
 #[test]
 fn git_diff_owns_the_cursor_and_styles_comment_drafts() -> Result<(), &'static str> {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (_, mut ui) = open_lib_review();
     open_patch(&mut ui);
     assert!(!ui.backend().cursor_visible(), "the hidden composer must not own the cursor");
 
@@ -390,11 +332,9 @@ fn git_diff_owns_the_cursor_and_styles_comment_drafts() -> Result<(), &'static s
 
 #[test]
 fn escape_cancels_comment_draft_before_closing_git_diff() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (_, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("discard me");
+    draft_comment(&mut ui, "discard me");
     ui.assert_viewport_contains("discard me");
     ui.assert_viewport_contains("Esc cancel");
 
@@ -408,11 +348,9 @@ fn escape_cancels_comment_draft_before_closing_git_diff() {
 
 #[test]
 fn comments_are_stateful_and_submit_as_a_review_prompt() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (_, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("feedback");
+    draft_comment(&mut ui, "feedback");
     ui.key(key(KeyCode::Enter));
     ui.assert_viewport_contains("feedback");
 
@@ -424,11 +362,9 @@ fn comments_are_stateful_and_submit_as_a_review_prompt() {
 
 #[test]
 fn refreshing_the_document_retains_review_comments() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (_, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("keep me");
+    draft_comment(&mut ui, "keep me");
     ui.key(key(KeyCode::Enter));
     run_command(&mut ui, "Refresh repository");
     ui.settle_tasks();
@@ -437,11 +373,9 @@ fn refreshing_the_document_retains_review_comments() {
 
 #[test]
 fn escape_closes_the_library_review_with_queued_comments() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (_, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("keep me");
+    draft_comment(&mut ui, "keep me");
     ui.key(key(KeyCode::Enter));
 
     ui.key(key(KeyCode::Esc));
@@ -451,11 +385,9 @@ fn escape_closes_the_library_review_with_queued_comments() {
 
 #[test]
 fn ctrl_g_only_closes_in_browse_not_draft_or_help() {
-    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
-    let mut ui = open_diff(git.clone(), 160);
+    let (_, mut ui) = open_lib_review();
     open_patch(&mut ui);
-    ui.key(key(KeyCode::Char('c')));
-    ui.type_text("keep me");
+    draft_comment(&mut ui, "keep me");
     ui.key(ctrl('g'));
     ui.assert_viewport_contains("keep me");
     ui.key(key(KeyCode::Esc));
@@ -676,6 +608,18 @@ fn open_diff(git: FakeGit, width: u16) -> TestUi {
     ui.settle_tasks();
     ui.draw();
     ui
+}
+
+/// A review of one rewritten file, on a terminal wide enough for both panes.
+fn open_lib_review() -> (FakeGit, TestUi) {
+    let git = changed_git("lib.rs", "fn old() {}\n", "fn new() {}\n");
+    let ui = open_diff(git.clone(), 160);
+    (git, ui)
+}
+
+fn draft_comment(ui: &mut TestUi, text: &str) {
+    ui.key(key(KeyCode::Char('c')));
+    ui.type_text(text);
 }
 
 fn open_patch(ui: &mut TestUi) {

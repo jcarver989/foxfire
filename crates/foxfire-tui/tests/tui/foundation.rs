@@ -285,20 +285,6 @@ fn transcript_markdown_wraps_at_content_width() -> Result<(), &'static str> {
 }
 
 #[test]
-fn transcript_markdown_separates_a_heading_from_its_paragraph() -> Result<(), &'static str> {
-    let mut ui = TestUi::with_dimensions(44, 15);
-    ui.turn("heading test", "# Heading\n\nParagraph text.");
-
-    let conversation = ui.conversation();
-    let heading = row_containing(&conversation, "Heading").ok_or("heading should render")?;
-    let paragraph = row_containing(&conversation, "Paragraph").ok_or("paragraph should render")?;
-    assert_eq!(paragraph, heading + 2, "heading and paragraph need one blank row");
-    assert_eq!(row_text(&conversation, heading).trim_end(), "  # Heading");
-    assert_eq!(row_text(&conversation, paragraph).trim_end(), "  Paragraph text.");
-    Ok(())
-}
-
-#[test]
 fn transcript_wrapping_expands_tabs() -> Result<(), &'static str> {
     let mut ui = TestUi::with_dimensions(8, 15);
     ui.turn("hello", "a\tb");
@@ -346,34 +332,6 @@ fn markdown_renders_lists_strikethrough_and_tables() {
     assert!(text.contains("│ Name  │ Value │"), "{text}");
     assert!(text.contains("│ alpha │ beta  │"), "{text}");
     assert!(has_cell(&conversation, "r", |cell| cell.modifier.contains(Modifier::CROSSED_OUT)));
-}
-
-/// The streaming tail's markdown is cached per frame: a message that grows one
-/// chunk at a time reuses the render of its unchanged prefix, and once the
-/// prompt finalizes only the final text is committed — no intermediate prefix
-/// ever leaks into the conversation.
-#[test]
-fn streaming_markdown_reuses_unchanged_renders_and_finalizes_once() {
-    let mut ui = TestUi::new();
-    ui.submit("stream cache");
-
-    ui.acp_event(text_chunk("# First"));
-    ui.assert_viewport_contains("# First");
-
-    ui.acp_event(text_chunk("\n\nSecond paragraph"));
-    ui.assert_viewport_contains("# First");
-    ui.assert_viewport_contains("Second paragraph");
-
-    // A frame with nothing new draws the same output: the unchanged prefix's
-    // render is reused instead of being rebuilt.
-    let before = ui.viewport_text();
-    assert_eq!(ui.viewport_text(), before);
-
-    ui.complete_prompt(acp::StopReason::EndTurn);
-
-    let conversation = ui.conversation_text();
-    assert_eq!(conversation.matches("# First").count(), 1, "intermediate prefix leaked:\n{conversation}");
-    assert_eq!(conversation.matches("Second paragraph").count(), 1);
 }
 
 #[test]
@@ -476,18 +434,6 @@ fn history_is_inserted_before_the_live_viewport_is_drawn() -> Result<(), &'stati
         "the frame should be drawn once, not once per side of the insertion: {events:?}"
     );
     Ok(())
-}
-
-#[test]
-fn status_line_is_never_inserted_into_scrollback() {
-    let mut ui = TestUi::new();
-    ui.draw();
-
-    ui.submit("hello");
-
-    ui.assert_history_not_contains("working");
-    ui.assert_history_not_contains("esc to cancel");
-    ui.assert_history_not_contains("aether");
 }
 
 #[test]

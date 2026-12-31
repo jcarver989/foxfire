@@ -38,24 +38,17 @@ fn a_local_workspace_move_shows_the_branch_of_the_checkout_it_moved_to() {
 }
 
 #[test]
-fn workspace_move_command_hidden_without_capability() {
-    let mut ui = TestUi::new();
+fn the_command_picker_offers_a_workspace_move_only_with_the_capability() {
+    let movable = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
+    for (mut ui, offered) in [(TestUi::new(), false), (movable, true)] {
+        ui.key(key(KeyCode::Char('/')));
 
-    ui.key(key(KeyCode::Char('/')));
-    assert!(ui.app().composer().completion().is_some());
-
-    ui.assert_viewport_contains("/clear");
-    ui.assert_viewport_not_contains("/move");
-}
-
-#[test]
-fn workspace_move_command_visible_with_capability() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
-
-    ui.key(key(KeyCode::Char('/')));
-    assert!(ui.app().composer().completion().is_some());
-
-    ui.assert_viewport_contains("/move");
+        let picker = ui.viewport_text();
+        for command in ["/clear", "/resume", "/settings"] {
+            assert!(picker.contains(command), "{command}:\n{picker}");
+        }
+        assert_eq!(picker.contains("/move"), offered, "{picker}");
+    }
 }
 
 #[test]
@@ -76,16 +69,6 @@ fn workspace_picker_opens_with_existing_workspaces() {
     ui.assert_viewport_contains("/tmp/sandbox");
     ui.assert_viewport_not_contains("/home/user/code/current");
     ui.assert_viewport_contains("Create new workspace");
-}
-
-#[test]
-fn workspace_picker_shows_empty_state_when_no_workspaces() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
-
-    open_workspace_picker(&mut ui, vec![workspace_entry("/home/user/code/current", true)]);
-    assert!(ui.app().has_modal());
-
-    ui.assert_viewport_not_contains("No other workspaces available");
 }
 
 #[test]
@@ -112,18 +95,6 @@ fn workspace_picker_enter_selects_existing_workspace() {
     assert!(!ui.app().has_modal());
     let (request, _) = ui.held::<MoveWorkspace>();
     assert_eq!(request.target, WorkspaceMoveTarget::Existing { path: "/home/user/code/other".into() });
-}
-
-#[test]
-fn workspace_picker_enter_selects_create_new_and_shows_naming_mode() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
-
-    open_workspace_picker(&mut ui, vec![workspace_entry("/home/user/code/current", true)]);
-
-    ui.assert_viewport_contains("Create new workspace");
-
-    ui.key(key(KeyCode::Enter));
-    ui.assert_viewport_contains("New workspace");
 }
 
 #[test]
@@ -220,16 +191,4 @@ fn workspace_picker_filtering_hides_non_matching() {
     ui.assert_viewport_contains("project-a");
     ui.assert_viewport_not_contains("/tmp/test");
     ui.assert_viewport_not_contains("Create new");
-}
-
-#[test]
-fn workspace_picker_renders_on_narrow_terminal() {
-    let mut ui = TestUiBuilder::new().session(SessionCoreConfigBuilder::workspace_move).build();
-
-    open_workspace_picker(
-        &mut ui,
-        vec![workspace_entry("/home/user/code/current", true), workspace_entry("/home/user/code/project-a", false)],
-    );
-
-    ui.assert_viewport_contains("project-a");
 }

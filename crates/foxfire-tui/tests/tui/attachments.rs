@@ -87,20 +87,14 @@ fn duplicate_dropped_media_not_added_twice() {
 }
 
 #[test]
-fn submit_sends_pasted_media_with_the_prompt() {
+fn submit_sends_the_media_the_composer_showed_and_clears_it() {
     let mut app = with_media(&["photo.png"]).session(|session| session.prompt_capabilities(media_caps())).build();
     paste_media(&mut app, "photo.png");
+    app.assert_viewport_contains("attached image: photo.png");
     app.submit("describe this");
 
     let request = sent_prompt(&mut app);
     assert!(request.prompt.iter().any(|block| matches!(block, acp::ContentBlock::Image(_))), "{:?}", request.prompt);
-}
-
-#[test]
-fn submit_clears_pending_media() {
-    let mut app = with_media(&["photo.png"]).session(|session| session.prompt_capabilities(media_caps())).build();
-    submit_media(&mut app, "photo.png");
-
     assert_eq!(app.app().composer().pending_media().len(), 0);
     assert_eq!(app.app().composer().text(), "");
 }
@@ -129,14 +123,6 @@ fn backspace_does_not_remove_media_when_text_present() {
 
     assert_eq!(app.app().composer().pending_media().len(), 1);
     assert_eq!(app.app().composer().text(), "");
-}
-
-#[test]
-fn attachment_chips_render_in_layout() {
-    let mut app = with_media(&["photo.png"]).build();
-    paste_media(&mut app, "photo.png");
-
-    app.assert_viewport_contains("attached image: photo.png");
 }
 
 #[test]
@@ -199,9 +185,4 @@ fn paste_media(ui: &mut TestUi, name: &str) -> PathBuf {
     let path = ui.workspace().join(name);
     ui.paste(&path.to_string_lossy());
     path
-}
-
-fn submit_media(ui: &mut TestUi, name: &str) {
-    paste_media(ui, name);
-    ui.key(key(KeyCode::Enter));
 }

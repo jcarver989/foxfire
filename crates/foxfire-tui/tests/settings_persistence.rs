@@ -24,21 +24,13 @@ fn saving_keeps_the_other_sections_of_the_shared_file() -> io::Result<()> {
         let agents = json!({ "zed": { "type": "stdio", "command": "zed" } });
         fs::write(home.join("settings.json"), json!({ "agents": agents, "tui": {} }).to_string())?;
 
-        save_settings(&UiSettings { content_padding: Some(4), ..UiSettings::default() })?;
+        let settings = UiSettings { content_padding: Some(4), ..UiSettings::default() };
+        save_settings(&settings)?;
+        assert_eq!(load_or_create_settings(), settings);
 
         let saved: Value = serde_json::from_slice(&fs::read(home.join("settings.json"))?)?;
         assert_eq!(saved["agents"], agents);
         assert_eq!(saved["tui"]["contentPadding"], 4);
-        Ok(())
-    })
-}
-
-#[test]
-fn saved_settings_load_back() -> io::Result<()> {
-    in_settings_home("saved_settings_load_back", |_| {
-        let settings = UiSettings { content_padding: Some(4), ..UiSettings::default() };
-        save_settings(&settings)?;
-        assert_eq!(load_or_create_settings(), settings);
         Ok(())
     })
 }

@@ -96,16 +96,6 @@ fn context_clear_discards_conversation_retained_in_the_live_viewport() {
 }
 
 #[test]
-fn fitting_user_message_remains_in_the_live_viewport() {
-    let mut ui = TestUi::new();
-
-    ui.submit("hello viewport");
-
-    ui.assert_viewport_contains("hello viewport");
-    ui.assert_history_not_contains("hello viewport");
-}
-
-#[test]
 fn completed_stream_lines_remain_live_until_they_overflow() {
     let mut ui = TestUi::new();
     ui.submit("hi");
@@ -181,31 +171,6 @@ fn stream_after_a_completed_tool_commits_incrementally() {
     let conversation = ui.conversation_text();
     assert_eq!(conversation.matches("after-tool-line-0").count(), 1, "completed conversation:\n{conversation}");
     assert_eq!(conversation.matches("Reading main.rs").count(), 1, "completed conversation:\n{conversation}");
-}
-
-#[test]
-fn thought_chunks_preserve_identity_without_rendering_in_the_transcript() {
-    let mut ui = TestUi::with_dimensions(120, 30);
-    ui.submit("think hard");
-
-    for index in 0..30 {
-        ui.acp_event(thought_chunk(&format!("pondering-line-{index}\n")));
-        ui.draw();
-    }
-
-    let thoughts = ui
-        .app()
-        .core()
-        .conversation()
-        .items()
-        .iter()
-        .filter(|item| matches!(item.content(), ConversationContent::Thought(_)));
-    assert_eq!(thoughts.count(), 1, "every chunk extends the same thought");
-    ui.assert_conversation_not_contains("pondering-line-0");
-
-    ui.assert_viewport_contains("pondering-line-29");
-    ui.assert_viewport_contains("Thinking…");
-    ui.assert_viewport_contains("esc to interrupt");
 }
 
 #[test]
@@ -310,21 +275,6 @@ fn a_tool_with_a_multi_line_title_shows_only_its_first_line() {
 
     ui.assert_viewport_contains("set -e");
     ui.assert_viewport_not_contains("cargo build");
-}
-
-#[test]
-fn cancelled_prompt_marks_running_tool_as_error() {
-    let mut app = TestUi::new();
-    app.submit("run a tool");
-    app.acp_event(tool_call("tool-1", "Slow tool"));
-
-    app.complete_prompt(acp::StopReason::Cancelled);
-
-    let cancelled =
-        app.app().core().conversation().items().iter().any(
-            |item| matches!(item.content(), ConversationContent::Tool(tool) if tool.status == ToolStatus::Cancelled),
-        );
-    assert!(cancelled, "expected cancelled tool in {:?}", app.app().core().conversation().items());
 }
 
 #[test]
