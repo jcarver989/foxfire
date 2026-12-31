@@ -1,8 +1,8 @@
-use clankerdiff_ui_core::{Appearance, ReviewTheme, ThemeChoice, ThemeSelection};
-use std::{error::Error, sync::Arc};
+use foxfire_review_ui::{Appearance, ReviewTheme, ThemeChoice, ThemeSelection};
+use std::sync::Arc;
 
 #[test]
-fn preview_cancel_and_commit_use_the_same_selection_model() -> Result<(), Box<dyn Error>> {
+fn preview_cancel_and_commit_use_the_same_selection_model() -> Result<(), &'static str> {
     let original = ReviewTheme::default();
     let choices = ThemeChoice::catalog();
     let mut selection = ThemeSelection::new(&original, Arc::clone(&choices)).ok_or("empty catalog")?;
@@ -18,7 +18,7 @@ fn preview_cancel_and_commit_use_the_same_selection_model() -> Result<(), Box<dy
 }
 
 #[test]
-fn position_finds_a_theme_by_id() -> Result<(), Box<dyn Error>> {
+fn position_finds_a_theme_by_id() -> Result<(), &'static str> {
     let choices = ThemeChoice::catalog();
     let selection = ThemeSelection::new(&ReviewTheme::default(), Arc::clone(&choices)).ok_or("empty catalog")?;
     let last = choices.len() - 1;

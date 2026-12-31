@@ -1,8 +1,7 @@
-use clankerdiff_ui_core::{ReviewTheme, Rgba, TerminalPalette};
-use std::error::Error;
+use foxfire_review_ui::{ReviewTheme, Rgba, TerminalPalette, ThemeError};
 
 #[test]
-fn a_theme_with_a_canonical_terminal_palette_uses_it() -> Result<(), Box<dyn Error>> {
+fn a_theme_with_a_canonical_terminal_palette_uses_it() -> Result<(), ThemeError> {
     let palette = ReviewTheme::builtin("dracula")?.terminal_palette();
 
     assert_eq!(palette.ansi[1], Rgba::new(0xff, 0x55, 0x55, 255));
@@ -10,7 +9,7 @@ fn a_theme_with_a_canonical_terminal_palette_uses_it() -> Result<(), Box<dyn Err
 }
 
 #[test]
-fn other_themes_derive_their_ansi_colors_from_the_ui() -> Result<(), Box<dyn Error>> {
+fn other_themes_derive_their_ansi_colors_from_the_ui() -> Result<(), ThemeError> {
     let theme = ReviewTheme::builtin("alabaster")?;
     let palette = theme.terminal_palette();
 

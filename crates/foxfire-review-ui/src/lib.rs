@@ -1,3 +1,4 @@
+//! Adapted from the MIT-licensed `ClankerDiff` UI core (jcarver989/diff, 02a3e22).
 mod appearance;
 mod fuzzy;
 mod picker;
@@ -16,7 +17,7 @@ pub use selection::{ThemeChoice, ThemeSelection};
 pub use terminal::TerminalPalette;
 
 use arborium_theme::{HIGHLIGHTS, ThemeSlot, builtin, slot_to_highlight_index};
-pub use clankerdiff_fingerprint::{Fingerprint, FingerprintError};
+pub use clankerdiff_core::{DiffTone, Fingerprint, FingerprintError};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -25,26 +26,6 @@ use std::{
 };
 
 const THEME_VERSION: u32 = 3;
-
-/// Semantic tint for a diff cell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum DiffTone {
-    Context,
-    Added,
-    Removed,
-    Meta,
-}
-
-impl DiffTone {
-    #[must_use]
-    pub const fn marker(self) -> char {
-        match self {
-            Self::Added => '+',
-            Self::Removed => '-',
-            Self::Context | Self::Meta => ' ',
-        }
-    }
-}
 
 /// Foreground and background colors resolved for one [`DiffTone`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

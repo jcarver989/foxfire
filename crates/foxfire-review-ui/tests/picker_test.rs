@@ -1,4 +1,4 @@
-use clankerdiff_ui_core::{PickerOption, PickerRow, PickerState};
+use foxfire_review_ui::{PickerOption, PickerRow, PickerState};
 
 #[test]
 fn an_empty_query_keeps_every_option_in_order() {

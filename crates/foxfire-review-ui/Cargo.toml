@@ -1,18 +1,21 @@
 [package]
-name = "clankerdiff-ui-core"
-description = "Renderer-neutral themes, palettes and picker behavior for Diff and sibling apps"
-version = "0.10.14"
+name = "foxfire-review-ui"
+description = "Renderer-neutral themes, palettes and picker behavior for Foxfire reviews"
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[package.metadata.dist]
+dist = false
 
 [lints]
 workspace = true
 
 [dependencies]
 arborium-theme.workspace = true
-clankerdiff-fingerprint.workspace = true
+clankerdiff-core.workspace = true
 nucleo-matcher.workspace = true
 rouge-syntax.workspace = true
 rouge-theme.workspace = true

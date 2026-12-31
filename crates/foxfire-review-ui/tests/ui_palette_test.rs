@@ -1,14 +1,21 @@
-use clankerdiff_ui_core::{
+use foxfire_review_ui::{
     ButtonVariant, ControlState, DiffPalette, InteractionState, NoticeTone, ReviewTheme, Rgba, SelectionState,
     ThemeError, UiPalette,
 };
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    error::Error,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestResult = Result<(), PaletteError>;
+
+#[derive(Debug, thiserror::Error)]
+enum PaletteError {
+    #[error(transparent)]
+    Theme(#[from] ThemeError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    Missing(&'static str),
+}
 
 #[test]
 fn sage_notices_preserve_semantic_colors() -> TestResult {
@@ -48,7 +55,7 @@ fn every_catalog_entry_has_an_explicit_complete_palette() -> TestResult {
     for descriptor in catalog {
         let theme = ReviewTheme::builtin(&descriptor.id)?;
         let loaded = serde_json::to_value(theme.ui)?;
-        for (role, color) in expected[&descriptor.id].as_object().ok_or("missing ui object")? {
+        for (role, color) in expected[&descriptor.id].as_object().ok_or(PaletteError::Missing("missing ui object"))? {
             assert_eq!(&loaded[role], color, "{}.{role}", descriptor.id);
         }
         assert_ne!(theme.ui.text_secondary, theme.ui.text_muted, "{}", descriptor.id);
@@ -74,11 +81,11 @@ fn ui_is_independent_and_every_channel_affects_revision() -> TestResult {
         })
         .build();
     let document: Value = serde_json::from_slice(&theme.to_bytes()?)?;
-    let colors = document["ui"].as_object().ok_or("missing UI object")?;
+    let colors = document["ui"].as_object().ok_or(PaletteError::Missing("missing UI object"))?;
     for role in colors.keys() {
         for channel in ["r", "g", "b", "a"] {
             let mut changed = document.clone();
-            let value = changed["ui"][role][channel].as_u64().ok_or("missing color channel")?;
+            let value = changed["ui"][role][channel].as_u64().ok_or(PaletteError::Missing("missing color channel"))?;
             changed["ui"][role][channel] = json!((value + 1) % 256);
             let changed = ReviewTheme::from_bytes(theme.id().clone(), &serde_json::to_vec(&changed)?)?;
             assert_ne!(theme.revision(), changed.revision(), "{role}.{channel}");
@@ -117,12 +124,16 @@ fn theme_documents_require_current_schema_and_complete_ui() -> TestResult {
         ));
     }
     document["version"] = json!(3);
-    let mut incomplete_ui = document.as_object_mut().ok_or("missing document")?.remove("ui").ok_or("missing ui")?;
+    let mut incomplete_ui = document
+        .as_object_mut()
+        .ok_or(PaletteError::Missing("missing document"))?
+        .remove("ui")
+        .ok_or(PaletteError::Missing("missing ui"))?;
     assert!(matches!(
         ReviewTheme::from_bytes(theme.id().clone(), &serde_json::to_vec(&document)?),
         Err(ThemeError::Parse { .. })
     ));
-    incomplete_ui.as_object_mut().ok_or("missing ui object")?.remove("info");
+    incomplete_ui.as_object_mut().ok_or(PaletteError::Missing("missing ui object"))?.remove("info");
     for ui in [Value::Null, incomplete_ui] {
         document["ui"] = ui;
         assert!(matches!(
@@ -147,9 +158,9 @@ fn sage_layers_chrome_canvas_and_elevated_surfaces() -> TestResult {
 #[test]
 fn palettes_without_layer_tokens_derive_them_from_their_roles() -> TestResult {
     let mut document: Value = serde_json::from_slice(&ReviewTheme::sage()?.to_bytes()?)?;
-    let ui = document["ui"].as_object_mut().ok_or("missing ui object")?;
+    let ui = document["ui"].as_object_mut().ok_or(PaletteError::Missing("missing ui object"))?;
     for role in ["chrome", "elevated", "input", "border_subtle"] {
-        ui.remove(role).ok_or("missing layer token")?;
+        ui.remove(role).ok_or(PaletteError::Missing("missing layer token"))?;
     }
     let ui = ReviewTheme::from_bytes(ReviewTheme::sage()?.id().clone(), &serde_json::to_vec(&document)?)?.ui;
     assert_eq!(ui.chrome, ui.surface);

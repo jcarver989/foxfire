@@ -1,8 +1,8 @@
-use clankerdiff_ui_core::{Fingerprint, FontStyle, ReviewTheme, Rgba, SyntaxTheme};
+use foxfire_review_ui::{Fingerprint, FontStyle, ReviewTheme, Rgba, SyntaxTheme, ThemeError};
 use rouge_syntax::{DocumentHighlights, analyze};
-use std::{error::Error, ops::Range};
+use std::ops::Range;
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestResult = Result<(), ThemeError>;
 
 #[test]
 fn matches_sage_syntax_highlight_snapshots() -> TestResult {

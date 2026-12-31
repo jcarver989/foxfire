@@ -1,8 +1,7 @@
-use clankerdiff_ui_core::{Appearance, ReviewTheme, ThemePair};
-use std::error::Error;
+use foxfire_review_ui::{Appearance, ReviewTheme, ThemeError, ThemePair};
 
 #[test]
-fn every_built_in_theme_reports_the_appearance_its_catalog_entry_declares() -> Result<(), Box<dyn Error>> {
+fn every_built_in_theme_reports_the_appearance_its_catalog_entry_declares() -> Result<(), ThemeError> {
     for descriptor in ReviewTheme::catalog() {
         let expected = if descriptor.is_dark { Appearance::Dark } else { Appearance::Light };
         assert_eq!(ReviewTheme::builtin(&descriptor.id)?.appearance(), expected, "{}", descriptor.id);
@@ -19,7 +18,7 @@ fn a_pair_sets_and_reads_back_the_theme_for_each_appearance() {
 }
 
 #[test]
-fn a_pair_round_trips_through_json() -> Result<(), Box<dyn Error>> {
+fn a_pair_round_trips_through_json() -> serde_json::Result<()> {
     let pair = ThemePair { light: "alabaster".to_owned(), dark: "nord".to_owned() };
     let json = serde_json::to_string(&pair)?;
     assert_eq!(json, r#"{"light":"alabaster","dark":"nord"}"#);
@@ -29,7 +28,7 @@ fn a_pair_round_trips_through_json() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn a_pair_missing_a_theme_reads_the_default_for_it() -> Result<(), Box<dyn Error>> {
+fn a_pair_missing_a_theme_reads_the_default_for_it() -> serde_json::Result<()> {
     let pair: ThemePair = serde_json::from_str(r#"{"dark":"nord"}"#)?;
     assert_eq!(pair.light, ThemePair::default().light);
     assert_eq!(pair.dark, "nord");
