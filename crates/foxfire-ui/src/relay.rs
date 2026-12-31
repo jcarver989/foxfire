@@ -13,7 +13,7 @@ use crate::ui::{
     SettingsField, SettingsModel, ThreadShell, cloud_section, settings, settings_button, sidebar_group,
     sidebar_thread_row, thread_status_icon,
 };
-use crate::workspace::{Header, ThreadTab, Workspace};
+use crate::workspace::{Header, Workspace};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_blocks::session::RuntimeLease;
 use rouge::core::{
@@ -219,9 +219,8 @@ impl RelayApp {
     fn conversation(self) -> Div {
         let session = self.session;
         let (thread, workspace) = session.open();
-        let gutter = workspace.chat().transcript.gutter();
         let header = thread_header(
-            move || if workspace.tab() == ThreadTab::Chat { gutter.get() } else { 0.0 },
+            move || workspace.gutter(),
             self.shell.reopen(),
             dynamic(move || breadcrumb().test_id("thread-path").min_w(0.0).current(session.title())),
             move || thread.with_core(|core| core.session().agent_name().to_owned()).unwrap_or_default(),

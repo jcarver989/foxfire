@@ -3,7 +3,7 @@ use crate::ui::{ActiveReviewTheme, IconName, empty_state};
 use clankerdiff_core::{DiffReviewCommand, DiffReviewEvent, DiffSide, FilesMode, RepoPath, SourcePath, TargetLocation};
 use clankerdiff_rouge::{DiffClientView, DiffViewerOptions, ReviewHandle, ReviewOutput};
 use rouge::core::{Styled, View, WindowHandle, div, dynamic, view, window_handle};
-use rouge::reactive::{Callback, Memo, Scope, Signal, effect, memo, signal, untrack};
+use rouge::reactive::{Callback, Memo, Scope, Signal, effect, memo, signal, untrack, watch};
 use std::sync::Arc;
 
 /// A thread's changed files and the rest of its repository, with review comments on them.
@@ -37,11 +37,7 @@ impl Files {
             on_copied: Callback::from(on_copied),
             scope: Scope::new(),
         };
-        let review = memo(move || thread.review().map(|state| Arc::as_ptr(&state) as usize));
-        effect(move || {
-            review.get();
-            untrack(|| files.sync());
-        });
+        watch(move || thread.review().map(|state| Arc::as_ptr(&state) as usize), move |_, _| files.sync());
         effect(move || {
             let theme = ActiveReviewTheme::current().review();
             untrack(|| {

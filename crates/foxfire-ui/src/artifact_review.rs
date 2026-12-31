@@ -8,7 +8,7 @@ use foxfire_core::elicitation::{
     ArtifactReviewElicitationMeta, ArtifactReviewSubmission, ElicitationAnswer, ElicitationId,
 };
 use rouge::core::{Styled, View, WindowHandle, div, dynamic, view, window_handle};
-use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, spawn, stored, untrack};
+use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, spawn, stored, untrack, watch};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -41,11 +41,7 @@ impl ArtifactReview {
             window: window_handle(),
             scope: Scope::new(),
         };
-        let pending = memo(move || thread.pending_review().map(|(id, _)| id));
-        effect(move || {
-            let pending = pending.get();
-            untrack(|| review.sync(pending));
-        });
+        watch(move || thread.pending_review().map(|(id, _)| id), move |pending, _| review.sync(*pending));
         effect(move || {
             let theme = ActiveReviewTheme::current().review();
             untrack(|| {

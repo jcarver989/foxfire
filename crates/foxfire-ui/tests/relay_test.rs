@@ -16,9 +16,7 @@ async fn a_conversation_is_held_with_a_relay() -> Result<(), TestError> {
     browser
         .until(|ui| ui.bounds_of("composer-text").is_some() && ui.bounds_of("new-thread-connecting").is_none())
         .await;
-    browser.press_on("composer-text").await?;
-    browser.ui.type_text("hello?");
-    assert!(browser.ui.press("enter"));
+    browser.say("hello?").await?;
     browser.until(|ui| ui.text_bounds("Hello from the relay.").is_some()).await;
     Ok(())
 }
@@ -26,16 +24,12 @@ async fn a_conversation_is_held_with_a_relay() -> Result<(), TestError> {
 #[tokio::test]
 async fn a_permission_can_be_granted_or_left_with_escape() -> Result<(), TestError> {
     let mut browser = BrowserBuilder::pointer().agent(asks_permission).open().await?;
-    browser.press_on("composer-text").await?;
-    browser.ui.type_text("run it");
-    assert!(browser.ui.press("enter"));
+    browser.say("run it").await?;
     browser.until(|ui| ui.bounds_of("thread-relay-status-needs-input-speech-bubble").is_some()).await;
     browser.press_on("permission-option-0").await?;
     browser.until(|ui| ui.bounds_of("elicitation").is_none()).await;
 
-    browser.press_on("composer-text").await?;
-    browser.ui.type_text("run it again");
-    assert!(browser.ui.press("enter"));
+    browser.say("run it again").await?;
     browser.until(|ui| ui.bounds_of("elicitation").is_some()).await;
     assert!(browser.ui.press("escape"));
     browser.until(|ui| ui.bounds_of("elicitation").is_none()).await;
@@ -239,9 +233,7 @@ async fn the_phone_shell_has_the_same_tabs() -> Result<(), TestError> {
 #[tokio::test]
 async fn a_dropped_connection_comes_back_with_the_transcript_and_draft_in_place() -> Result<(), TestError> {
     let mut browser = BrowserBuilder::pointer().open().await?;
-    browser.press_on("composer-text").await?;
-    browser.ui.type_text("first prompt");
-    assert!(browser.ui.press("enter"));
+    browser.say("first prompt").await?;
     browser.until(|ui| ui.text_bounds("Hello from the relay.").is_some()).await;
     browser.ui.type_text("unsent draft");
 

@@ -10,19 +10,24 @@ use crate::{ArtifactReview, Files};
 use agent_client_protocol::v2::schema as acp;
 use clankerdiff_core::RepoPath;
 use rouge::core::{AnyView, Color, Div, Ground, Motion, Styled, View, div, dynamic, motion, show, text, view};
-use rouge::reactive::{Callback, Signal, effect, memo, signal, untrack};
+use rouge::reactive::{Callback, Signal, memo, signal, untrack, watch};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
 /// A thread's conversation, files and artifact review, and which of them is shown.
 #[derive(Clone, Copy)]
 pub struct Workspace {
-    thread: Thread,
-    tab: Signal<ThreadTab>,
-    changes_seen: Signal<Option<usize>>,
+    tabs: Tabs,
     chat: ChatPane,
     files: Files,
     review: ArtifactReview,
+}
+
+#[derive(Clone, Copy)]
+struct Tabs {
+    thread: Thread,
+    shown: Signal<ThreadTab>,
+    changes_seen: Signal<Option<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,37 +46,31 @@ pub enum Header {
 
 impl Workspace {
     pub fn new(thread: Thread, platform: Rc<dyn ChatPlatform>) -> Self {
-        let tab = signal(ThreadTab::Chat);
-        let changes_seen = signal(None);
-        let show = move |next: ThreadTab| show_tab(thread, tab, changes_seen, next);
+        let tabs = Tabs { thread, shown: signal(ThreadTab::Chat), changes_seen: signal(None) };
         let toasts = Toasts::current();
         let files = Files::new(
             thread,
-            move || show(ThreadTab::Chat),
+            move || tabs.show(ThreadTab::Chat),
             move || toasts.show(toast("Review copied").tone(NoticeTone::Positive)),
         );
         let review = ArtifactReview::new(thread, platform.clone(), move || {
-            if tab.get_untracked() == ThreadTab::Review {
-                show(ThreadTab::Chat);
+            if tabs.shown.get_untracked() == ThreadTab::Review {
+                tabs.show(ThreadTab::Chat);
             }
         });
         let chat = ChatPane::new(
             thread,
             platform,
-            move |location| open_location(thread, &files, tab, changes_seen, &location),
-            move || show(ThreadTab::Review),
+            move |location| tabs.open_location(&files, &location),
+            move || tabs.show(ThreadTab::Review),
         );
         thread.on_event(move |event| {
             if event == ThreadEvent::ReviewSubmitted {
-                show(ThreadTab::Chat);
+                tabs.show(ThreadTab::Chat);
             }
         });
-        let changed = memo(move || changed_files(thread));
-        effect(move || {
-            changed.get();
-            untrack(|| see_changes(thread, tab, changes_seen));
-        });
-        Self { thread, tab, changes_seen, chat, files, review }
+        watch(move || changed_files(thread), move |_, _| tabs.see_changes());
+        Self { tabs, chat, files, review }
     }
 
     pub fn chat(self) -> ChatPane {
@@ -83,11 +82,16 @@ impl Workspace {
     }
 
     pub fn tab(self) -> ThreadTab {
-        self.tab.get()
+        self.tabs.shown.get()
+    }
+
+    /// How far a floating header keeps from the edge, clear of the conversation's scrollbar.
+    pub fn gutter(self) -> f32 {
+        if self.tab() == ThreadTab::Chat { self.chat.transcript.gutter().get() } else { 0.0 }
     }
 
     pub fn show(self, tab: ThreadTab) {
-        show_tab(self.thread, self.tab, self.changes_seen, tab);
+        self.tabs.show(tab);
     }
 
     pub fn open_file(self, path: RepoPath, line: Option<u32>) {
@@ -97,11 +101,11 @@ impl Workspace {
 
     /// What the chosen tab shows, with a fresh thread's fire and the dock around its conversation.
     pub fn view<T: View>(self, header: Header, dock: impl Fn(Motion) -> T + 'static) -> Div {
-        let thread = self.thread;
+        let thread = self.tabs.thread;
         let reveal = motion(1.0);
-        let chat = memo(move || self.tab.get() == ThreadTab::Chat);
+        let chat = memo(move || self.tab() == ThreadTab::Chat);
         let fresh = memo(move || chat.get() && thread.is_fresh());
-        let shown = memo(move || self.tab.get());
+        let shown = memo(move || self.tab());
         let content = dynamic(move || match (shown.get(), header) {
             (ThreadTab::Chat, Header::Floating) => untrack(|| self.chat.transcript.view()).into_any(),
             (ThreadTab::Chat, Header::Above) => untrack(|| self.chat.transcript.below_header().view()).into_any(),
@@ -125,7 +129,7 @@ impl Workspace {
 
     /// Chooses what is shown, and marks what happened out of sight.
     pub fn switch(self) -> impl View {
-        let (thread, tab, seen) = (self.thread, self.tab, self.changes_seen);
+        let Tabs { thread, shown: tab, changes_seen: seen } = self.tabs;
         let files = memo(move || changed_files(thread));
         let working = memo(move || match thread.status() {
             _ if tab.get() == ThreadTab::Chat => None,
@@ -165,7 +169,7 @@ impl Workspace {
     }
 
     fn review_pill(self) -> impl View {
-        let (tab, files) = (self.tab, self.files);
+        let (tab, files) = (self.tabs.shown, self.files);
         let comments =
             memo(move || Some(files.comments()).filter(|&comments| tab.get() == ThreadTab::Files && comments > 0));
         popping(comments, move |comments| {
@@ -184,34 +188,30 @@ impl Workspace {
     }
 }
 
-fn show_tab(thread: Thread, tab: Signal<ThreadTab>, seen: Signal<Option<usize>>, next: ThreadTab) {
-    if next == ThreadTab::Review && !thread.has_pending_review() {
-        return;
+impl Tabs {
+    fn show(self, next: ThreadTab) {
+        if next == ThreadTab::Review && !self.thread.has_pending_review() {
+            return;
+        }
+        self.shown.set(next);
+        self.see_changes();
     }
-    tab.set(next);
-    see_changes(thread, tab, seen);
-}
 
-fn see_changes(thread: Thread, tab: Signal<ThreadTab>, seen: Signal<Option<usize>>) {
-    if tab.get_untracked() == ThreadTab::Files {
-        seen.set_if_changed(untrack(|| changed_files(thread)));
+    fn see_changes(self) {
+        if self.shown.get_untracked() == ThreadTab::Files {
+            self.changes_seen.set_if_changed(untrack(|| changed_files(self.thread)));
+        }
     }
-}
 
-fn open_location(
-    thread: Thread,
-    files: &Files,
-    tab: Signal<ThreadTab>,
-    seen: Signal<Option<usize>>,
-    location: &acp::ToolCallLocation,
-) {
-    let path = location.path.0.as_path();
-    let Some(file) = thread.listed_files().ok().and_then(|files| files.repo_path(path)) else {
-        let message = format!("Can't open {}: it isn't in this thread's repository", path.display());
-        return thread.report_error(&message);
-    };
-    show_tab(thread, tab, seen, ThreadTab::Files);
-    files.open(file, location.line.map(NonZeroU32::get));
+    fn open_location(self, files: &Files, location: &acp::ToolCallLocation) {
+        let path = location.path.0.as_path();
+        let Some(file) = self.thread.listed_files().ok().and_then(|files| files.repo_path(path)) else {
+            let message = format!("Can't open {}: it isn't in this thread's repository", path.display());
+            return self.thread.report_error(&message);
+        };
+        self.show(ThreadTab::Files);
+        files.open(file, location.line.map(NonZeroU32::get));
+    }
 }
 
 fn below(header: Header, content: impl View) -> AnyView {

@@ -1,3 +1,4 @@
+use super::NoPlatform;
 use agent_client_protocol::v2::schema::Implementation;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_acp::websocket::Endpoint;
@@ -9,7 +10,6 @@ use foxfire_core::connection::Connection;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::testing::websocket;
 use foxfire_runtime::{RpcServer, Runtime as BlockRuntime, RuntimeError};
-use foxfire_ui::platform::ChatPlatform;
 use foxfire_ui::relay::relay_view;
 use foxfire_ui::ui::ActiveReviewTheme;
 use rouge::core::testing::{TestError as UiError, TestUi};
@@ -177,13 +177,14 @@ impl Browser {
         self.connections.send_modify(|dropped| *dropped += 1);
     }
 
+    pub(crate) async fn say(&mut self, text: &str) -> Result<(), TestError> {
+        self.press_on("composer-text").await?;
+        self.ui.type_text(text);
+        assert!(self.ui.press("enter"));
+        Ok(())
+    }
+
     pub(crate) fn theme_id(&self) -> String {
         self.theme.review_signal().get_untracked().id().to_string()
     }
-}
-
-struct NoPlatform;
-
-impl ChatPlatform for NoPlatform {
-    fn open(&self, _: &str) {}
 }

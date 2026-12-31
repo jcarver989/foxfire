@@ -14,6 +14,7 @@ use rouge::reactive::spawn_tokio;
 #[cfg(target_arch = "wasm32")]
 use std::future::Ready;
 use std::future::{Future, ready};
+use std::iter::from_fn;
 #[cfg(not(target_arch = "wasm32"))]
 use std::pin::Pin;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -41,19 +42,10 @@ pub fn drive<T>(open: impl FnOnce(Launches) -> T) -> SessionLink
 where
     T: Future<Output = Result<OpenedSession, ConnectFailure>> + MaybeSend + 'static,
 {
-    start_link(|messages, intents| {
-        let opening = open(Launches(messages.clone()));
-        run(opening, intents, messages)
-    })
-}
-
-fn start_link<T>(run: impl FnOnce(UnboundedSender<SessionEvent>, UnboundedReceiver<Intent>) -> T) -> SessionLink
-where
-    T: Future<Output = ()> + MaybeSend + 'static,
-{
     let (intents, intents_rx) = unbounded_channel();
     let (messages, events) = unbounded_channel();
-    start(run(messages, intents_rx).in_current_span());
+    let opening = open(Launches(messages.clone()));
+    start(run(opening, intents_rx, messages).in_current_span());
     SessionLink { intents, events }
 }
 
@@ -148,14 +140,7 @@ async fn run(
         return;
     };
     let (config, mut runtime) = *session;
-    let mut replay = Vec::new();
-    while let Some(input) = runtime.try_next() {
-        let closed = is_closed(&input);
-        replay.push(input);
-        if closed {
-            break;
-        }
-    }
+    let replay = from_fn(|| runtime.try_next()).collect();
     let mut review_pending = true;
     if hand_off(&messages, config, replay, started) {
         loop {

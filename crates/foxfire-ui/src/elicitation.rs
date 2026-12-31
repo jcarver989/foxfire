@@ -7,7 +7,7 @@ use foxfire_core::elicitation::{
     accept_content,
 };
 use rouge::core::{AnyView, Ink, Styled, Theme, View, div, dynamic, text, view};
-use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, stored, untrack};
+use rouge::reactive::{Callback, Scope, Signal, Stored, memo, signal, stored, watch};
 use std::rc::Rc;
 
 #[derive(Clone, Copy)]
@@ -48,11 +48,7 @@ impl ElicitationCard {
             platform: stored(platform),
             scope: Scope::new(),
         };
-        let id = memo(move || thread.elicitation().map(|(id, _)| id));
-        effect(move || {
-            let id = id.get();
-            untrack(|| card.sync(id));
-        });
+        watch(move || thread.elicitation().map(|(id, _)| id), move |id, _| card.sync(*id));
         card
     }
 

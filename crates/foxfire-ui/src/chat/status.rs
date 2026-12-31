@@ -9,7 +9,7 @@ use rouge::core::{
     Cursor, Div, Ease, Ground, Ink, Keyframes, Placement, Pose, Styled, View, anchor, div, dynamic, each, show, switch,
     text, view, window_focused,
 };
-use rouge::reactive::{Memo, Scope, Signal, effect, memo, signal, sleep, stored, untrack};
+use rouge::reactive::{Memo, Scope, Signal, memo, signal, sleep, stored, watch};
 use rouge::widgets::popover;
 use std::cell::Cell;
 use std::time::Duration;
@@ -35,11 +35,7 @@ impl StatusLine {
             plan_open: signal(false),
             scope: Scope::new(),
         };
-        let running = memo(move || doing(thread).is_some());
-        effect(move || {
-            let running = running.get();
-            untrack(|| status.sync(running));
-        });
+        watch(move || doing(thread).is_some(), move |running, _| status.sync(*running));
         status
     }
 
@@ -368,7 +364,7 @@ fn clock(duration: Duration) -> String {
 
 fn visible_plan(conversation: &Conversation) -> Option<Vec<acp::PlanEntry>> {
     let entries = conversation.plan()?.entries.as_slice();
-    let finished = conversation.turn().is_idle() && entries.iter().all(|entry| is_plan_entry_finished(&entry.status));
+    let finished = !conversation.is_running() && entries.iter().all(|entry| is_plan_entry_finished(&entry.status));
     (!entries.is_empty() && !finished).then(|| entries.to_vec())
 }
 

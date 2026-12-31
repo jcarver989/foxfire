@@ -42,7 +42,7 @@ use rouge::widgets::MarkdownRows;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 use std::sync::Arc;
 use tools::{ToolActions, ToolCard, ToolFold, ToolPreviews, turn_line};
@@ -236,7 +236,11 @@ impl Transcript {
                 let row = at(index);
                 let item = row.filter(|row| row.is_item());
                 let folds = item.map(|row| (self.expanded(Fold::Item(row.id)), self.expanded(Fold::Full(row.id))));
-                hash(&(self.summary.with(|s| s.conversation), &row, folds))
+                BuildHasherDefault::<DefaultHasher>::default().hash_one((
+                    self.summary.with(|s| s.conversation),
+                    &row,
+                    folds,
+                ))
             });
         let rows = virtual_list(source, ROW_ESTIMATE, move |index| untrack(|| self.row(at(index))))
             .measure_rows()
@@ -662,12 +666,6 @@ fn prompt_text(blocks: &[acp::ContentBlock]) -> String {
             _ => None,
         })
         .collect()
-}
-
-pub(crate) fn hash(value: &impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
 }
 
 const FADE_HEIGHT: f32 = Space::X6.px();
