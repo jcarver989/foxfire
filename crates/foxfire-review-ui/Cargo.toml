@@ -1,0 +1,21 @@
+[package]
+name = "clankerdiff-ui-core"
+description = "Renderer-neutral themes, palettes and picker behavior for Diff and sibling apps"
+version = "0.10.14"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arborium-theme.workspace = true
+clankerdiff-fingerprint.workspace = true
+nucleo-matcher.workspace = true
+rouge-syntax.workspace = true
+rouge-theme.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
