@@ -25,7 +25,7 @@ pub use app::{
     DesktopApp, DesktopConfig, NewCloudThread, NewThread, OpenFile, OpenSettings, OpenThreadSwitcher, SelectNextThread,
     SelectPreviousThread, ShowChat, ShowFiles, ToggleSidebar,
 };
-pub use clankerdiff_ui_core::{AppearanceMode, ThemePreference};
+pub use foxfire_review_ui::{AppearanceMode, ThemePreference};
 
 // macOS's system allocator corrupts its own bookkeeping when the UI thread follows a new review
 // document while short-lived blocking-pool threads prepare syntax, aborting with "pointer being

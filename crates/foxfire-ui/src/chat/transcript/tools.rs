@@ -6,13 +6,13 @@ use crate::ui::{
 };
 use agent_client_protocol::v2::schema as acp;
 use clankerdiff_core::{DiffDocument, LineStat};
-use clankerdiff_rouge::PatchPreview;
-use clankerdiff_rouge::style::stat_badges;
-use clankerdiff_ui_core::ReviewTheme;
 use foxfire_acp::content::first_line;
 use foxfire_acp::conversation::{
     ConversationItem, ConversationItemId, Revision, SubAgent, ToolCall, ToolStatus, diff_change_label,
 };
+use foxfire_review_rouge::PatchPreview;
+use foxfire_review_rouge::style::stat_badges;
+use foxfire_review_ui::ReviewTheme;
 use rouge::core::{
     AnyView, Cursor, Div, FocusHandle, Ground, Ink, SpanStyle, Styled, TextBreak, View, div, dynamic, rich_text,
     switch, text, view,

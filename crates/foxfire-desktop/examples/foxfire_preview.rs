@@ -1,10 +1,10 @@
-use clankerdiff_ui_core::ReviewTheme;
 use clap::Parser;
 use foxfire_desktop::branding::APP_NAME;
 use foxfire_desktop::ui::{
     ActiveReviewTheme, ActivityMotion, ActivityState, ButtonVariant, ControlSize, Icon, IconName, UI_FONT, UiStyles,
     activity, button, tokens::Space,
 };
+use foxfire_review_ui::ReviewTheme;
 use rouge::core::{Color, Styled, View, div, scroll, text, view};
 use rouge::reactive::{Runtime, signal, sleep, spawn};
 use rouge::{App, WindowOptions};

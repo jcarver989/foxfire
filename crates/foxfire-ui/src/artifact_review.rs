@@ -3,10 +3,10 @@ use crate::thread::Thread;
 use crate::ui::ActiveReviewTheme;
 use clankerdiff_core::ReviewCapabilities;
 use clankerdiff_markdown::{MarkdownDocument, MarkdownReviewDecision, MarkdownReviewEvent, MarkdownReviewSubmission};
-use clankerdiff_rouge::{MarkdownController, MarkdownHandle, MarkdownOutput, markdown_review_view};
 use foxfire_core::elicitation::{
     ArtifactReviewElicitationMeta, ArtifactReviewSubmission, ElicitationAnswer, ElicitationId,
 };
+use foxfire_review_rouge::{MarkdownController, MarkdownHandle, MarkdownOutput, markdown_review_view};
 use rouge::core::{Styled, View, WindowHandle, div, dynamic, view, window_handle};
 use rouge::reactive::{Callback, Scope, Signal, Stored, effect, memo, signal, spawn, stored, untrack, watch};
 use std::rc::Rc;

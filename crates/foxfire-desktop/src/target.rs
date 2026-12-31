@@ -2,12 +2,11 @@ use crate::agents::{AgentProfile, AgentTransport, CommandLine, EndpointSource, e
 use crate::variables::VarError;
 use agent_client_protocol::v2::schema::{AuthMethodId, Implementation};
 use agent_client_protocol::{Client, DynConnectTo};
-use clankerdiff_client::ConnectionHeader;
 use foxfire_acp::process::AgentProcess;
 use foxfire_acp::websocket::{self, Endpoint};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_artifacts::store::StoreError;
-use foxfire_blocks::session::ReviewOverride;
+use foxfire_blocks::session::{ConnectionHeader, ReviewOverride};
 use foxfire_core::connection::{Connection, ConnectionError, Session};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_remote::{AcpTarget, Channel, Invocation, RemoteError, RemoteSpec, Remotes};

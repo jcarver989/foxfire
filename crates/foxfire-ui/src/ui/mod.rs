@@ -25,8 +25,8 @@ pub use shell::{
 };
 pub use side_panel::{MIN_MAIN_WIDTH, PanelWidth};
 
-pub use clankerdiff_rouge::theme::{ActiveReviewTheme, ThemePickerEvent, theme_picker};
-pub use clankerdiff_ui_core::{ThemeChoice, ThemePair, ThemePreference};
+pub use foxfire_review_rouge::theme::{ActiveReviewTheme, ThemePickerEvent, theme_picker};
+pub use foxfire_review_ui::{ThemeChoice, ThemePair, ThemePreference};
 pub use rouge::core::{Theme, appearance};
 pub use rouge_widgets::*;
 

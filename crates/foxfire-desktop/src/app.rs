@@ -21,9 +21,9 @@ use crate::ui::{
     appearance, picker_closed, search_modal, themes,
 };
 use clankerdiff_core::RepoPath;
-use clankerdiff_rouge::ReviewHandle;
 use foxfire_core::settings::SettingsFile;
 use foxfire_remote::Remotes;
+use foxfire_review_rouge::ReviewHandle;
 use foxfire_ui::workspace::ThreadTab;
 use rouge::core::{AnyView, Div, View, WindowHandle, dynamic, window_focused, window_handle, window_size, zoom};
 use rouge::persist::Storage;

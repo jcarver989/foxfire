@@ -1,7 +1,7 @@
 //! The user's choice among the built-in review themes.
 
 use super::ActiveReviewTheme;
-use clankerdiff_ui_core::{Appearance, ReviewTheme, ThemePair, ThemePreference};
+use foxfire_review_ui::{Appearance, ReviewTheme, ThemePair, ThemePreference};
 use rouge::core::appearance;
 use rouge::persist::Storage;
 use rouge::reactive::spawn;

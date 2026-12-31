@@ -7,8 +7,8 @@ use crate::ui::{
     notification,
 };
 use agent_client_protocol::v2::schema::AuthMethodAgent;
-use clankerdiff_rouge::{ReviewHandle, diff_view};
 use foxfire_core::session_model::agent_sign_in_methods;
+use foxfire_review_rouge::{ReviewHandle, diff_view};
 use rouge::core::{
     AnyView, Cursor, Div, Fit, ImageSource, Ink, Styled, View, WindowHandle, div, dynamic, image, pct, px, text, view,
 };

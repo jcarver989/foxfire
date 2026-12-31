@@ -1,7 +1,7 @@
 use crate::thread::{Thread, ThreadEvent};
 use crate::ui::{ActiveReviewTheme, IconName, empty_state};
 use clankerdiff_core::{DiffReviewCommand, DiffReviewEvent, DiffSide, FilesMode, RepoPath, SourcePath, TargetLocation};
-use clankerdiff_rouge::{DiffClientView, DiffViewerOptions, ReviewHandle, ReviewOutput};
+use foxfire_review_rouge::{DiffClientView, DiffViewerOptions, ReviewHandle, ReviewOutput};
 use rouge::core::{Styled, View, WindowHandle, div, dynamic, view, window_handle};
 use rouge::reactive::{Callback, Memo, Scope, Signal, effect, memo, signal, untrack, watch};
 use std::sync::Arc;

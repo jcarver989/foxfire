@@ -237,7 +237,7 @@ async fn an_agent_without_a_diff_endpoint_has_no_review_source_of_its_own() -> R
 async fn a_remotes_diff_is_reviewed_over_the_stdio_of_its_diff_command_on_the_threads_instance() -> Result<(), TestError>
 {
     let remote = RemoteSpec {
-        diff: Some(Channel::Stdio(words(&["remote", "exec", "${ID}", "clankerdiff", "serve", "--stdio"]))),
+        diff: Some(Channel::Stdio(words(&["remote", "exec", "${ID}", "foxfire-relay", "stdio"]))),
         ..launching_remote("docker", "/docker")
     };
 
@@ -247,7 +247,7 @@ async fn a_remotes_diff_is_reviewed_over_the_stdio_of_its_diff_command_on_the_th
         panic!("a stdio review: {source:?}")
     };
     assert_eq!(program, "remote");
-    assert_eq!(args, ["exec", "c1", "clankerdiff", "serve", "--stdio"]);
+    assert_eq!(args, ["exec", "c1", "foxfire-relay", "stdio"]);
     assert_eq!(dir, PathBuf::from("/docker"), "the command runs in the remote's directory");
     Ok(())
 }

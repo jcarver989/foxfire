@@ -1,10 +1,10 @@
 use crate::harness::{DesktopHarnessBuilder, launching_remote, static_remote};
 use crate::support::{Edges, TestError, choose, replying};
-use clankerdiff_client::ConnectionState;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::remotes::{InstanceState, RemoteSpec};
 use foxfire_desktop::target::SessionTarget;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
+use foxfire_review::ConnectionState;
 use foxfire_ui::backend::ConnectFailure;
 use rouge::core::testing::TestResult;
 use std::fs;

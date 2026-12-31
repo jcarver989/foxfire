@@ -2,12 +2,12 @@ use crate::harness::{DesktopHarness, DesktopHarnessBuilder};
 use crate::support::{
     Edges, TestError, define_agent, files_mode, replying, serve_diff, serve_websocket, texts, write_agents_file,
 };
-use clankerdiff_client::ConnectionState;
 use clankerdiff_core::{DiffScope, FileStatus, FilesMode, StageState};
 use foxfire_core::testing::FakeGit;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_desktop::target::ProcessTransport;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
+use foxfire_review::ConnectionState;
 use serde_json::{Value, json};
 use std::io;
 use tempfile::TempDir;

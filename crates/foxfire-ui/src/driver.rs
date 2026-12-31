@@ -1,5 +1,4 @@
 use crate::backend::{ConnectFailure, SessionEvent, SessionLink};
-use clankerdiff_client::MaybeSend;
 use foxfire_acp::websocket::Endpoint;
 #[cfg(not(target_arch = "wasm32"))]
 use foxfire_blocks::session::ReviewOverride;
@@ -15,6 +14,10 @@ use rouge::reactive::spawn_tokio;
 use std::future::Ready;
 use std::future::{Future, ready};
 use std::iter::from_fn;
+#[cfg(not(target_arch = "wasm32"))]
+use std::marker::Send as MaybeSend;
+#[cfg(target_arch = "wasm32")]
+use std::marker::Sized as MaybeSend;
 #[cfg(not(target_arch = "wasm32"))]
 use std::pin::Pin;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};

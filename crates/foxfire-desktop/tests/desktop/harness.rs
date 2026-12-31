@@ -1,7 +1,6 @@
 use agent_client_protocol::v2::schema::{AbsolutePath, PromptRequest, SessionId, SessionInfo, StopReason};
 use agent_client_protocol::{Client, DynConnectTo};
 use chrono::{DateTime, Utc};
-use clankerdiff_ui_core::ReviewTheme;
 use foxfire_acp::testing::{Channel, FakeAgent, FakeAgentRequests, QueuedTurns};
 use foxfire_acp::websocket::Endpoint;
 use foxfire_blocks::session::ReviewOverride;
@@ -22,6 +21,7 @@ use foxfire_desktop::ui::KINDLED_AFTER;
 use foxfire_desktop::ui::tokens::BASE_SIZE;
 use foxfire_desktop::{ActiveReviewTheme, DesktopApp, DesktopConfig, menus, window_size};
 use foxfire_remote::testing::FakeRemotes;
+use foxfire_review_ui::ReviewTheme;
 use rouge::core::testing::{TestError, TestUi};
 use rouge::core::{Clipboard, ClipboardMedia, PasteRequest, Point, Rect, Size, window_focused, zoom};
 use rouge::persist::{FileStorage, MemoryStorage, Storage};

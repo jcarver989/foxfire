@@ -1,5 +1,5 @@
-use clankerdiff_ui_core::ThemePreference;
 use foxfire_core::settings::SettingsFile;
+use foxfire_review_ui::ThemePreference;
 use rouge::reactive::{Signal, Stored, signal, stored};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};

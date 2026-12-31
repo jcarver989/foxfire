@@ -1,6 +1,5 @@
 use crate::backend::{ConnectFailure, Opening, SessionEvent, SessionLink};
 use agent_client_protocol::v2::schema::{AuthMethodId, SessionId};
-use clankerdiff_client::{ClientError, ClientState, LookupReply};
 use clankerdiff_core::DiffReviewEvent;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId};
 use foxfire_acp::content::{first_text, prompt_title};
@@ -10,6 +9,7 @@ use foxfire_core::composer::file_listing::{FileListing, RepoFiles};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::elicitation::{ArtifactReviewElicitationMeta, Elicitation, ElicitationId};
 use foxfire_core::session_core::{Effect, Intent, SessionView};
+use foxfire_review::{ClientError, ClientState, LookupReply};
 use rouge::reactive::{Callback, Scope, Signal, Stored, Task, batch, effect, memo, signal, sleep, spawn, stored};
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::hash::{Hash, Hasher};

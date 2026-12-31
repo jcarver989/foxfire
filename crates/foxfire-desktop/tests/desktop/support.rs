@@ -5,27 +5,30 @@ use agent_client_protocol::v2::schema::{
 };
 use agent_client_protocol::{Client, ConnectionTo, Error as AcpError};
 use clankerdiff_core::FilesMode;
-use clankerdiff_server::{DiffServer, ServerError, ServerListener, ServerOptions};
 use foxfire_acp::testing::texts as conversation_texts;
 use foxfire_acp::testing::{FakeAgent, Question};
 use foxfire_acp::websocket::WebSocketTransport;
+use foxfire_blocks::workspace;
 use foxfire_desktop::agents::{AddAgentError, AgentProfile, Agents, project_agents_file};
 use foxfire_desktop::target::ConnectError;
 use foxfire_desktop::threads::{Thread, ThreadStatus};
+use foxfire_runtime::{FrameTransport, Grants, RpcServer, RuntimeError};
 use rouge::core::Rect;
 use rouge::core::testing::TestError as UiError;
 use serde_json::json;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::oneshot::{self, error::RecvError};
+use tokio::sync::watch;
 use tokio::task::JoinError;
-use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{HeaderMap, StatusCode};
+use tokio_tungstenite::{accept_async, accept_hdr_async};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum TestError {
@@ -42,7 +45,7 @@ pub(crate) enum TestError {
     #[error(transparent)]
     Connect(#[from] ConnectError),
     #[error(transparent)]
-    Diff(#[from] ServerError),
+    Runtime(#[from] RuntimeError),
     #[error(transparent)]
     Task(#[from] JoinError),
     #[error(transparent)]
@@ -180,24 +183,32 @@ async fn websocket_server(
 
 pub(crate) struct ServedDiff {
     pub(crate) url: String,
-    _listener: ServerListener,
-    _server: DiffServer,
     _runtime: Runtime,
 }
 
 pub(crate) fn serve_diff(root: &Path) -> Result<ServedDiff, TestError> {
     let runtime = Builder::new_multi_thread().worker_threads(1).enable_all().build()?;
-    let (server, listener) = runtime.block_on(async {
-        let server = DiffServer::open(root, ServerOptions::default()).await?;
-        let listener = server.listen(([127, 0, 0, 1], 0).into()).await?;
-        Ok::<_, ServerError>((server, listener))
+    let url = runtime.block_on(async {
+        let host = workspace::builder(root).await?.build()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
+        tokio::spawn(async move {
+            let server = RpcServer::new(&host, Duration::ZERO);
+            while let Ok((stream, _)) = listener.accept().await {
+                if let Ok(socket) = accept_async(stream).await {
+                    server
+                        .serve(
+                            FrameTransport::from_websocket(socket),
+                            "workspace".into(),
+                            watch::channel(Grants::all()).1,
+                        )
+                        .await;
+                }
+            }
+        });
+        Ok::<_, TestError>(url)
     })?;
-    Ok(ServedDiff {
-        url: format!("ws://{}/ws", listener.local_addr()),
-        _listener: listener,
-        _server: server,
-        _runtime: runtime,
-    })
+    Ok(ServedDiff { url, _runtime: runtime })
 }
 
 pub(crate) fn write_agents_file(root: &Path, config: &serde_json::Value) -> io::Result<()> {

@@ -4,7 +4,7 @@ use crate::ui::{
     UiStyles, button, icon_button, key_hints, modal, number_field, search_picker, segment, segmented_control,
     theme_picker, themes, toggle,
 };
-use clankerdiff_ui_core::{Appearance, AppearanceMode, ThemeChoice, ThemePreference};
+use foxfire_review_ui::{Appearance, AppearanceMode, ThemeChoice, ThemePreference};
 use rouge::core::{AnyView, Div, Placement, Styled, View, div, dynamic, input, pct, scroll, text, view};
 use rouge::reactive::{Callback, Memo, Signal, effect, memo, signal, untrack};
 use rouge::widgets::{Slotted, list_group, popover};

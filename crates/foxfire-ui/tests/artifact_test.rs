@@ -1,9 +1,9 @@
 use agent_client_protocol::Error;
-use clankerdiff_ui_core::ReviewTheme;
 use foxfire_acp::testing::{FakeAgent, SessionTools, pricing_comment};
 use foxfire_artifacts::ArtifactHost;
 use foxfire_artifacts::store::StoreError;
 use foxfire_core::connection::ConnectionError;
+use foxfire_review_ui::ReviewTheme;
 use foxfire_ui::conversation::ChatPane;
 use foxfire_ui::ui::{ActiveReviewTheme, ActivityMotion};
 use rouge::core::inspect::{Missing, Stage};

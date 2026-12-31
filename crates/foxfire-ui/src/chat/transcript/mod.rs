@@ -24,11 +24,11 @@ use crate::ui::{
 use agent_client_protocol::v2::schema as acp;
 use artifact::ArtifactPages;
 use clankerdiff_core::DiffDocument;
-use clankerdiff_rouge::{DiffViewerEvent, DiffViewerOptions, ReviewController, ReviewHandle, ReviewOutput};
 use foxfire_acp::artifact::ArtifactSlot;
 use foxfire_acp::conversation::{
     ConversationContent, ConversationId, ConversationItem, ConversationItemId, Notice, NoticeLevel,
 };
+use foxfire_review_rouge::{DiffViewerEvent, DiffViewerOptions, ReviewController, ReviewHandle, ReviewOutput};
 use message::{error, full_diff, image_preview, message_actions, notice, prompt, reconnect_button, thinking_block};
 use projection::{Fold, FoldAction, Part, ProjectedRow, Summary};
 use rouge::core::{
