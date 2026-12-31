@@ -1,6 +1,5 @@
-use super::{App, ExitState, Overlay, Route};
+use super::{App, ExitState, Overlay};
 use crate::command::{Command, HostCommand};
-use crate::screens::artifact_review::ArtifactReviewScreen;
 use crate::settings::overlay::ProviderLoginStatus;
 use crate::surfaces::modal::ElicitationModal;
 use crate::surfaces::session_picker::SessionPicker;
@@ -26,20 +25,16 @@ impl App {
         match effect {
             Effect::Dispatch(intent) => self.queue(intent),
             Effect::ElicitationRequested => self.show_elicitation(),
-            Effect::ElicitationDismissed => self.close_elicitation(),
+            Effect::ElicitationDismissed => self.dismiss_elicitation(),
             Effect::TurnFinished => self.queue(HostCommand::RingBell),
             Effect::TurnEnded(_) | Effect::PromptSettled { .. } => {}
-            Effect::SessionChanged => self.return_to_conversation(),
+            Effect::SessionChanged => self.close_overlay(),
             Effect::SessionSettingsChanged(setting) => {
                 if let Some(Overlay::Settings(overlay)) = self.overlay.as_mut() {
                     overlay.on_setting_changed(setting, self.core.session());
                 }
             }
-            Effect::WorkspaceFilesChanged => self.composer.on_files_listed(self.core.files()),
-            Effect::GitReviewChanged => {
-                if let (Route::GitReview(screen), Some(state)) = (&mut self.route, self.core.git_review()) {
-                    screen.install(state);
-                }
+            Effect::WorkspaceFilesChanged | Effect::GitReviewChanged => {
                 self.composer.on_files_listed(self.core.files());
             }
             Effect::WorkspacesListed(workspaces) => {
@@ -56,19 +51,10 @@ impl App {
     fn apply_reply(&mut self, reply: Reply) {
         match reply {
             Reply::SubmissionRestored(submission) => self.composer.restore_submission(submission),
-            Reply::ReviewSubmitted => self.close_active(),
-            Reply::ArtifactLoaded(_) => {}
-            Reply::GitReviewAction(result) => {
-                if let Route::GitReview(screen) = &mut self.route {
-                    screen.on_action_result(result);
-                }
-            }
-            Reply::GitReviewLookup(reply) => {
-                if let Route::GitReview(screen) = &mut self.route {
-                    let outputs = screen.on_lookup_result(reply);
-                    self.dispatch_outputs(outputs);
-                }
-            }
+            Reply::ArtifactLoaded(_)
+            | Reply::ReviewSubmitted
+            | Reply::GitReviewAction(_)
+            | Reply::GitReviewLookup(_) => {}
             Reply::SessionsListed(sessions) => {
                 let mut picker = SessionPicker::new(sessions, self.core.session().capabilities().session_preview);
                 if let Some(id) = picker.preview_request() {
@@ -92,13 +78,13 @@ impl App {
     }
 
     fn show_elicitation(&mut self) {
-        self.close_elicitation();
+        self.dismiss_elicitation();
         let Some((id, elicitation)) = self.core.elicitation() else {
             return;
         };
         let modal = match elicitation.clone() {
-            Elicitation::ArtifactReview(meta) => {
-                self.open_route(Route::ArtifactReview(Box::new(ArtifactReviewScreen::new(id, meta))));
+            Elicitation::ArtifactReview(_) => {
+                self.cancel_elicitation(id);
                 return;
             }
             Elicitation::Form { source, message, fields } => ElicitationModal::form(id, source, message, fields),
@@ -114,15 +100,8 @@ impl App {
     }
 
     fn on_connection_closed(&mut self) {
-        self.return_to_conversation();
+        self.close_overlay();
         self.composer.close_overlay();
         self.exit_state = ExitState::ConnectionLost;
-    }
-
-    fn close_elicitation(&mut self) {
-        self.dismiss_elicitation();
-        if matches!(self.route, Route::ArtifactReview(_)) {
-            self.return_to_conversation();
-        }
     }
 }

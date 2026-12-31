@@ -1,5 +1,5 @@
-use clankerdiff_ratatui::theme::{ReviewTheme, ThemeChoice};
 use foxfire_core::path::app_home;
+use foxfire_review_ratatui::theme::ReviewTheme;
 use std::fs;
 use tracing::warn;
 
@@ -18,12 +18,6 @@ impl ThemeFile {
     pub fn label(&self) -> &str {
         self.name.trim_end_matches(".json")
     }
-}
-
-/// The themes a review can preview: the built-in ones and every file that loads.
-pub(crate) fn review_theme_choices(files: &[ThemeFile]) -> Vec<ThemeChoice> {
-    let custom = files.iter().filter_map(|file| Some(ThemeChoice::new(file.label(), file.theme.clone()?)));
-    ThemeChoice::catalog().iter().cloned().chain(custom).collect()
 }
 
 pub fn list_theme_files() -> Vec<ThemeFile> {

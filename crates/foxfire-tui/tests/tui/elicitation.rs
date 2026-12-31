@@ -6,6 +6,19 @@ use serde_json::json;
 const LOGIN: &str = "https://github.com/login";
 
 #[test]
+fn unsupported_artifact_review_is_cancelled_without_interrupting_the_composer() {
+    let mut ui = TestUi::new();
+    ui.type_text("draft");
+    let meta = ArtifactReviewElicitationMeta::new(None, "Plan", "# Plan").to_meta();
+    let reply = ui.elicit(form_elicitation("review", "Review artifact", ElicitationSchema::new()).meta(meta));
+
+    assert!(matches!(ui.answer_to(reply).action, ElicitationAction::Cancel));
+    assert!(!ui.app().has_modal());
+    ui.type_text(" more");
+    assert_eq!(ui.app().composer().text(), "draft more");
+}
+
+#[test]
 fn keys_answer_a_form_and_enter_submits_it() {
     use KeyCode::{Char, Down, Tab, Up};
     let notify = || BooleanPropertySchema::new().default_value(false);
