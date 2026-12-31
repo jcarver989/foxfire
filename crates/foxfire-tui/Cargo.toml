@@ -30,10 +30,9 @@ workspace = true
 
 [dependencies]
 clankerdiff-core = { workspace = true }
-clankerdiff-ui-core = { workspace = true }
-clankerdiff-ratatui = { workspace = true }
+foxfire-review-ui = { workspace = true }
+foxfire-review-ratatui = { workspace = true }
 rouge-syntax = { workspace = true }
-clankerdiff-client = { workspace = true }
 foxfire-acp = { workspace = true, features = ["client"] }
 foxfire-artifacts = { workspace = true }
 foxfire-blocks = { workspace = true, features = ["host"] }

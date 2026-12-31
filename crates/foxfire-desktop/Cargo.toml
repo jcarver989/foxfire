@@ -60,11 +60,10 @@ foxfire-blocks = { workspace = true, features = ["host", "websocket"] }
 foxfire-core = { workspace = true }
 foxfire-remote = { workspace = true }
 foxfire-ui = { workspace = true }
-clankerdiff-client = { workspace = true }
 clankerdiff-core = { workspace = true }
 clankerdiff-lspd = { workspace = true, features = ["daemon"] }
-clankerdiff-rouge = { workspace = true }
-clankerdiff-ui-core = { workspace = true }
+foxfire-review-rouge = { workspace = true }
+foxfire-review-ui = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }
 rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "tokio"] }
@@ -87,8 +86,9 @@ tracing-subscriber = { workspace = true }
 notify-rust = "4.18"
 
 [dev-dependencies]
+foxfire-review.workspace = true
 clankerdiff-core = { workspace = true, features = ["test-support"] }
 clankerdiff-symbols = { workspace = true }
-clankerdiff-server = { workspace = true }
+foxfire-runtime = { workspace = true, features = ["host", "websocket"] }
 foxfire-core = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }

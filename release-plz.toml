@@ -137,3 +137,21 @@ name = "foxfire-blocks"
 release = true
 publish = true
 git_tag_enable = false
+
+[[package]]
+name = "foxfire-review"
+release = true
+publish = true
+git_tag_enable = false
+
+[[package]]
+name = "foxfire-review-ui"
+release = true
+publish = true
+git_tag_enable = false
+
+[[package]]
+name = "foxfire-review-ratatui"
+release = true
+publish = true
+git_tag_enable = false
