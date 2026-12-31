@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-docker-v0.1.12...foxfire-docker-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(docker)* launch and validate the runtime relay across suspend and resume
+- [**breaking**] remove chat channels from the relay and apps
+
+### Fixed
+
+- *(docker)* preserve the Git index and retry failed workspace exports
+
+### Other
+
+- *(docker)* return the endpoint URL directly
+- import paths at the top of each file
+- *(docker)* include Docker Desktop CLI paths in example remotes
+- align crate versions and features for the block runtime cutover
+
 ### Changed
 
 - Rebuild warm images and replace `acp.websocket` with `runtime` in remotes. The endpoint command now requires a matching host `foxfire-relay` to validate runtime and agent readiness.

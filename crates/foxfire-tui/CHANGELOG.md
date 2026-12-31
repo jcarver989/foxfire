@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.15...foxfire-tui-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(core)* project commands, suggestions and queued prompts as one value
+- *(core)* project agent controls, prompt metadata and delivery outcomes
+- *(blocks)* list files outside Git workspaces for completion
+- *(tui)* drive local and remote workspaces through BlockSession
+
+### Fixed
+
+- shrink review state, isolate compile tests and wait for file listings
+- *(tui)* keep wrapped mentions highlighted on every row
+- *(tui)* fetch the first session preview once
+- *(tui)* accept spaces in a form's text field
+- *(tui)* keep the settings menu's selection when the agent updates its options
+
+### Other
+
+- remove review migration comments and preserve relay CLI help
+- distinguish desktop review from terminal rendering
+- *(tui)* remove full-screen routing and draw overlays over the conversation
+- *(tui)* cancel unsupported artifact reviews instead of opening a Markdown editor
+- *(tui)* remove interactive Git review and retain inline patch coverage
+- *(tui)* retire the Git review shortcut and ignore legacy bindings
+- *(tui)* use Foxfire themes, pickers and transcript rendering
+- replace retired Diff crates with headless 0.11 and Foxfire review packages
+- use Cargo’s compiler for UI fixtures and wait for workspace files
+- *(tui)* remove tests covered elsewhere
+- *(tui)* remove pass-through wrappers
+- *(tui)* reuse foxfire-acp's event builders
+- *(tui)* merge overlapping cases into tables
+- *(tui)* build plan and queued prompt lines once per frame
+- *(tui)* report browser and clipboard failures with PlatformError
+- *(tui)* back filterable lists with clankerdiff's PickerState
+- *(tui)* give pending questions one owner
+- *(tui)* merge overlapping cases and return errors
+- *(tui)* cover the branch shown after a local workspace move
+- *(tui)* simplify rendering, modals and list views
+- *(tui)* drive the app through SessionView and crossterm events
+- *(testing)* read the fake agent's requests with received::<T>()
+- *(tui)* reuse settings fixtures for models, themes and authentication
+- *(tui)* consolidate status line configuration cases
+- *(tui)* run the application and test harness on BlockSession
+- *(core)* preserve typed form and review answers through submission
+- align crate versions and features for the block runtime cutover
+- *(acp)* share agent process management and portable status and elicitation types
+
 ## [0.1.15](https://github.com/jcarver989/foxfire/compare/foxfire-tui-v0.1.14...foxfire-tui-v0.1.15) - 2026-12-23
 
 ### Other

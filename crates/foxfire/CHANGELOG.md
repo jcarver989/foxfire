@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-v0.1.15...foxfire-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(blocks)* recover pending submissions across session and transport handoffs
+- *(cli)* attach the TUI to an existing block runtime
+- *(cli)* discover block APIs and automate remote instances
+
+### Other
+
+- condense the completion token and CLI tests
+- *(cli)* replace string errors with an enum
+- *(runtime)* connect WebSockets natively and in the browser through one function
+- *(runtime)* share in-memory and WebSocket RPC fixtures across crates
+- *(blocks)* [**breaking**] use ACP patches in the agent and artifact contracts
+- align crate versions and features for the block runtime cutover
+- *(cli)* exercise shared agent turns and workspace access after agent exit
+- *(workspace)* align block runtime releases and WebSocket dependencies
+
 ## [0.1.15](https://github.com/jcarver989/foxfire/compare/foxfire-v0.1.14...foxfire-v0.1.15) - 2026-12-23
 
 ### Other

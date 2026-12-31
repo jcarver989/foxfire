@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.15...foxfire-core-v0.2.0) - 2026-12-31
+
+### Added
+
+- *(core)* project commands, suggestions and queued prompts as one value
+- *(core)* project agent controls, prompt metadata and delivery outcomes
+- *(core)* let a prompt carry metadata and its idempotency key
+- *(core)* share the rules for mentions and suspicious links
+- *(core)* support concurrent questions in live agent sessions
+
+### Other
+
+- remove review migration comments and preserve relay CLI help
+- *(core)* consume portable review state and simplify the Git test backend
+- replace retired Diff crates with headless 0.11 and Foxfire review packages
+- condense the completion token and CLI tests
+- *(acp)* remove pass-through helpers and redundant tests
+- import paths at the top of each file
+- *(core)* return errors and move the JSON file tests out of src
+- *(blocks)* own the review connection instead of foxfire-core
+- report attachment failures with typed errors
+- *(artifacts)* fetch through AcpClient and keep comment threads in the host
+- *(blocks)* hold only a Diff in ReviewDriver
+- *(core)* test AgentSession and SessionView separately
+- *(core)* [**breaking**] run only agent commands in the session runtime
+- *(core)* [**breaking**] split SessionCore into AgentSession and SessionView
+- *(core)* extract a reusable Git review provider and disconnected replies
+- *(core)* track transcript revisions and local notices in each session view
+- *(attachments)* share size limits and open block files through WorkspaceFs
+- *(acp)* centralize config choice conversion and reasoning lookups
+- *(tui)* run the application and test harness on BlockSession
+- *(blocks)* unify embedded and remote session updates
+- *(core)* separate shared session state from native metadata
+- *(core)* share attachment validation and encoding with blocks
+- *(acp)* share rich session settings with portable clients
+- *(blocks)* project synchronized ACP patches into session views
+- *(core)* separate session execution from incremental view updates
+- *(core)* retire the relay diff bridge and use direct review fixtures
+- *(core)* prepare path-safe attachment content before encoding
+- *(core)* preserve typed form and review answers through submission
+- *(acp)* remove Foxfire relay metadata and workspace extensions
+- align crate versions and features for the block runtime cutover
+- *(acp)* share agent process management and portable status and elicitation types
+- [**breaking**] remove relay chat from foxfire-acp and foxfire-core
+
 ## [0.1.15](https://github.com/jcarver989/foxfire/compare/foxfire-core-v0.1.14...foxfire-core-v0.1.15) - 2026-12-23
 
 ### Added
