@@ -216,7 +216,7 @@ fn a_prompt_the_agent_accepted_runs_until_its_turn_goes_idle() -> Result<(), Tes
             let mut live = LiveSession::connect(agent, "/workspace", None).await?;
 
             live.core.submit(None, Submission::from("hello"));
-            live.run_until(|core| core.queued_prompts().is_empty() && !core.conversation().turn().is_idle()).await;
+            live.run_until(|core| core.queued_prompts().is_empty() && core.conversation().is_running()).await;
             assert!(live.core.waiting_for_response(), "acceptance is not completion");
 
             if cancel {

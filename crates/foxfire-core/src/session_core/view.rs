@@ -1,5 +1,5 @@
 use super::{
-    CommandEntry, Effect, ForegroundOperation, QueuedPrompt, SessionState, SessionViewConfig, SuggestedPrompt,
+    ComposerControls, Effect, ForegroundOperation, QueuedPrompt, SessionState, SessionViewConfig, SuggestedPrompt,
 };
 use crate::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
 use crate::composer::file_listing::FileListing;
@@ -33,14 +33,18 @@ pub struct SessionView {
     effects: Vec<Effect>,
 }
 
+/// Which editor to acknowledge and whether the host should use an offered prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmissionSource {
+    Composer,
+    Suggestion(u64),
+    Review,
+}
+
 /// Something a view asks of the session's owner, its workspace or its review.
 #[derive(Debug, Clone)]
 pub enum Intent {
-    Submit(Option<RequestId>, Submission),
-    /// Sends the suggestion with this ID. The submission labels it, for a view to show or restore.
-    Suggestion(Option<RequestId>, u64, Submission),
-    /// Sends a review's formatted feedback as a prompt.
-    Review(Option<RequestId>, Submission),
+    Submit(Option<RequestId>, Submission, SubmissionSource),
     Answer(ElicitationId, ElicitationAnswer),
     Cancel,
     NewSession,
@@ -87,9 +91,7 @@ pub struct Projection {
     pub snapshot: Option<Conversation>,
     pub edits: Vec<ConversationPatch>,
     pub settings: Option<Vec<LocalConfigOption>>,
-    pub commands: Option<Vec<CommandEntry>>,
-    pub suggestions: Option<Vec<SuggestedPrompt>>,
-    pub queued: Option<Vec<QueuedPrompt>>,
+    pub controls: Option<Arc<ComposerControls>>,
     pub questions: Vec<PendingElicitation>,
     pub activity: Activity,
     pub effects: Vec<Effect>,
@@ -211,16 +213,16 @@ impl SessionView {
     pub fn submit(&mut self, origin: Option<RequestId>, submission: Submission) {
         if self.state.foreground.is_idle() {
             let submission = self.with_meta(submission);
-            self.dispatch(Intent::Submit(origin, submission));
+            self.dispatch(Intent::Submit(origin, submission, SubmissionSource::Composer));
         } else {
             self.effects.push(Effect::Reply(origin, Reply::SubmissionRestored(submission)));
         }
     }
 
     pub fn send_suggestion(&mut self, origin: Option<RequestId>, index: usize) {
-        if let Some(SuggestedPrompt { id, label }) = self.state.prompt_suggestions.get(index) {
+        if let Some(SuggestedPrompt { id, label }) = self.state.prompt_suggestions().get(index) {
             let (id, submission) = (*id, self.with_meta(label.as_str().into()));
-            self.dispatch(Intent::Suggestion(origin, id, submission));
+            self.dispatch(Intent::Submit(origin, submission, SubmissionSource::Suggestion(id)));
         }
     }
 
@@ -337,7 +339,7 @@ impl SessionView {
         if let DiffReviewEvent::SubmitReview(submission) = event {
             if self.state.foreground.is_idle() {
                 let submission = self.with_meta(submission.formatted.as_str().into());
-                self.dispatch(Intent::Review(origin, submission));
+                self.dispatch(Intent::Submit(origin, submission, SubmissionSource::Review));
             } else {
                 self.notify("Cannot submit review while a prompt or session transition is in progress");
             }
@@ -422,25 +424,19 @@ impl SessionView {
         {
             self.dispatch(Intent::Resync);
         }
+        if let Some(controls) = update.controls {
+            self.state.controls = controls;
+        }
         if let Some(error) = update.unavailable {
             self.state.conversation.cancel_pending();
             self.state.queued_prompts.clear();
+            self.state.controls_mut().queued.clear();
             self.report_error(&format!("Agent unavailable: {error}"));
         } else {
             self.state.conversation.set_activity(update.activity);
         }
         if let Some(settings) = update.settings {
             self.state.session.set_config_options(settings);
-        }
-        let state = &mut self.state;
-        if let Some(commands) = update.commands {
-            state.available_commands = commands;
-        }
-        if let Some(suggestions) = update.suggestions {
-            state.prompt_suggestions = suggestions;
-        }
-        if let Some(queued) = update.queued {
-            state.queued_prompts = queued;
         }
         let turn_finished = update.effects.iter().any(|effect| matches!(effect, Effect::TurnFinished));
         self.effects.extend(update.effects);

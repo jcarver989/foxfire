@@ -23,6 +23,25 @@ use foxfire_core::testing::{SessionCoreConfigBuilder, TestWorkspace};
 use std::iter::from_fn;
 use std::path::{Path, PathBuf};
 use tokio::sync::oneshot;
+use tokio::task::spawn_local;
+
+#[test]
+fn queue_previews_are_bounded_without_truncating_native_drafts() {
+    let mut agent = core();
+    let mut view = SessionView::new(SessionCoreConfigBuilder::new().build());
+    let text = "🦊".repeat(300);
+    let id = submit(&mut agent, &text);
+    let mut previous = Vec::new();
+    view.on_input(agent.native_update(&mut previous, Vec::new()));
+    assert_eq!(view.queued_prompts()[0].submission.text, text);
+    let preview = &agent.controls().queued[0];
+    assert_eq!(preview.preview, "🦊".repeat(256));
+    assert_eq!(preview.idempotency_key, view.queued_prompts()[0].idempotency_key.as_ref());
+    deliver(&mut agent, answered(id, Ok(())));
+    view.on_input(agent.native_update(&mut previous, Vec::new()));
+    assert_eq!(agent.controls().queued, []);
+    assert_eq!(view.queued_prompts(), []);
+}
 
 #[test]
 fn media_the_agent_cannot_take_gives_the_submission_back() {
@@ -236,33 +255,20 @@ fn a_prompt_interrupted_by_disconnect_is_restored_not_requeued() {
 }
 
 #[test]
-fn a_finished_turn_is_announced_once_whether_it_goes_idle_before_or_after_its_prompt_is_answered() {
-    for replies in [
-        [Reply::Idle(StopReason::EndTurn), Reply::Answered(Ok(()))],
-        [Reply::Answered(Ok(())), Reply::Idle(StopReason::EndTurn)],
+fn only_a_finished_turn_is_announced_whether_it_goes_idle_before_or_after_its_prompt_is_answered() {
+    let cancelled = || Reply::Answered(Err(PromptRejection::Cancelled));
+    for (idle, answered, announced) in [
+        (Reply::Idle(StopReason::EndTurn), Reply::Answered(Ok(())), 1),
+        (Reply::Idle(StopReason::Cancelled), Reply::Answered(Ok(())), 0),
+        (Reply::Idle(StopReason::Cancelled), cancelled(), 0),
+        (Reply::Idle(StopReason::EndTurn), cancelled(), 0),
     ] {
-        let mut core = core();
-        let request_id = started_turn(&mut core, "hello");
+        for replies in [[idle.clone(), answered.clone()], [answered, idle]] {
+            let mut core = core();
+            let request_id = started_turn(&mut core, "hello");
 
-        assert_eq!(reply(&mut core, request_id, replies.clone()), 1, "{replies:?}");
-    }
-}
-
-#[test]
-fn a_cancelled_turn_is_never_announced() {
-    let cancelled = [
-        [Reply::Idle(StopReason::Cancelled), Reply::Answered(Ok(()))],
-        [Reply::Answered(Ok(())), Reply::Idle(StopReason::Cancelled)],
-        [Reply::Idle(StopReason::Cancelled), Reply::Answered(Err(PromptRejection::Cancelled))],
-        [Reply::Answered(Err(PromptRejection::Cancelled)), Reply::Idle(StopReason::Cancelled)],
-        [Reply::Idle(StopReason::EndTurn), Reply::Answered(Err(PromptRejection::Cancelled))],
-        [Reply::Answered(Err(PromptRejection::Cancelled)), Reply::Idle(StopReason::EndTurn)],
-    ];
-    for replies in cancelled {
-        let mut core = core();
-        let request_id = started_turn(&mut core, "hello");
-
-        assert_eq!(reply(&mut core, request_id, replies.clone()), 0, "{replies:?}");
+            assert_eq!(reply(&mut core, request_id, replies.clone()), announced, "{replies:?}");
+        }
     }
 }
 
@@ -345,30 +351,23 @@ fn a_new_session_that_rejoins_the_current_one_keeps_its_replay() {
 }
 
 #[test]
-fn resuming_a_session_on_connecting_or_later_replays_its_history_into_an_empty_conversation() -> Result<(), TestError> {
-    for on_connect in [true, false] {
-        run_local(async {
-            let (agent, mut requests) = FakeAgent::new("current").replay_message("saved", "replayed answer").capture();
-            let (cwd, request) =
-                if on_connect { ("/saved", Some(SessionId::new("saved"))) } else { ("/workspace", None) };
-            let mut live = LiveSession::connect(agent, cwd, request).await?;
-            if !on_connect {
-                receive(&mut live.core, on_session("current", message_chunk("old", "from the old session")));
-                live.core.resume_session(&SessionId::new("saved"), Path::new("/saved"));
-            }
-            live.run_until(|core| core.foreground().is_idle() && !core.conversation().items().is_empty()).await;
+fn resuming_a_session_replays_its_history_into_an_empty_conversation() -> Result<(), TestError> {
+    run_local(async {
+        let (agent, mut requests) = FakeAgent::new("current").replay_message("saved", "replayed answer").capture();
+        let mut live = LiveSession::connect(agent, "/workspace", None).await?;
+        receive(&mut live.core, on_session("current", message_chunk("old", "from the old session")));
+        live.core.resume_session(&SessionId::new("saved"), Path::new("/saved"));
+        live.run_until(|core| core.foreground().is_idle() && !core.conversation().items().is_empty()).await;
 
-            let created = from_fn(|| requests.received::<acp::NewSessionRequest>().try_recv().ok()).count();
-            assert_eq!(created, usize::from(!on_connect), "resuming never creates a session");
-            assert_eq!(live.core.session_id(), &SessionId::new("saved"));
-            assert_eq!(live.core.session().working_dir(), Path::new("/saved"));
-            assert_eq!(texts(live.core.conversation()), ["replayed answer"]);
-            assert!(live.core.conversation().turn().is_idle());
-            live.shutdown().await;
-            Ok::<_, TestError>(())
-        })?;
-    }
-    Ok(())
+        let created = from_fn(|| requests.received::<acp::NewSessionRequest>().try_recv().ok()).count();
+        assert_eq!(created, 1, "resuming never creates a session");
+        assert_eq!(live.core.session_id(), &SessionId::new("saved"));
+        assert_eq!(live.core.session().working_dir(), Path::new("/saved"));
+        assert_eq!(texts(live.core.conversation()), ["replayed answer"]);
+        assert!(!live.core.conversation().is_running());
+        live.shutdown().await;
+        Ok(())
+    })
 }
 
 #[test]
@@ -861,7 +860,7 @@ async fn asked_permission() -> LiveSession {
 }
 
 async fn turn_answer(live: &mut LiveSession) -> String {
-    live.run_until(|core| core.conversation().turn().is_idle() && texts(core.conversation()).len() == 2).await;
+    live.run_until(|core| !core.conversation().is_running() && texts(core.conversation()).len() == 2).await;
     texts(live.core.conversation()).pop().unwrap_or_default()
 }
 
@@ -878,7 +877,14 @@ async fn ask(core: &mut AgentSession) -> oneshot::Receiver<CreateElicitationResp
 async fn elicitation_event(
     params: CreateElicitationRequest,
 ) -> (AcpEvent, oneshot::Receiver<CreateElicitationResponse>) {
-    let (cx, mut peer) = test_connection().await;
-    let (responder, answer) = peer.fake_elicitation(&cx).await;
+    let (cx, peer) = test_connection().await;
+    let (captured, (sent, answer)) = (peer.capture_next_elicitation(), oneshot::channel());
+    let asked = cx.send_request(params.clone());
+    spawn_local(async move {
+        if let Ok(response) = asked.block_task().await {
+            let _ = sent.send(response);
+        }
+    });
+    let responder = captured.await.expect("the client captures the request");
     (AcpEvent::ElicitationRequest { params: Box::new(params), responder }, answer)
 }

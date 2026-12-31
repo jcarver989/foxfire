@@ -1,9 +1,10 @@
-use super::{AgentSession, TurnEnd};
+use super::AgentSession;
 use crate::command::{AgentCommand, PromptRejection, Reply, RequestId};
 use crate::composer::attachment::AttachmentOutcome;
 use crate::composer::submission::Submission;
-use crate::session_core::{Effect, ForegroundOperation, QueuedPrompt};
+use crate::session_core::{Effect, ForegroundOperation, QueuedPrompt, QueuedPromptPreview};
 use agent_client_protocol::v2::schema as acp;
+use foxfire_acp::TurnOutcome;
 use foxfire_acp::artifact::comment::ArtifactComment;
 
 impl AgentSession {
@@ -32,9 +33,10 @@ impl AgentSession {
     }
 
     /// Send a suggestion exactly as the agent wrote it. False if the agent no longer offers it.
-    pub fn send_suggestion(&mut self, origin: Option<RequestId>, id: u64, submission: Submission) -> bool {
-        let offered = self.state.prompt_suggestions.iter().position(|suggestion| suggestion.id == id);
+    pub fn send_suggestion(&mut self, origin: Option<RequestId>, id: u64, mut submission: Submission) -> bool {
+        let offered = self.state.prompt_suggestions().iter().position(|suggestion| suggestion.id == id);
         let Some(index) = offered.filter(|_| self.state.foreground.is_idle()) else { return false };
+        submission.text.clone_from(&self.state.prompt_suggestions()[index].label);
         let content = self.suggested[index].prompt.clone();
         self.send_prompt(origin, submission, content);
         true
@@ -63,11 +65,12 @@ impl AgentSession {
             return;
         };
         let prompt = self.state.queued_prompts.remove(index);
+        self.state.controls_mut().queued.remove(index);
         self.effects.push(Effect::PromptSettled { idempotency_key: prompt.idempotency_key, accepted: result.is_ok() });
         if let Err(rejection) = result {
             self.reply(prompt.origin, Reply::SubmissionRestored(prompt.submission));
             match rejection {
-                PromptRejection::Cancelled => self.end_turn(TurnEnd::Cancelled),
+                PromptRejection::Cancelled => self.end_turn(TurnOutcome::Cancelled),
                 PromptRejection::Failed(error) => self.report_error(&format!("Failed to send prompt: {error}")),
                 PromptRejection::Interrupted => {
                     self.report_error("Failed to send prompt: the connection closed before the agent answered");
@@ -92,7 +95,7 @@ impl AgentSession {
             return (Vec::new(), text);
         }
         let is_skill =
-            |name: &str| self.state.available_commands.iter().any(|command| command.skill && command.name == name);
+            |name: &str| self.state.available_commands().iter().any(|command| command.skill && command.name == name);
         let mut names = Vec::new();
         for word in text.split_whitespace() {
             let Some(name) = word.strip_prefix('/') else { continue };
@@ -120,6 +123,11 @@ impl AgentSession {
         let request_id = RequestId::next();
         let request = acp::PromptRequest::new(self.session_id().clone(), content).idempotency_key(key.clone());
         self.dispatch(AgentCommand::Prompt { request_id, request });
+        self.state.controls_mut().queued.push(QueuedPromptPreview {
+            idempotency_key: key.to_string(),
+            preview: preview(&submission),
+            meta: submission.meta.clone(),
+        });
         self.state.queued_prompts.push(QueuedPrompt { request_id, origin, idempotency_key: key, submission });
     }
 }
@@ -134,4 +142,22 @@ fn meta_mut(block: &mut acp::ContentBlock) -> Option<&mut Option<acp::Meta>> {
         acp::ContentBlock::Skill(block) => Some(&mut block.meta),
         _ => None,
     }
+}
+
+fn preview(submission: &Submission) -> String {
+    const PREVIEW_CHARS: usize = 256;
+    let text = submission.text.trim();
+    if !text.is_empty() {
+        return text.chars().take(PREVIEW_CHARS).collect();
+    }
+    let files = submission.mentions.iter().chain(&submission.media).map(|file| file.display_name.as_str());
+    let links = submission.links.iter().map(|link| link.name.as_str());
+    let comments = submission.comments.iter().map(|comment| comment.note.as_str());
+    files
+        .chain(links)
+        .chain(comments)
+        .enumerate()
+        .flat_map(|(index, name)| if index == 0 { "" } else { ", " }.chars().chain(name.chars()))
+        .take(PREVIEW_CHARS)
+        .collect()
 }

@@ -9,6 +9,7 @@ use crate::session_model::{SessionSetting, WorkspaceStatus};
 use agent_client_protocol::v2::schema::{
     AuthStatusResponse, CancelSessionNotification, PromptSuggestion, SessionConfigOption, SetSessionConfigOptionRequest,
 };
+use foxfire_acp::TurnOutcome;
 use foxfire_acp::aether::PromptSearchParams;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
@@ -22,7 +23,7 @@ pub struct AgentSession {
     /// What the agent wrote for each of the state's prompt suggestions.
     suggested: Vec<PromptSuggestion>,
     next_suggestion: u64,
-    ended_turn: Option<TurnEnd>,
+    ended_turn: Option<TurnOutcome>,
     workspace_status: Option<WorkspaceStatus>,
     commands: Vec<AgentCommand>,
     effects: Vec<Effect>,
@@ -31,12 +32,6 @@ pub struct AgentSession {
 pub enum AgentInput {
     Event(AcpEvent),
     Result(CommandResult),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum TurnEnd {
-    Finished,
-    Cancelled,
 }
 
 impl Deref for AgentSession {
@@ -237,12 +232,17 @@ impl AgentSession {
         self.effects.push(Effect::SessionSettingsChanged(setting));
     }
 
-    fn end_turn(&mut self, end: TurnEnd) {
-        self.ended_turn = self.ended_turn.max(Some(end));
+    fn end_turn(&mut self, outcome: TurnOutcome) {
+        // A cancellation suppresses the bell even if other queued prompts finish.
+        if self.ended_turn != Some(TurnOutcome::Cancelled) {
+            self.ended_turn = Some(outcome);
+        }
     }
 
     fn announce_if_settled(&mut self) {
-        if !self.state.waiting_for_response() && self.ended_turn.take() == Some(TurnEnd::Finished) {
+        if !self.state.waiting_for_response()
+            && self.ended_turn.take().is_some_and(|outcome| outcome != TurnOutcome::Cancelled)
+        {
             self.effects.push(Effect::TurnFinished);
         }
     }

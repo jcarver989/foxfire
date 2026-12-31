@@ -1,4 +1,4 @@
-use super::{AgentSession, TurnEnd};
+use super::AgentSession;
 use crate::elicitation::{Elicitation, PendingElicitation, form_fields, into_outcome};
 use crate::session_core::{CommandEntry, Effect, ForegroundOperation, SuggestedPrompt, suggestion_label};
 use crate::session_model::SessionSetting;
@@ -6,7 +6,6 @@ use agent_client_protocol::v2::schema::{
     self as acp, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction, ElicitationMode,
     RequestPermissionResponse, SessionUpdate,
 };
-use foxfire_acp::TurnOutcome;
 use foxfire_acp::aether::McpNotification;
 use foxfire_acp::aether::source_mcp_server_name;
 use foxfire_acp::artifact_review::ArtifactReviewElicitationMeta;
@@ -21,7 +20,7 @@ impl AgentSession {
         {
             let outcome = turn.outcome();
             self.effects.push(Effect::TurnEnded(outcome));
-            self.end_turn(if outcome == TurnOutcome::Cancelled { TurnEnd::Cancelled } else { TurnEnd::Finished });
+            self.end_turn(outcome);
         }
         match event {
             AcpEvent::SessionUpdate(notification) if current => self.on_session_update(&notification.update),
@@ -75,12 +74,12 @@ impl AgentSession {
     fn on_session_update(&mut self, update: &SessionUpdate) {
         match update {
             SessionUpdate::AvailableCommandsUpdate(update) => {
-                self.state.available_commands = update.available_commands.iter().map(command_entry).collect();
+                self.state.controls_mut().commands = update.available_commands.iter().map(command_entry).collect();
             }
             SessionUpdate::PromptSuggestionsUpdate(update) => {
                 self.suggested.clone_from(&update.suggestions);
                 let ids = self.next_suggestion..;
-                self.state.prompt_suggestions = ids
+                self.state.controls_mut().suggestions = ids
                     .zip(&update.suggestions)
                     .map(|(id, suggestion)| SuggestedPrompt { id, label: suggestion_label(suggestion) })
                     .collect();

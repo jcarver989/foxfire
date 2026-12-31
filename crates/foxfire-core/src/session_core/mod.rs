@@ -2,7 +2,7 @@ mod agent;
 mod view;
 
 pub use agent::{AgentInput, AgentSession};
-pub use view::{Intent, NativeUpdate, Projection, SessionView, ViewInput};
+pub use view::{Intent, NativeUpdate, Projection, SessionView, SubmissionSource, ViewInput};
 
 use crate::command::{Reply, RequestId};
 use crate::composer::submission::Submission;
@@ -12,16 +12,16 @@ use agent_client_protocol::v2::schema as acp;
 use foxfire_acp::TurnOutcome;
 use foxfire_acp::aether::WorkspaceEntry;
 use foxfire_acp::conversation::Conversation;
-pub use foxfire_acp::prompt::{CommandEntry, SuggestedPrompt};
+pub use foxfire_acp::prompt::{CommandEntry, ComposerControls, QueuedPromptPreview, SuggestedPrompt};
 use std::mem;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// What the agent's owner and every view of it know about a session.
 pub struct SessionState {
     session: SessionModel,
     conversation: Conversation,
-    available_commands: Vec<CommandEntry>,
-    prompt_suggestions: Vec<SuggestedPrompt>,
+    controls: Arc<ComposerControls>,
     foreground: ForegroundOperation,
     queued_prompts: Vec<QueuedPrompt>,
     questions: Vec<PendingElicitation>,
@@ -104,8 +104,7 @@ impl SessionState {
         Self {
             session: model,
             conversation: Conversation::new(session_id),
-            available_commands: Vec::new(),
-            prompt_suggestions: Vec::new(),
+            controls: Arc::default(),
             foreground: ForegroundOperation::Idle,
             queued_prompts: Vec::new(),
             questions: Vec::new(),
@@ -124,18 +123,27 @@ impl SessionState {
         &self.conversation
     }
 
+    pub fn controls(&self) -> &Arc<ComposerControls> {
+        &self.controls
+    }
+
+    fn controls_mut(&mut self) -> &mut ComposerControls {
+        Arc::make_mut(&mut self.controls)
+    }
+
     pub fn available_commands(&self) -> &[CommandEntry] {
-        &self.available_commands
+        &self.controls.commands
     }
 
     pub fn prompt_suggestions(&self) -> &[SuggestedPrompt] {
-        &self.prompt_suggestions
+        &self.controls.suggestions
     }
 
     pub fn foreground(&self) -> &ForegroundOperation {
         &self.foreground
     }
 
+    /// Full drafts, available only to the owner and its embedded view.
     pub fn queued_prompts(&self) -> &[QueuedPrompt] {
         &self.queued_prompts
     }
@@ -150,7 +158,7 @@ impl SessionState {
     }
 
     pub fn waiting_for_response(&self) -> bool {
-        !self.conversation.turn().is_idle() || !self.queued_prompts.is_empty()
+        self.conversation.is_running() || !self.controls.queued.is_empty() || !self.queued_prompts.is_empty()
     }
 
     pub fn is_agent_busy(&self) -> bool {

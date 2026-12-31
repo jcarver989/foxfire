@@ -52,7 +52,7 @@ impl FrameLayout {
         // The plan never takes more than a third of what is left, so a long plan
         // cannot squeeze out the conversation.
         let plan_height = as_u16(plan_lines.len()).min(remaining.div_ceil(3));
-        let queued_lines = queued_prompt_lines(app.core().queued_prompts(), renderer.theme());
+        let queued_lines = queued_prompt_lines(&app.core().controls().queued, renderer.theme());
         let queued_height = as_u16(queued_lines.len()).min(remaining.saturating_sub(plan_height));
         let progress_height = app.progress_indicator().height();
 

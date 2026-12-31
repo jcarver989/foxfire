@@ -160,14 +160,11 @@ impl Composer {
 
     pub fn view(self) -> impl View {
         let thread = self.thread;
-        let queued =
-            memo(move || thread.with_core(|core| core.queued_prompts().to_vec()).filter(|prompts| !prompts.is_empty()));
+        let controls = memo(move || thread.with_core(|core| core.controls().clone()));
+        let queued = memo(move || controls.get().filter(|c| !c.queued.is_empty()));
         let suggestions = memo(move || {
             let drafting = !self.text.with(|text| text.trim().is_empty()) || running(thread.status());
-            let labels = thread.with_core(|core| {
-                core.prompt_suggestions().iter().map(|suggestion| suggestion.label.clone()).collect()
-            });
-            labels.filter(|labels: &Vec<String>| !drafting && !labels.is_empty())
+            controls.get().filter(|c| !drafting && !c.suggestions.is_empty())
         });
         let completion = memo(move || self.completion());
         let search = memo(move || self.popup.with(|popup| matches!(popup, Popup::Search(_))));
@@ -182,8 +179,8 @@ impl Composer {
         };
         view! {
             <div test_id="composer" mt=Space::X2 flex col gap=Space::X2>
-                {popping(queued, |prompts| queued_prompts(&prompts))}
-                {popping(suggestions, move |labels| prompt_suggestions(thread, &labels))}
+                {popping(queued, |c| queued_prompts(&c.queued))}
+                {popping(suggestions, move |c| prompt_suggestions(thread, &c.suggestions))}
                 {presence(move || search.get(), move || untrack(|| self.search_view()))}
                 {popping(completion, move |menu| self.completion_view(&menu))}
                 {editor}
@@ -454,10 +451,13 @@ impl Composer {
         }
         let menu = match token.trigger {
             Trigger::Conversation(_) => None,
-            Trigger::Command => {
-                let commands = self.thread.with_core(|core| core.available_commands().to_vec()).unwrap_or_default();
-                (!commands.is_empty()).then(|| CompletionMenu::commands(token, &text, &commands))
-            }
+            Trigger::Command => self
+                .thread
+                .with_core(|core| {
+                    let commands = core.available_commands();
+                    (!commands.is_empty()).then(|| CompletionMenu::commands(token, &text, commands))
+                })
+                .flatten(),
             Trigger::File => Some(CompletionMenu::files(token, &text, self.thread.listed_files())),
         };
         self.popup.set(menu.map_or(Popup::Closed, Popup::Completion));
