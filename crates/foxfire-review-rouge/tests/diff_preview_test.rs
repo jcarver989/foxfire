@@ -1,10 +1,14 @@
-use clankerdiff_rouge::PatchPreview;
-use clankerdiff_ui_core::ReviewTheme;
-use rouge_core::testing::{TestResult, TestUiBuilder};
+#[path = "common/error.rs"]
+mod error;
+
+use error::ReviewTestError;
+use foxfire_review_rouge::PatchPreview;
+use foxfire_review_ui::ReviewTheme;
+use rouge_core::testing::TestUiBuilder;
 use std::{cell::Cell, io, rc::Rc};
 
 #[test]
-fn long_previews_are_bounded_and_open_the_original_document() -> TestResult {
+fn long_previews_are_bounded_and_open_the_original_document() -> Result<(), ReviewTestError> {
     let _runtime = rouge_reactive::Runtime::new().enter();
     let opened = Rc::new(Cell::new(0));
     let preview = |lines| {

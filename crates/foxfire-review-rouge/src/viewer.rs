@@ -10,7 +10,7 @@ use clankerdiff_core::{
     RepoPath, ReviewCapabilities, ReviewSession, TargetLocation, ViewMode, ViewportAnchor,
 };
 use clankerdiff_symbols::{DefinitionCard, DocumentSyntax, NameLookup};
-use clankerdiff_ui_core::ReviewTheme;
+use foxfire_review_ui::ReviewTheme;
 pub(crate) use overlay::open_until_dismissed;
 use overlay::{Overlay, OverlayKind, PickerCommand};
 use rouge_core::access::Role;

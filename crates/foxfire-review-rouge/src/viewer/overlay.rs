@@ -2,7 +2,7 @@ use super::{ReviewController, ReviewHandle, ReviewOutput};
 use crate::theme::{ThemePickerEvent, theme_picker, theme_picker_overlay};
 use crate::{bases::base_picker, commits::commit_picker, palette::help_picker};
 use clankerdiff_core::{DiffReviewCommand, FileStatus, InteractionPhase, RepoPath, RepositoryAction, ReviewCommand};
-use clankerdiff_ui_core::ThemeChoice;
+use foxfire_review_ui::ThemeChoice;
 use rouge_core::{AnyView, Key, Modifiers, Styled, View, div, editable, text, view};
 use rouge_reactive::{Signal, batch, effect, on_cleanup, signal};
 use rouge_widgets::{ButtonVariant, SearchPickerHandle, Slotted, action_bar, backdrop, button, field, modal};

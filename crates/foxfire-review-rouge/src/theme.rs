@@ -1,4 +1,4 @@
-use clankerdiff_ui_core::{Appearance, ReviewTheme, TerminalPalette, ThemeChoice, ThemePreference, ThemeSelection};
+use foxfire_review_ui::{Appearance, ReviewTheme, TerminalPalette, ThemeChoice, ThemePreference, ThemeSelection};
 use rouge_core::{Styled, Theme, View, appearance, component, view};
 use rouge_reactive::{ReadSignal, Signal, batch, expect_context, provide_context, signal};
 use rouge_widgets::{

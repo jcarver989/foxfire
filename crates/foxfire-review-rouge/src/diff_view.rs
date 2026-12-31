@@ -7,7 +7,7 @@ use clankerdiff_core::{
     PresentedCell, PresentedRow, RevealAmount, RowId, RowKind, SourceLocation, tooltip,
 };
 use clankerdiff_markdown::MarkdownDocument;
-use clankerdiff_ui_core::{DiffPalette, ReviewTheme, Rgba};
+use foxfire_review_ui::{DiffPalette, ReviewTheme, Rgba};
 use rouge_core::access::Role;
 use rouge_core::{
     Align, Anchor, AnyView, Canvas, Color, Cursor, Div, Ink, Measure, Painter, Point, Quad, Rect, RectFence, Size,

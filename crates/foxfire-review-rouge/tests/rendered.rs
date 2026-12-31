@@ -1,13 +1,17 @@
+#[path = "common/error.rs"]
+mod error;
+
 use clankerdiff_core::{DiffReviewCommand, ViewMode, testing::DocumentBuilder};
-use clankerdiff_rouge::{ReviewController, diff_view};
-use clankerdiff_ui_core::ThemeChoice;
-use rouge_core::testing::{TestResult, TestUiBuilder};
+use error::ReviewTestError;
+use foxfire_review_rouge::{ReviewController, diff_view};
+use foxfire_review_ui::ThemeChoice;
+use rouge_core::testing::TestUiBuilder;
 use rouge_reactive::Runtime;
 use rouge_widgets::{InterfaceSize, bundled_fonts};
 use std::io;
 
 #[test]
-fn gpu_renders_diff_layout_theme_and_interface_size_changes() -> TestResult {
+fn gpu_renders_diff_layout_theme_and_interface_size_changes() -> Result<(), ReviewTestError> {
     let _runtime = Runtime::new().enter();
     let document =
         DocumentBuilder::new().renamed("old.rs", "new.rs", "fn old() {}\n", "fn new() {}").binary("binary.png").build();

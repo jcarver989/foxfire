@@ -1,7 +1,7 @@
 use crate::{DiffViewerOptions, ReviewController, ReviewHandle, ReviewOutput, diff_view};
-use clankerdiff_client::{ClientState, ConnectionState};
-use clankerdiff_core::{DiffDocument, DiffReviewCommand, LookupReply, RepoPath, ViewportAnchor};
-use clankerdiff_ui_core::ReviewTheme;
+use clankerdiff_core::{DiffReviewCommand, ViewportAnchor};
+use foxfire_review::{ClientState, ConnectionState, DiffDocument, LookupReply, RepoPath};
+use foxfire_review_ui::ReviewTheme;
 use rouge_core::{Color, Styled, Theme, View, div, dynamic, show, view};
 use rouge_reactive::{Signal, Stored, batch, signal, stored};
 use rouge_widgets::{IconName, empty_state};

@@ -8,7 +8,7 @@ use clankerdiff_markdown::{
     MarkdownDocument, MarkdownFocusPane, MarkdownReviewCommand as Command, MarkdownReviewDecision, MarkdownReviewError,
     MarkdownReviewEvent, MarkdownReviewSession, MarkdownTargetId,
 };
-use clankerdiff_ui_core::{ReviewTheme, ThemeChoice};
+use foxfire_review_ui::{ReviewTheme, ThemeChoice};
 use rouge_core::{
     Align, AnyView, Color, Key, KeyEvent, Modifiers, Styled, View, VirtualListHandle, div, dynamic, focus_handle,
     overlay, view, virtual_list_handle,

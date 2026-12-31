@@ -3,8 +3,8 @@ mod common;
 use clankerdiff_core::{
     DiffReviewEvent, InteractionPhase, RepositoryAction, RowKind, ViewMode, testing::DocumentBuilder,
 };
-use clankerdiff_rouge::{ReviewOutput, ViewerPane};
 use common::ReviewHarness;
+use foxfire_review_rouge::{ReviewOutput, ViewerPane};
 use rouge_core::{ImeEvent, Size};
 
 #[test]

@@ -1,13 +1,12 @@
-use clankerdiff_rouge::theme::{ActiveReviewTheme, ThemePickerEvent, theme_picker, theme_picker_overlay};
-use clankerdiff_ui_core::{ReviewTheme, ThemeChoice};
-use rouge_core::testing::TestResult;
+use foxfire_review_rouge::theme::{ActiveReviewTheme, ThemePickerEvent, theme_picker, theme_picker_overlay};
+use foxfire_review_ui::{ReviewTheme, ThemeChoice, ThemeError};
 use rouge_core::{Color, Styled, Theme, div, view};
 use rouge_reactive::{Runtime, signal};
 use rouge_widgets::testing::component_test;
 use std::sync::Arc;
 
 #[test]
-fn theme_picker_previews_commits_and_cancels_against_original_theme() -> TestResult {
+fn theme_picker_previews_commits_and_cancels_against_original_theme() -> Result<(), ThemeError> {
     let runtime = Runtime::new();
     let _guard = runtime.enter();
     let original = ReviewTheme::default();
@@ -41,7 +40,7 @@ fn theme_picker_previews_commits_and_cancels_against_original_theme() -> TestRes
 }
 
 #[test]
-fn setting_a_review_theme_updates_the_installed_ui_theme() -> TestResult {
+fn setting_a_review_theme_updates_the_installed_ui_theme() -> Result<(), ThemeError> {
     let runtime = Runtime::new();
     let _guard = runtime.enter();
     let next = ReviewTheme::builtin("ayu")?;

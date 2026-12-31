@@ -4,7 +4,7 @@ use clankerdiff_core::{
     ViewMode, parse_detached_git_diff,
 };
 use clankerdiff_symbols::DocumentSyntax;
-use clankerdiff_ui_core::ReviewTheme;
+use foxfire_review_ui::ReviewTheme;
 use rouge_core::{AnyView, Color, Div, Styled, Theme, View, div, text, view};
 use rouge_reactive::use_context;
 use rouge_widgets::{

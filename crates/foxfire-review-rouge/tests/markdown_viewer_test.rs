@@ -1,10 +1,14 @@
+#[path = "common/error.rs"]
+mod error;
+
 use clankerdiff_core::ReviewCommand;
 use clankerdiff_markdown::{
-    MarkdownDocument, MarkdownFocusPane, MarkdownReviewCommand, MarkdownReviewEvent, MarkdownReviewSession,
-    MarkdownTargetId,
+    MarkdownDocument, MarkdownFocusPane, MarkdownReviewCommand, MarkdownReviewError, MarkdownReviewEvent,
+    MarkdownReviewSession, MarkdownTargetId,
 };
-use clankerdiff_rouge::{MarkdownController, MarkdownHandle, MarkdownOutput, markdown_review_view};
-use clankerdiff_ui_core::ReviewTheme;
+use error::ReviewTestError;
+use foxfire_review_rouge::{MarkdownController, MarkdownHandle, MarkdownOutput, markdown_review_view};
+use foxfire_review_ui::ReviewTheme;
 use rouge_core::{
     ImeEvent, Styled, div,
     testing::{TestError, TestUi, TestUiBuilder},
@@ -13,7 +17,7 @@ use rouge_reactive::{Runtime, signal};
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 #[test]
-fn mounted_markdown_uses_semantic_selection_and_single_review_session() -> Result<(), Box<dyn std::error::Error>> {
+fn mounted_markdown_uses_semantic_selection_and_single_review_session() -> Result<(), ReviewTestError> {
     let _runtime = Runtime::new().enter();
     let output = Rc::new(RefCell::new(Vec::new()));
     let (mut ui, handle) =
@@ -48,7 +52,7 @@ fn mounted_markdown_uses_semantic_selection_and_single_review_session() -> Resul
 }
 
 #[test]
-fn markdown_edits_stay_inside_the_existing_comment_card() -> Result<(), Box<dyn std::error::Error>> {
+fn markdown_edits_stay_inside_the_existing_comment_card() -> Result<(), ReviewTestError> {
     let _runtime = Runtime::new().enter();
     let (mut ui, handle) = mount("# Title\n");
     assert!(handle.handle_command(ReviewCommand::BeginComment)?);
@@ -75,7 +79,7 @@ fn markdown_edits_stay_inside_the_existing_comment_card() -> Result<(), Box<dyn 
 }
 
 #[test]
-fn outline_lists_every_heading_that_fits_the_window() -> Result<(), Box<dyn std::error::Error>> {
+fn outline_lists_every_heading_that_fits_the_window() -> Result<(), TestError> {
     let _runtime = Runtime::new().enter();
     let (mut ui, _handle) = TestUiBuilder::default().size(920.0, 640.0).build_with(|| {
         let doc = Arc::new(MarkdownDocument::parse("# One\n\n## Two\n\n## Three\n\n## Four\n\n## Five\n\n## Six\n"));
@@ -88,7 +92,7 @@ fn outline_lists_every_heading_that_fits_the_window() -> Result<(), Box<dyn std:
 }
 
 #[test]
-fn host_navigation_commands_move_the_selection_outside_the_view_scope() -> Result<(), Box<dyn std::error::Error>> {
+fn host_navigation_commands_move_the_selection_outside_the_view_scope() -> Result<(), MarkdownReviewError> {
     let _runtime = Runtime::new().enter();
     let (mut ui, handle) = mount("# One\n\nFirst.\n\nSecond.\n\n## Two\n\nThird.\n");
     ui.advance(0.0);
@@ -101,7 +105,7 @@ fn host_navigation_commands_move_the_selection_outside_the_view_scope() -> Resul
 }
 
 #[test]
-fn outline_focus_moves_the_selection_between_headings() -> Result<(), Box<dyn std::error::Error>> {
+fn outline_focus_moves_the_selection_between_headings() -> Result<(), MarkdownReviewError> {
     let _runtime = Runtime::new().enter();
     let (mut ui, handle) = mount("# One\n\nFirst.\n\n## Two\n\nSecond.\n\n## Three\n");
     ui.advance(0.0);
@@ -115,7 +119,7 @@ fn outline_focus_moves_the_selection_between_headings() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn wrapped_markdown_rows_make_room_for_following_blocks_after_resize() -> Result<(), Box<dyn std::error::Error>> {
+fn wrapped_markdown_rows_make_room_for_following_blocks_after_resize() -> Result<(), TestError> {
     let _runtime = Runtime::new().enter();
     let (mut ui, width) =
         TestUiBuilder::default().size(920.0, 800.0).fonts(rouge_widgets::bundled_fonts()).build_with(|| {
@@ -145,7 +149,7 @@ fn wrapped_markdown_rows_make_room_for_following_blocks_after_resize() -> Result
 }
 
 #[test]
-fn long_code_block_lines_wrap_instead_of_clipping() -> Result<(), Box<dyn std::error::Error>> {
+fn long_code_block_lines_wrap_instead_of_clipping() -> Result<(), TestError> {
     let _runtime = Runtime::new().enter();
     let long = format!("    let call = compute({});", "argument, ".repeat(40));
     let source = format!("```rust\nfn short() {{}}\n{long}\n```");
@@ -154,8 +158,8 @@ fn long_code_block_lines_wrap_instead_of_clipping() -> Result<(), Box<dyn std::e
         markdown_review_view(MarkdownController::new(doc, ReviewTheme::default()).mount(|_| {}))
     });
     ui.advance(0.0);
-    let short = ui.bounds_of("markdown-row-1").ok_or("no short code line")?;
-    let long = ui.bounds_of("markdown-row-2").ok_or("no long code line")?;
+    let short = ui.bounds_of("markdown-row-1").ok_or_else(|| TestError::Expected("short code line".into()))?;
+    let long = ui.bounds_of("markdown-row-2").ok_or_else(|| TestError::Expected("long code line".into()))?;
     assert!(long.size.height > short.size.height * 4.0, "{short:?} {long:?}");
     assert!(long.max().x <= 720.0);
     Ok(())

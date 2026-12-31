@@ -1,19 +1,16 @@
 mod common;
 
 use clankerdiff_core::{
-    DiffDocument, DiffReviewCommand, SourceLocation,
+    DiffDocument, DiffReviewCommand, RepoPathError, SourceLocation,
     testing::{DocumentBuilder, location},
 };
-use clankerdiff_rouge::{ReviewController, ReviewHandle};
-use common::ReviewHarness;
-use rouge_core::{
-    Modifiers, Point, Rect,
-    testing::{TestResult, TestUi},
-};
-use std::{error::Error, fmt::Write, io, ops::Range, sync::Arc};
+use common::{ReviewHarness, ReviewTestError};
+use foxfire_review_rouge::{ReviewController, ReviewHandle};
+use rouge_core::{Modifiers, Point, Rect, testing::TestUi};
+use std::{fmt::Write, io, ops::Range, sync::Arc};
 
 #[test]
-fn modifier_hover_uses_shaped_utf8_ranges_and_click_jumps() -> TestResult {
+fn modifier_hover_uses_shaped_utf8_ranges_and_click_jumps() -> Result<(), ReviewTestError> {
     let document = DocumentBuilder::new()
         .changed("src/lib.rs", "", "pub fn build() -> u32 { 1 }\n")
         .changed("src/main.rs", "", "fn main() {\n    let _ = \"漢\"; build();\n}\n")
@@ -43,7 +40,7 @@ fn modifier_hover_uses_shaped_utf8_ranges_and_click_jumps() -> TestResult {
 }
 
 #[test]
-fn the_card_floats_below_its_symbol_without_moving_the_rows() -> TestResult {
+fn the_card_floats_below_its_symbol_without_moving_the_rows() -> Result<(), ReviewTestError> {
     let (document, origin) = build_call("pub fn build() -> u32 { 1 }\n")?;
     let mut review = ReviewHarness::new(document);
     let token = token(&mut review.ui, &review.handle, &origin, "build")?;
@@ -59,7 +56,7 @@ fn the_card_floats_below_its_symbol_without_moving_the_rows() -> TestResult {
 }
 
 #[test]
-fn docs_render_as_markdown_with_highlighted_code() -> TestResult {
+fn docs_render_as_markdown_with_highlighted_code() -> Result<(), ReviewTestError> {
     let (document, origin) =
         build_call("/// Builds a `u32`.\n///\n/// ```\n/// let n = build();\n/// ```\npub fn build() -> u32 { 1 }\n")?;
     let mut review = ReviewHarness::new(document);
@@ -75,7 +72,7 @@ fn docs_render_as_markdown_with_highlighted_code() -> TestResult {
 }
 
 #[test]
-fn holding_the_link_modifier_underlines_references() -> TestResult {
+fn holding_the_link_modifier_underlines_references() -> Result<(), ReviewTestError> {
     let (document, origin) = build_call("pub fn build() -> u32 { 1 }\n")?;
     let mut review = ReviewHarness::new(document);
     let token = token(&mut review.ui, &review.handle, &origin, "build")?;
@@ -91,7 +88,7 @@ fn holding_the_link_modifier_underlines_references() -> TestResult {
 }
 
 #[test]
-fn clicking_outside_a_pinned_card_closes_it() -> TestResult {
+fn clicking_outside_a_pinned_card_closes_it() -> Result<(), ReviewTestError> {
     let (document, origin) = build_call("pub fn build() -> u32 { 1 }\n")?;
     let mut review = ReviewHarness::new(document);
     let token = token(&mut review.ui, &review.handle, &origin, "build")?;
@@ -106,7 +103,8 @@ fn clicking_outside_a_pinned_card_closes_it() -> TestResult {
 }
 
 #[test]
-fn going_back_after_a_modifier_click_returns_to_the_clicked_line_where_it_was_on_screen() -> TestResult {
+fn going_back_after_a_modifier_click_returns_to_the_clicked_line_where_it_was_on_screen() -> Result<(), ReviewTestError>
+{
     let filler = (0..150).fold(String::new(), |mut filler, n| {
         let _ = writeln!(filler, "    let a{n} = {n};");
         filler
@@ -148,7 +146,7 @@ struct Token {
     ink: Rect,
 }
 
-fn build_call(library: &str) -> Result<(Arc<DiffDocument>, SourceLocation), Box<dyn Error>> {
+fn build_call(library: &str) -> Result<(Arc<DiffDocument>, SourceLocation), RepoPathError> {
     let document = DocumentBuilder::new()
         .changed("src/lib.rs", "", library)
         .changed("src/main.rs", "", "fn main() {\n    build();\n}\n")

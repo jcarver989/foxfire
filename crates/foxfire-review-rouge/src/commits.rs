@@ -1,6 +1,6 @@
 use crate::{ReviewHandle, style};
 use clankerdiff_core::{CommitKind, CommitPage, DiffReviewCommand, InteractionPhase, LineStat};
-use clankerdiff_ui_core::ReviewTheme;
+use foxfire_review_ui::ReviewTheme;
 use rouge_core::{Color, Div, Ink, Palette, Styled, Theme, View, div, pct, px, scroll, text, view};
 use rouge_reactive::ReadSignal;
 use rouge_widgets::{

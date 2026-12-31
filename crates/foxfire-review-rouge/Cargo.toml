@@ -1,22 +1,26 @@
 [package]
-name = "clankerdiff-rouge"
+name = "foxfire-review-rouge"
 description = "Reusable Rouge diff review component"
-version = "0.10.16"
+version = "0.1.0"
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[package.metadata.dist]
+dist = false
+
 [lints]
 workspace = true
 
 [dependencies]
-clankerdiff-client.workspace = true
+foxfire-review.workspace = true
 clankerdiff-core.workspace = true
 clankerdiff-markdown.workspace = true
 clankerdiff-symbols.workspace = true
 rouge-syntax.workspace = true
-clankerdiff-ui-core.workspace = true
+foxfire-review-ui.workspace = true
 rouge-core.workspace = true
 rouge-reactive.workspace = true
 rouge-widgets = { workspace = true, features = ["markdown"] }

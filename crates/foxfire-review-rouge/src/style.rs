@@ -1,5 +1,5 @@
 use clankerdiff_core::{FileStatus, LineStat};
-use clankerdiff_ui_core::{DiffPalette, ReviewTheme, Rgba};
+use foxfire_review_ui::{DiffPalette, ReviewTheme, Rgba};
 use rouge_core::{Div, Ink, Styled, Text, component, div, rich_text, text, view};
 use rouge_reactive::ReadSignal;
 use rouge_syntax::{HighlightLine, SyntaxTheme};

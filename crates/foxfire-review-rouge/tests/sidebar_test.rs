@@ -4,14 +4,13 @@ use clankerdiff_core::{
     DiffReviewCommand as C, DiffReviewEvent, RepoPath, RepositoryAction, ReviewCapabilities, StageState,
     testing::DocumentBuilder,
 };
-use clankerdiff_rouge::{ReviewOutput, ViewerPane};
-use common::ReviewHarness;
-use rouge_core::testing::TestResult;
+use common::{ReviewHarness, ReviewTestError};
+use foxfire_review_rouge::{ReviewOutput, ViewerPane};
 use rouge_widgets::tokens::CHECKBOX_SIZE;
 use std::io;
 
 #[test]
-fn file_tree_navigation_reveals_the_last_file_without_mounting_the_whole_tree() -> TestResult {
+fn file_tree_navigation_reveals_the_last_file_without_mounting_the_whole_tree() -> Result<(), ReviewTestError> {
     const FILES: usize = 300;
     let doc = (0..FILES)
         .fold(DocumentBuilder::new(), |builder, file| builder.generated(&format!("src/file_{file:03}.rs"), 2))
@@ -36,7 +35,7 @@ fn file_tree_navigation_reveals_the_last_file_without_mounting_the_whole_tree() 
 }
 
 #[test]
-fn staging_checkboxes_keep_their_geometry_and_do_not_activate_rows() -> TestResult {
+fn staging_checkboxes_keep_their_geometry_and_do_not_activate_rows() -> Result<(), ReviewTestError> {
     for stage in [StageState::Unstaged, StageState::Staged, StageState::PartiallyStaged] {
         let doc = DocumentBuilder::new()
             .changed_staged("src/lib.rs", "old", "new", stage)

@@ -1,14 +1,14 @@
 mod common;
 
 use clankerdiff_core::{BaseSelection, DiffReviewEvent, testing::DocumentBuilder};
-use clankerdiff_rouge::ReviewOutput;
 use common::ReviewHarness;
-use rouge_core::testing::TestResult;
+use foxfire_review_rouge::ReviewOutput;
+use rouge_core::testing::TestError;
 
 #[test]
-fn choosing_a_base_shows_progress_without_moving_anything() -> TestResult {
+fn choosing_a_base_shows_progress_without_moving_anything() -> Result<(), TestError> {
     let mut review = ReviewHarness::new(DocumentBuilder::stale_review().build());
-    let layout = |review: &mut ReviewHarness| -> Result<_, rouge_core::testing::TestError> {
+    let layout = |review: &mut ReviewHarness| -> Result<_, TestError> {
         Ok((review.ui.rect_of("diff-toolbar")?, review.ui.rect_of("commit-stepper")?))
     };
     let before = layout(&mut review)?;
@@ -29,7 +29,7 @@ fn choosing_a_base_shows_progress_without_moving_anything() -> TestResult {
 }
 
 #[test]
-fn a_new_stack_closes_the_picker_and_escape_dismisses_it() -> TestResult {
+fn a_new_stack_closes_the_picker_and_escape_dismisses_it() -> Result<(), TestError> {
     let mut review = ReviewHarness::new(DocumentBuilder::stale_review().build());
     review.press("shift-B");
     review.assert_visible("base-picker");

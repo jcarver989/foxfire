@@ -4,17 +4,17 @@ use clankerdiff_core::{
     DiffDocument, DiffReviewCommand as C, DiffSide, RowKind, ViewMode, parse_detached_git_diff,
     testing::DocumentBuilder,
 };
-use clankerdiff_rouge::{ReviewController, ReviewHandle, ReviewOutput, ViewerPane};
-use clankerdiff_ui_core::ReviewTheme;
-use common::ReviewHarness;
+use common::{ReviewHarness, ReviewTestError};
+use foxfire_review_rouge::{ReviewController, ReviewHandle, ReviewOutput, ViewerPane};
+use foxfire_review_ui::ReviewTheme;
 use rouge_core::{
     Point, Rect, Size,
-    testing::{TestResult, TestUi},
+    testing::{TestError, TestUi},
 };
-use std::{error::Error, fmt::Write, io, sync::Arc};
+use std::{fmt::Write, io, sync::Arc};
 
 #[test]
-fn the_file_tree_control_stays_in_place_when_the_panel_closes() -> TestResult {
+fn the_file_tree_control_stays_in_place_when_the_panel_closes() -> Result<(), TestError> {
     let mut review = ReviewHarness::new(common::document());
     let before = review.ui.rect_of("toggle-sidebar")?;
     review.click("toggle-sidebar")?;
@@ -27,7 +27,7 @@ fn the_file_tree_control_stays_in_place_when_the_panel_closes() -> TestResult {
 }
 
 #[test]
-fn split_and_unified_render_the_same_patch_and_target_the_correct_side() -> TestResult {
+fn split_and_unified_render_the_same_patch_and_target_the_correct_side() -> Result<(), ReviewTestError> {
     let doc = DocumentBuilder::new().changed("src/lib.rs", "let old = 1;\n", "let new = 2;\n").build();
     let mut review = ReviewHarness::new(doc);
     assert!(review.handle.handle_command(C::SetViewMode(ViewMode::Split)));
@@ -47,7 +47,7 @@ fn split_and_unified_render_the_same_patch_and_target_the_correct_side() -> Test
 }
 
 #[test]
-fn markdown_files_toggle_between_their_diff_and_a_rendered_preview() -> TestResult {
+fn markdown_files_toggle_between_their_diff_and_a_rendered_preview() -> Result<(), ReviewTestError> {
     let mut review = ReviewHarness::new(markdown_change().changed("src/lib.rs", "old\n", "new\n").build());
     review.assert_visible("markdown-toggle-0");
     review.assert_hidden("markdown-toggle-1");
@@ -64,7 +64,7 @@ fn markdown_files_toggle_between_their_diff_and_a_rendered_preview() -> TestResu
 }
 
 #[test]
-fn markdown_preview_toggles_from_full_file_source_and_back() -> TestResult {
+fn markdown_preview_toggles_from_full_file_source_and_back() -> Result<(), ReviewTestError> {
     let mut review = ReviewHarness::new(markdown_change().changed("src/lib.rs", "old\n", "new\n").build());
     review.select_file("README.md")?;
     review.press("o");
@@ -87,7 +87,7 @@ fn markdown_preview_toggles_from_full_file_source_and_back() -> TestResult {
 }
 
 #[test]
-fn same_count_replacement_retargets_mounted_rows_and_sidebar() -> TestResult {
+fn same_count_replacement_retargets_mounted_rows_and_sidebar() -> Result<(), ReviewTestError> {
     let doc = DocumentBuilder::new().changed("src/old.rs", "", "fn before() {}\n").build();
     let mut review = ReviewHarness::new(doc);
     let row = first_code(&review.handle)?;
@@ -113,7 +113,7 @@ fn same_count_replacement_retargets_mounted_rows_and_sidebar() -> TestResult {
 }
 
 #[test]
-fn virtual_list_keeps_large_documents_bounded_and_reveals_last_row() -> TestResult {
+fn virtual_list_keeps_large_documents_bounded_and_reveals_last_row() -> Result<(), ReviewTestError> {
     let mut patch = String::new();
     for file in 0..10 {
         let name = format!("large-{file}.txt");
@@ -141,7 +141,7 @@ fn virtual_list_keeps_large_documents_bounded_and_reveals_last_row() -> TestResu
 }
 
 #[test]
-fn sticky_file_tracks_scroll_and_preserves_location_across_scale_and_refresh() -> TestResult {
+fn sticky_file_tracks_scroll_and_preserves_location_across_scale_and_refresh() -> Result<(), ReviewTestError> {
     let lines = "line content\n".repeat(100);
     let doc = || DocumentBuilder::new().changed("a.txt", "", &lines).changed("b.txt", "", &lines).build();
     let mut review = ReviewHarness::new(doc());
@@ -163,7 +163,7 @@ fn sticky_file_tracks_scroll_and_preserves_location_across_scale_and_refresh() -
 }
 
 #[test]
-fn keyboard_reveal_clears_the_sticky_header_and_next_file_pushes_it_off() -> TestResult {
+fn keyboard_reveal_clears_the_sticky_header_and_next_file_pushes_it_off() -> Result<(), ReviewTestError> {
     let lines = "line content\n".repeat(100);
     let doc = DocumentBuilder::new().changed("a.txt", "", &lines).changed("b.txt", "", &lines).build();
     let mut review = ReviewHarness::new(doc);
@@ -202,7 +202,7 @@ fn keyboard_reveal_clears_the_sticky_header_and_next_file_pushes_it_off() -> Tes
 }
 
 #[test]
-fn long_code_scrolls_under_fixed_gutters_when_wrapping_is_off() -> TestResult {
+fn long_code_scrolls_under_fixed_gutters_when_wrapping_is_off() -> Result<(), ReviewTestError> {
     let doc = DocumentBuilder::new().changed("long.txt", "", &format!("{}\n", "long line ".repeat(250))).build();
     let mut review = ReviewHarness::new(doc);
     assert!(review.handle.handle_command(C::ToggleWrap));
@@ -220,7 +220,7 @@ fn long_code_scrolls_under_fixed_gutters_when_wrapping_is_off() -> TestResult {
 }
 
 #[test]
-fn long_code_wraps_inside_its_cell_and_marks_each_continuation_line() -> TestResult {
+fn long_code_wraps_inside_its_cell_and_marks_each_continuation_line() -> Result<(), ReviewTestError> {
     let doc = DocumentBuilder::new().changed("long.txt", "", &format!("    {}\n", "wrapped words ".repeat(60))).build();
     let mut review = ReviewHarness::new(doc);
     let row = first_code(&review.handle)?;
@@ -245,7 +245,7 @@ fn long_code_wraps_inside_its_cell_and_marks_each_continuation_line() -> TestRes
 }
 
 #[test]
-fn split_rows_grow_to_the_taller_side_and_any_wrapped_line_selects_the_cell() -> TestResult {
+fn split_rows_grow_to_the_taller_side_and_any_wrapped_line_selects_the_cell() -> Result<(), ReviewTestError> {
     let long = format!("let long = \"{}\";\n", "text ".repeat(80));
     let doc = DocumentBuilder::new().changed("src/lib.rs", "let short = 1;\n", &long).build();
     let mut review = ReviewHarness::new(doc);
@@ -268,7 +268,7 @@ fn split_rows_grow_to_the_taller_side_and_any_wrapped_line_selects_the_cell() ->
 }
 
 #[test]
-fn toggling_wrap_restores_single_line_rows_and_reports_the_preference() -> TestResult {
+fn toggling_wrap_restores_single_line_rows_and_reports_the_preference() -> Result<(), ReviewTestError> {
     let doc = DocumentBuilder::new().changed("long.txt", "", &format!("{}\n", "long line ".repeat(250))).build();
     let mut review = ReviewHarness::new(doc);
     let row = first_code(&review.handle)?;
@@ -296,7 +296,7 @@ fn toggling_wrap_restores_single_line_rows_and_reports_the_preference() -> TestR
 }
 
 #[test]
-fn overlong_lines_show_a_bounded_prefix() -> TestResult {
+fn overlong_lines_show_a_bounded_prefix() -> Result<(), ReviewTestError> {
     let doc = DocumentBuilder::new().changed("min.js", "", &format!("{}\n", "x".repeat(200_000))).build();
     let mut review = ReviewHarness::new(doc);
     let row = first_code(&review.handle)?;
@@ -309,7 +309,7 @@ fn overlong_lines_show_a_bounded_prefix() -> TestResult {
 }
 
 #[test]
-fn scrolling_wrapped_rows_only_does_work_for_rows_that_mount() -> TestResult {
+fn scrolling_wrapped_rows_only_does_work_for_rows_that_mount() -> Result<(), ReviewTestError> {
     let mut patch = String::new();
     writeln!(
         patch,
@@ -339,7 +339,7 @@ fn scrolling_wrapped_rows_only_does_work_for_rows_that_mount() -> TestResult {
 }
 
 #[test]
-fn scrolling_a_large_diff_only_does_work_for_rows_that_mount() -> TestResult {
+fn scrolling_a_large_diff_only_does_work_for_rows_that_mount() -> Result<(), ReviewTestError> {
     let mut patch = String::new();
     for file in 0..6 {
         let name = format!("src/file_{file}.rs");
@@ -389,7 +389,7 @@ fn scrolling_a_large_diff_only_does_work_for_rows_that_mount() -> TestResult {
 }
 
 #[test]
-fn moving_the_selection_only_repaints_the_rows_it_touches() -> TestResult {
+fn moving_the_selection_only_repaints_the_rows_it_touches() -> Result<(), ReviewTestError> {
     let mut review = ReviewHarness::new(large_document()?);
     assert!(
         review.ui.wait_until(|_| review.handle.with(ReviewController::symbols_ready)),
@@ -410,7 +410,7 @@ fn moving_the_selection_only_repaints_the_rows_it_touches() -> TestResult {
 }
 
 #[test]
-fn switching_the_theme_repaints_without_layout_or_rebuilding() -> TestResult {
+fn switching_the_theme_repaints_without_layout_or_rebuilding() -> Result<(), ReviewTestError> {
     let mut review = ReviewHarness::new(large_document()?);
     assert!(
         review.ui.wait_until(|_| review.handle.with(ReviewController::symbols_ready)),
@@ -435,7 +435,7 @@ fn markdown_change() -> DocumentBuilder {
     )
 }
 
-fn large_document() -> Result<Arc<DiffDocument>, Box<dyn Error>> {
+fn large_document() -> Result<Arc<DiffDocument>, ReviewTestError> {
     let mut patch = String::new();
     for file in 0..3 {
         let name = format!("src/file_{file}.rs");

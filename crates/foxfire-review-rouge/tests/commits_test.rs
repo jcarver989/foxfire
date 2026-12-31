@@ -4,12 +4,12 @@ use clankerdiff_core::{
     DiffReviewEvent, DiffScope, InteractionPhase,
     testing::{DocumentBuilder, commit_id},
 };
-use clankerdiff_rouge::ReviewOutput;
 use common::ReviewHarness;
-use rouge_core::testing::TestResult;
+use foxfire_review_rouge::ReviewOutput;
+use rouge_core::testing::TestError;
 
 #[test]
-fn commit_picker_survives_compatible_refresh_and_chooses_with_the_keyboard() -> TestResult {
+fn commit_picker_survives_compatible_refresh_and_chooses_with_the_keyboard() -> Result<(), TestError> {
     let page = || {
         DocumentBuilder::new().commit("Add parser").commit("Wire parser").target(commit_id(2)).changed(
             "src/lib.rs",

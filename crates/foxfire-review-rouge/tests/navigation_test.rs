@@ -1,15 +1,16 @@
 mod common;
 
 use clankerdiff_core::{
-    DiffReviewCommand as C, DiffReviewEvent, DiffSide, LookupReply, LookupRequest, ReviewCapabilities, TargetLocation,
+    DiffReviewCommand as C, DiffReviewEvent, DiffSide, LookupReply, LookupRequest, RepoPathError, ReviewCapabilities,
+    TargetLocation,
     testing::{DocumentBuilder, repo, source, target},
 };
-use clankerdiff_rouge::ReviewOutput;
-use common::ReviewHarness;
-use rouge_core::testing::TestResult;
+use common::{ReviewHarness, ReviewTestError};
+use foxfire_review_rouge::ReviewOutput;
+use rouge_core::testing::TestError;
 
 #[test]
-fn definition_card_keys_take_precedence_over_navigation_and_cancel() -> TestResult {
+fn definition_card_keys_take_precedence_over_navigation_and_cancel() -> Result<(), RepoPathError> {
     let document = DocumentBuilder::new()
         .changed("src/lib.rs", "", "pub fn build() -> u32 { 1 }\n")
         .changed("src/main.rs", "", "fn main() {\n    build();\n}\n")
@@ -33,7 +34,7 @@ fn definition_card_keys_take_precedence_over_navigation_and_cancel() -> TestResu
 }
 
 #[test]
-fn stale_reference_reply_does_not_replace_the_current_location() -> TestResult {
+fn stale_reference_reply_does_not_replace_the_current_location() -> Result<(), ReviewTestError> {
     let path = repo("src/other.rs")?;
     let review = ReviewHarness::new(common::document());
     review.handle.set_capabilities(ReviewCapabilities { lookups: true, ..ReviewCapabilities::default() });
@@ -49,10 +50,10 @@ fn stale_reference_reply_does_not_replace_the_current_location() -> TestResult {
             _ => None,
         })
     };
-    let old = request_token().ok_or("expected source request")?;
+    let old = request_token().ok_or_else(|| TestError::Expected("expected source request".into()))?;
     assert!(review.handle.handle_command(C::NavigateBack));
     assert!(review.handle.handle_command(jump));
-    let current = request_token().ok_or("expected replacement source request")?;
+    let current = request_token().ok_or_else(|| TestError::Expected("expected replacement source request".into()))?;
     assert_ne!(current, old);
     let reply = |token| LookupReply::Source { token, path: path.clone(), result: Ok(source("fn helper() {}\n")) };
     review.handle.lookup_finished(reply(old));

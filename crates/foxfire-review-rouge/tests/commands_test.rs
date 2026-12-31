@@ -4,8 +4,8 @@ use clankerdiff_core::{
     DiffReviewCommand as C, DiffReviewEvent, DiffScope, InteractionPhase, RepositoryAction, ReviewCapabilities,
     ReviewCommand as R, ViewMode, testing::DocumentBuilder,
 };
-use clankerdiff_rouge::{ReviewController, ReviewOutput, RunCommand, diff_view, shortcut_label};
 use common::ReviewHarness;
+use foxfire_review_rouge::{ReviewController, ReviewOutput, RunCommand, diff_view, shortcut_label};
 use rouge_core::testing::TestUiBuilder;
 use rouge_reactive::Runtime;
 

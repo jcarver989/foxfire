@@ -1,13 +1,13 @@
 mod common;
 
 use clankerdiff_core::{DiffReviewEvent, InteractionPhase, ReviewCommand, testing::DocumentBuilder};
-use clankerdiff_rouge::ReviewOutput;
-use common::ReviewHarness;
-use rouge_core::{Point, testing::TestResult};
+use common::{ReviewHarness, ReviewTestError};
+use foxfire_review_rouge::ReviewOutput;
+use rouge_core::Point;
 use std::io;
 
 #[test]
-fn inline_editor_grows_and_publishes_edit_delete_and_export() -> TestResult {
+fn inline_editor_grows_and_publishes_edit_delete_and_export() -> Result<(), ReviewTestError> {
     let mut review = ReviewHarness::new(common::document());
     let row = review.handle.selection().get().row.ok_or_else(|| io::Error::other("no selected row"))?;
     let side = review.handle.selection().get().side;
@@ -46,7 +46,7 @@ fn inline_editor_grows_and_publishes_edit_delete_and_export() -> TestResult {
 }
 
 #[test]
-fn editing_one_comment_replaces_its_body_in_place_and_can_be_cancelled() -> TestResult {
+fn editing_one_comment_replaces_its_body_in_place_and_can_be_cancelled() -> Result<(), ReviewTestError> {
     let mut review = ReviewHarness::new(common::document());
     let mut ids = Vec::new();
     for body in ["first comment", "second comment"] {
@@ -105,7 +105,7 @@ fn compatible_refresh_preserves_focused_draft_selection_and_undo() {
 }
 
 #[test]
-fn scrolling_a_draft_offscreen_preserves_the_anchor_and_body() -> TestResult {
+fn scrolling_a_draft_offscreen_preserves_the_anchor_and_body() -> Result<(), ReviewTestError> {
     let lines = "new line\n".repeat(200);
     let doc = DocumentBuilder::new().changed("a.txt", "", &lines).changed("b.txt", "", &lines).build();
     let mut review = ReviewHarness::new(doc);
