@@ -2,7 +2,6 @@ use clap::Parser;
 use foxfire_desktop::cli::Cli;
 #[cfg(target_os = "macos")]
 use foxfire_desktop::platform::{in_app_bundle, login_shell_environment};
-#[cfg(target_os = "macos")]
 use std::env;
 use std::io::stderr;
 #[cfg(target_os = "macos")]
