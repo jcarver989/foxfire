@@ -1,141 +1,78 @@
 use super::{FakeGit, FakeGitState};
-use clankerdiff_client::protocol::client::ClientCommand;
-use clankerdiff_client::protocol::server::{SentDocument, ServerEvent, ServerMessage};
-use clankerdiff_client::protocol::shared::{Event, LIVE_PROTOCOL_VERSION};
-use clankerdiff_client::{ClientError, ClientMessageTransport, RemoteError, RemoteErrorCode};
-use clankerdiff_core::{DiffDocument, RepoPath, ReviewTarget};
-use std::collections::VecDeque;
-use std::future::ready;
+use crate::command::Reply;
+use clankerdiff_core::capabilities;
+use foxfire_review::{ClientState, DiffReviewEvent, LookupReply, RemoteError, ReviewTarget};
 use std::sync::Arc;
 use tokio::sync::watch;
 
-pub(super) struct ReviewTransport {
-    changes: watch::Receiver<FakeGitState>,
-    pending: VecDeque<ServerEvent>,
+/// A private review target following a shared fake repository.
+pub struct FakeReview {
     git: FakeGit,
-    session: Option<ServedSession>,
-    sent: SentDocument,
-}
-
-struct ServedSession {
+    changes: watch::Receiver<FakeGitState>,
     target: ReviewTarget,
-    published: DiffDocument,
-    listed: Arc<[RepoPath]>,
-    health: Option<RemoteError>,
+    state: Arc<ClientState>,
+    pending: bool,
 }
 
-impl ClientMessageTransport for ReviewTransport {
-    fn send(&mut self, command: ClientCommand) -> impl Future<Output = Result<(), ClientError>> + Send {
-        let events = self.on_command(command);
-        self.pending.extend(events);
-        ready(Ok(()))
+impl FakeReview {
+    pub(super) fn new(git: FakeGit) -> Result<Self, RemoteError> {
+        let changes = git.subscribe();
+        let target = ReviewTarget::default();
+        let snapshot = git.load_diff(&target)?;
+        let state = ClientState::connected(Arc::new(snapshot), git.worktree_files());
+        Ok(Self { git, changes, target, state: Arc::new(state), pending: true })
     }
 
-    async fn recv(&mut self) -> Result<ServerMessage, ClientError> {
-        loop {
-            if let Some(event) = self.pending.pop_front() {
-                return Ok(self.sent.encode_event(event));
-            }
-            self.changes.changed().await.map_err(|_| ClientError::Disconnected)?;
-            let events = self.poll();
-            self.pending.extend(events);
-        }
-    }
-
-    async fn close(&mut self) {}
-}
-
-impl ReviewTransport {
-    pub(super) fn new(git: FakeGit) -> Self {
-        Self { changes: git.subscribe(), pending: VecDeque::new(), git, session: None, sent: SentDocument::default() }
-    }
-
-    fn on_command(&mut self, command: ClientCommand) -> Vec<ServerEvent> {
-        let Some(session) = self.session.as_mut() else {
-            return self.initialize(command);
-        };
-        match command {
-            ClientCommand::Initialize { .. } => {
-                self.session = None;
-                vec![Event::Error(protocol_error("repeated Hello"))]
-            }
-            ClientCommand::SetTarget(target) => match self.git.load_diff(&target) {
-                Ok(document) => {
-                    session.target = target;
-                    session.published = document.clone();
-                    session.health = None;
-                    vec![Event::Document(Arc::new(document)), Event::RequestResult(Ok(()))]
-                }
-                Err(error) => vec![Event::RequestResult(Err(error))],
-            },
-            ClientCommand::SetBase(_) | ClientCommand::Refresh => {
-                let result = self.git.load_diff(&session.target).map(drop);
-                let mut events = self.poll();
-                events.push(Event::RequestResult(result));
-                events
-            }
-            ClientCommand::Apply(action) => match self.git.apply(action) {
-                Ok(()) => {
-                    let mut events = self.poll();
-                    events.push(Event::RequestResult(Ok(())));
-                    events
-                }
-                Err(error) => vec![Event::RequestResult(Err(error))],
-            },
-            ClientCommand::Submit(_) | ClientCommand::Cancel => vec![Event::RequestResult(Ok(()))],
-            ClientCommand::Lookup { id, request } => vec![Event::Lookup { id, result: self.git.lookup(request) }],
-        }
-    }
-
-    fn poll(&mut self) -> Vec<ServerEvent> {
-        let Some(session) = self.session.as_mut() else {
-            return Vec::new();
-        };
-        match self.git.load_diff(&session.target) {
-            Ok(document) => {
-                let mut events = Vec::new();
-                if document != session.published {
-                    session.published = document.clone();
-                    events.push(Event::Document(Arc::new(document)));
-                }
-                let listed = self.git.worktree_files();
-                if listed != session.listed {
-                    session.listed = listed.clone();
-                    events.push(Event::Files(listed));
-                }
-                if session.health.take().is_some() {
-                    events.push(Event::Health { error: None });
-                }
-                events
-            }
-            Err(error) if session.health.as_ref() == Some(&error) => Vec::new(),
-            Err(error) => {
-                session.health = Some(error.clone());
-                vec![Event::Health { error: Some(error) }]
+    /// Publish the initial state and subsequent changes, preserving unchanged snapshot identities.
+    pub async fn next_state(&mut self) -> Arc<ClientState> {
+        while !self.pending {
+            self.changes.changed().await.expect("the review owns the repository sender");
+            if let Err(error) = self.refresh(self.target.clone())
+                && self.state.error.as_ref() != Some(&error)
+            {
+                Arc::make_mut(&mut self.state).error = Some(error);
+                self.pending = true;
             }
         }
+        self.pending = false;
+        self.state.clone()
     }
 
-    fn initialize(&mut self, command: ClientCommand) -> Vec<ServerEvent> {
-        let ClientCommand::Initialize { target, .. } = command else {
-            return vec![Event::Error(protocol_error("expected Hello"))];
-        };
-        let initialize = Event::Initialize {
-            protocol_version: LIVE_PROTOCOL_VERSION,
-            repository_root: self.git.root().to_string_lossy().into_owned(),
-        };
-        match self.git.load_diff(&target) {
-            Ok(document) => {
-                let listed = self.git.worktree_files();
-                self.session =
-                    Some(ServedSession { target, published: document.clone(), listed: listed.clone(), health: None });
-                vec![initialize, Event::Document(Arc::new(document)), Event::Files(listed)]
+    /// Apply one request to this review or its shared repository.
+    pub fn dispatch(&mut self, event: DiffReviewEvent) -> Reply {
+        let result = match event {
+            DiffReviewEvent::Lookup(lookup) => {
+                let result = self.git.lookup(lookup.request.clone()).map_err(|error| error.to_string());
+                return Reply::GitReviewLookup(LookupReply::new(lookup, result));
             }
-            Err(error) => vec![initialize, Event::Error(error)],
-        }
+            DiffReviewEvent::SetTarget(target) => self.refresh(target),
+            DiffReviewEvent::SetBase(_) | DiffReviewEvent::Refresh => self.refresh(self.target.clone()),
+            DiffReviewEvent::RepositoryAction(action) => self.git.apply(action),
+            DiffReviewEvent::SubmitReview(_) | DiffReviewEvent::Cancel | DiffReviewEvent::CopyFormattedReview(_) => {
+                Ok(())
+            }
+        };
+        Reply::GitReviewAction(result.map_err(Into::into))
     }
-}
 
-fn protocol_error(message: &str) -> RemoteError {
-    RemoteError::new(RemoteErrorCode::Protocol, message)
+    fn refresh(&mut self, target: ReviewTarget) -> Result<(), RemoteError> {
+        let snapshot = self.git.load_diff(&target)?;
+        let files = self.git.worktree_files();
+        if self.state.snapshot.as_deref() != Some(&snapshot) {
+            let state = Arc::make_mut(&mut self.state);
+            state.snapshot = Some(Arc::new(snapshot));
+            state.capabilities = capabilities(true, state.snapshot.as_deref());
+            self.pending = true;
+        }
+        if self.state.files.as_ref() != Some(&files) {
+            Arc::make_mut(&mut self.state).files = Some(files);
+            self.pending = true;
+        }
+        if self.state.error.is_some() {
+            Arc::make_mut(&mut self.state).error = None;
+            self.pending = true;
+        }
+        self.target = target;
+        Ok(())
+    }
 }

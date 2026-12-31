@@ -1,10 +1,26 @@
-use clankerdiff_client::RemoteErrorCode;
 use clankerdiff_core::{FileStatus, RepoPath, RepositoryAction, StageState};
 use clankerdiff_git::GitRepository;
 use foxfire_core::testing::FakeGit;
 use foxfire_core::testing::TestWorkspace;
+use foxfire_review::{RemoteError, RemoteErrorCode};
 use std::fs;
 use tempfile::TempDir;
+
+#[tokio::test]
+async fn fake_review_reports_and_recovers_from_repository_outages() -> Result<(), RemoteError> {
+    let git = FakeGit::new("/repo").with_untracked("file", "contents");
+    let mut review = git.clone().connect()?;
+    let initial = review.next_state().await;
+    git.set_repository_available(false);
+    let unavailable = review.next_state().await;
+    assert_eq!(unavailable.error.as_ref().map(|error| &error.code), Some(&RemoteErrorCode::Git));
+    assert!(initial.same_snapshot(&unavailable));
+    git.set_repository_available(true);
+    let recovered = review.next_state().await;
+    assert!(recovered.error.is_none());
+    assert!(initial.same_files(&recovered));
+    Ok(())
+}
 
 #[tokio::test]
 async fn real_and_fake_git_report_the_same_non_repository_errors() {

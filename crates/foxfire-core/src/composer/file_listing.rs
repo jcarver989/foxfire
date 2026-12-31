@@ -1,6 +1,6 @@
 use super::attachment::PromptAttachment;
-use clankerdiff_client::{ClientState, ConnectionState};
 use clankerdiff_core::RepoPath;
+use foxfire_review::{ClientState, ConnectionState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

@@ -7,7 +7,6 @@ use agent_client_protocol::v2::schema::{
     PromptRequest, ResumeSessionResponse, SessionId, SessionInfo, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse,
 };
-use clankerdiff_client::{ClientError, ClientState, ConnectionState, DiffReviewEvent, LookupReply};
 use foxfire_acp::aether::{
     PromptSearchParams, PromptSearchResponse, SessionPreviewResponse, WorkspaceListResponse, WorkspaceMoveResponse,
     WorkspaceMoveTarget,
@@ -16,6 +15,7 @@ use foxfire_acp::artifact::ArtifactContent;
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpClientError;
 use foxfire_acp::conversation::ConversationId;
+use foxfire_review::{ClientError, ClientState, ConnectionState, DiffReviewEvent, LookupReply};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

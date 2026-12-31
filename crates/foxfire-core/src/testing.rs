@@ -6,12 +6,12 @@ pub use live_session::LiveSession;
 pub use session_config::SessionCoreConfigBuilder;
 pub use workspace::TestWorkspace;
 
-use clankerdiff_client::{ClientError, ClientOptions, DiffClient, RemoteError, RemoteErrorCode};
 use clankerdiff_core::{
     DiffDocument, DiffScope, FileDiff, FileStatus, LookupAnswer, LookupRequest, RepoPath, RepositoryAction, Resolution,
     ReviewTarget, SourceDocument, SourcePath, SourceResult, SourceUnavailable, StageState,
 };
-use review::ReviewTransport;
+use foxfire_review::{RemoteError, RemoteErrorCode};
+pub use review::FakeReview;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -216,8 +216,8 @@ impl FakeGit {
     }
 
     /// Serves a review of the fake repository.
-    pub async fn connect(self) -> Result<DiffClient, ClientError> {
-        DiffClient::from_messages(ReviewTransport::new(self), ClientOptions::default()).await
+    pub fn connect(self) -> Result<FakeReview, RemoteError> {
+        FakeReview::new(self)
     }
 
     /// Subscribes to repository changes.
