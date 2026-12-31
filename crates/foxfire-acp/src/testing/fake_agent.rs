@@ -3,7 +3,7 @@ use crate::aether::{
     AetherCapabilities, AetherMeta, McpRequest, PromptSearchParams, PromptSearchResponse, SessionPreviewParams,
     SessionPreviewResponse, WorkspaceListParams, WorkspaceMoveParams,
 };
-use crate::artifact_review::{ArtifactReviewDecision, ArtifactReviewElicitationMeta};
+use crate::artifact_review::ArtifactReviewElicitationMeta;
 use crate::client::replay_complete;
 use agent_client_protocol::util::MatchDispatchFrom;
 use agent_client_protocol::v2::schema::{
@@ -498,26 +498,30 @@ impl HandleDispatchFrom<Client> for FakeAgent {
             .if_request(async |request: NewSessionRequest, responder| self.new_session(request, responder))
             .await
             .if_request(async |request: SessionPreviewParams, responder| {
-                let advertised = self.aether_capabilities().session_preview;
-                self.answer_extension(advertised, request, responder, |request| {
-                    self.previews.iter().find(|preview| preview.session_id == request.session_id).cloned()
-                })
+                self.answer_extension(
+                    |aether| aether.session_preview,
+                    request,
+                    responder,
+                    |request| self.previews.iter().find(|preview| preview.session_id == request.session_id).cloned(),
+                )
             })
             .await
             .if_request(async |request: PromptSearchParams, responder| {
                 self.recorder.send(request.clone());
-                let advertised = self.aether_capabilities().prompt_search;
-                self.answer_extension(advertised, request, responder, |request| Some(self.search_prompts(request)))
+                self.answer_extension(
+                    |aether| aether.prompt_search,
+                    request,
+                    responder,
+                    |request| Some(self.search_prompts(request)),
+                )
             })
             .await
             .if_request(async |request: WorkspaceListParams, responder| {
-                let advertised = self.aether_capabilities().workspace_move;
-                self.answer_extension(advertised, request, responder, |_| None)
+                self.answer_extension(|aether| aether.workspace_move, request, responder, |_| None)
             })
             .await
             .if_request(async |request: WorkspaceMoveParams, responder| {
-                let advertised = self.aether_capabilities().workspace_move;
-                self.answer_extension(advertised, request, responder, |_| None)
+                self.answer_extension(|aether| aether.workspace_move, request, responder, |_| None)
             })
             .await
             .if_request(async |request: ListSessionsRequest, responder| {
@@ -588,20 +592,16 @@ impl FakeAgent {
         self
     }
 
-    fn aether_capabilities(&self) -> AetherCapabilities {
-        AetherCapabilities::of(&self.initialize.capabilities)
-    }
-
     /// Answers an `_aether/*` request like `aether acp` when the extension is advertised, and like any other ACP
     /// agent, which does not know the method, when it is not.
     fn answer_extension<T: JsonRpcRequest>(
         &self,
-        advertised: bool,
+        advertised: impl FnOnce(&AetherCapabilities) -> bool,
         request: T,
         responder: Responder<T::Response>,
         scripted: impl FnOnce(&T) -> Option<T::Response>,
     ) -> Answered<T> {
-        if !advertised {
+        if !advertised(&AetherCapabilities::of(&self.initialize.capabilities)) {
             responder.respond_with_error(acp::Error::method_not_found())?;
             return Ok(Handled::Yes);
         }
@@ -750,7 +750,7 @@ impl Question {
 }
 
 fn review_schema() -> ElicitationSchema {
-    let decisions = ArtifactReviewDecision::ALL.map(|decision| decision.to_string()).to_vec();
+    let decisions = vec!["approved".to_owned(), "feedback".to_owned()];
     ElicitationSchema::new().property("decision", StringPropertySchema::new().enum_values(decisions), true).property(
         "feedback",
         StringPropertySchema::new(),

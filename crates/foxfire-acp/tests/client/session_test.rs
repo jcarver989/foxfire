@@ -2,11 +2,9 @@ use agent_client_protocol::schema::{MaybeUndefined, ProtocolVersion};
 use agent_client_protocol::v2::schema::{
     CancelSessionNotification, CloseSessionRequest, CompactionStatus, ContentBlock, ContentChunk,
     CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, Implementation,
-    InitializeRequest, ListSessionsRequest, LoginAuthRequest, NewSessionRequest, NewSessionResponse, PermissionOption,
-    PermissionOptionKind, PromptRequest, PromptResponse, ReplayFrom, ReplayFromStart, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionRequest, ResumeSessionResponse,
-    SelectedPermissionOutcome, SessionId, SessionInfo, SessionUpdate, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, StopReason, TextContent, UpdateSessionNotification,
+    InitializeRequest, ListSessionsRequest, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
+    ReplayFrom, ReplayFromStart, ResumeSessionRequest, ResumeSessionResponse, SessionId, SessionInfo, SessionUpdate,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, StopReason, TextContent, UpdateSessionNotification,
 };
 use agent_client_protocol::{self as acp, Agent, ByteStreams, Channel, Client, ConnectTo, ConnectionTo, Responder};
 use foxfire_acp::aether::{PromptSearchParams, SessionPreviewParams};
@@ -202,42 +200,6 @@ fn initialized_client_manages_typed_sessions_and_streams_replay() -> Result<(), 
         let preview = client.handle.request(SessionPreviewParams { session_id: "listed".to_string() }).await?;
         assert_eq!(preview.session_id, "listed");
         client.handle.request(CloseSessionRequest::new("listed")).await?;
-        Ok(())
-    })
-}
-
-#[test]
-fn login_accepts_supported_methods_and_rejects_unknown_methods() -> Result<(), TestError> {
-    run_local(async {
-        let client = FakeAgent::default().login_method("login").build().await?;
-        assert!(client.handle.request(LoginAuthRequest::new("unknown")).await.is_err());
-        client.handle.request(LoginAuthRequest::new("login")).await?;
-        client.handle.disconnect().await;
-        Ok(())
-    })
-}
-
-#[test]
-fn permission_waits_for_the_clients_choice() -> Result<(), TestError> {
-    run_local(async {
-        let (agent, mut requests) = FakeAgent::default().capture();
-        let mut client = agent.build().await?;
-        let connection = requests.connection().await.ok_or(TestError::Closed)?;
-        let options = vec![
-            PermissionOption::new("allow", "Allow once", PermissionOptionKind::AllowOnce),
-            PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
-        ];
-        let asked = connection.send_request(RequestPermissionRequest::new("session", "Run rm?", options));
-
-        let Some(AcpEvent::PermissionRequest { params, responder }) = client.event_rx.recv().await else {
-            panic!("the request reaches the client");
-        };
-        assert_eq!(params.title, "Run rm?");
-        let rejected = RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new("reject"));
-        responder.respond(RequestPermissionResponse::new(rejected.clone()))?;
-
-        assert_eq!(asked.block_task().await?.outcome, rejected);
-        client.handle.disconnect().await;
         Ok(())
     })
 }

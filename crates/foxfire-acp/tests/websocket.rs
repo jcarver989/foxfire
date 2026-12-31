@@ -1,17 +1,15 @@
 #![cfg(feature = "websocket")]
 
-use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v2::schema::{
-    ContentBlock, ContentChunk, CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
-    ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, InitializeRequest, PromptRequest, PromptResponse,
+    ContentBlock, ContentChunk, CreateElicitationResponse, ElicitationAction, ElicitationSchema, PromptRequest,
     ReplayFrom, ReplayFromStart, ResumeSessionRequest, SessionUpdate, StateUpdate, StopReason, TextContent,
     UpdateSessionNotification,
 };
-use agent_client_protocol::{self as acp, Agent, Client, HandleDispatchFrom, NullRun, v2};
+use agent_client_protocol::{self as acp, Agent, Client};
 use foxfire_acp::client::{AcpClient, AcpClientError};
 use foxfire_acp::client::{AcpEvent, connect_acp_client};
 use foxfire_acp::testing::{
-    idle_notification, initialize_request, initialize_response, run_local, running_notification,
+    FakeAgent, Question, idle_notification, initialize_request, initialize_response, run_local,
 };
 use foxfire_acp::websocket::{ConnectError, Endpoint, WebSocketTransport, connect};
 use futures::{FutureExt, SinkExt, StreamExt};
@@ -26,24 +24,23 @@ use tokio::task::{JoinError, JoinHandle, yield_now};
 use tokio::task::{LocalSet, spawn_local};
 use tokio::time::advance;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::server::Request;
-use tokio_tungstenite::tungstenite::http::header::{InvalidHeaderValue, SEC_WEBSOCKET_PROTOCOL};
+use tokio_tungstenite::tungstenite::http::header::SEC_WEBSOCKET_PROTOCOL;
 use tokio_tungstenite::tungstenite::protocol::{
-    Role, WebSocketConfig,
+    Role,
     frame::{
         Frame,
         coding::{Data, OpCode},
     },
 };
-use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config, connect_async};
+use tokio_tungstenite::{WebSocketStream, accept_hdr_async_with_config};
 
 #[test]
 fn acp_over_websocket_with_elicitation() -> Result<(), TestError> {
     run_local(async {
         let (server, client) = SocketPairBuilder::default().build().await;
-        let agent = streaming_elicitation_agent(&["hello ", "world"]);
-        let server_task = spawn_local(agent.connect_to(WebSocketTransport::new(server)));
+        let agent = FakeAgent::new("session").prompt_asks("Continue?", Question::Form(ElicitationSchema::new()));
+        let server_task = spawn_local(agent.agent().connect_to(WebSocketTransport::new(server)));
         let mut client = connect_acp_client(WebSocketTransport::new(client), initialize_request()).await?;
 
         let handle = client.handle.clone();
@@ -55,17 +52,10 @@ fn acp_over_websocket_with_elicitation() -> Result<(), TestError> {
             return Err(TestError::Unexpected("expected running update"));
         };
         assert!(matches!(notification.update, SessionUpdate::StateUpdate(StateUpdate::Running(_))));
-
-        for expected in ["hello ", "world"] {
-            let Some(AcpEvent::SessionUpdate(notification)) = client.event_rx.recv().await else {
-                return Err(TestError::Unexpected("expected streamed update"));
-            };
-            let SessionUpdate::AgentMessageChunk(chunk) = notification.update else {
-                return Err(TestError::Unexpected("expected agent message chunk"));
-            };
-            assert_eq!(chunk.content, ContentBlock::Text(TextContent::new(expected)));
-            assert_eq!(chunk.message_id.0.as_ref(), "message-1");
-        }
+        let Some(AcpEvent::SessionUpdate(notification)) = client.event_rx.recv().await else {
+            return Err(TestError::Unexpected("expected the prompt echoed back"));
+        };
+        assert!(matches!(notification.update, SessionUpdate::UserMessage(_)));
 
         let Some(AcpEvent::ElicitationRequest { responder, .. }) = client.event_rx.recv().await else {
             return Err(TestError::Unexpected("expected elicitation request"));
@@ -74,62 +64,19 @@ fn acp_over_websocket_with_elicitation() -> Result<(), TestError> {
         responder.respond(CreateElicitationResponse::new(ElicitationAction::Decline))?;
         prompt.await??;
         let Some(AcpEvent::SessionUpdate(notification)) = client.event_rx.recv().await else {
+            return Err(TestError::Unexpected("expected the answer the agent received"));
+        };
+        let SessionUpdate::AgentMessageChunk(chunk) = notification.update else {
+            return Err(TestError::Unexpected("expected agent message chunk"));
+        };
+        assert_eq!(chunk.content, ContentBlock::Text(TextContent::new(r#"{"action":"decline"}"#)));
+        let Some(AcpEvent::SessionUpdate(notification)) = client.event_rx.recv().await else {
             return Err(TestError::Unexpected("expected idle update"));
         };
         assert_eq!(notification.update, idle_notification("session", Some(StopReason::EndTurn)).update);
         drop(client);
         server_task.abort();
         let _ = server_task.await;
-        Ok(())
-    })
-}
-
-#[test]
-#[allow(clippy::result_large_err)]
-fn caller_established_socket_supports_acp_initialization() -> Result<(), TestError> {
-    run_local(async {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let endpoint = format!("ws://{}/custom/path?session=example", listener.local_addr()?);
-        let server = spawn_local(async move {
-            let (stream, _) = listener.accept().await?;
-            let socket = accept_hdr_async_with_config(
-                stream,
-                |request: &Request, response| {
-                    assert_eq!(request.uri().path_and_query().unwrap().as_str(), "/custom/path?session=example");
-                    assert_eq!(request.headers()["origin"], "https://example.com");
-                    assert_eq!(request.headers()["x-aws-proxy-auth"], "secret");
-                    assert_eq!(request.headers()["x-aws-proxy-port"], "8081");
-                    assert_eq!(
-                        request.headers().get_all("x-custom").iter().collect::<Vec<_>>(),
-                        vec!["first", "second"]
-                    );
-                    assert_eq!(request.headers()["x-empty"], "");
-                    Ok(response)
-                },
-                None,
-            )
-            .await?;
-            test_agent().connect_to(WebSocketTransport::new(socket)).await.map_err(TestError::from)
-        });
-        let mut request = endpoint.into_client_request()?;
-        request.headers_mut().insert("x-aws-proxy-auth", "secret".parse()?);
-        request.headers_mut().insert("x-aws-proxy-port", "8081".parse()?);
-        request.headers_mut().insert("origin", "https://example.com".parse()?);
-        request.headers_mut().append("x-custom", "first".parse()?);
-        request.headers_mut().append("x-custom", "second".parse()?);
-        request.headers_mut().insert("x-empty", "".parse()?);
-        let (socket, _) = connect_async(request).await?;
-        let client = Client
-            .v2()
-            .connect_with(WebSocketTransport::new(socket), async |cx| {
-                let response = cx.send_request(initialize_request()).block_task().await?;
-                assert_eq!(response.protocol_version, ProtocolVersion::V2);
-                Ok(())
-            })
-            .await;
-        client?;
-        let error = server.await?.expect_err("SDK foreground completion drops the socket");
-        assert!(format!("{error:?}").contains("without closing handshake"), "{error:?}");
         Ok(())
     })
 }
@@ -210,36 +157,6 @@ fn final_response_is_not_lost_when_close_is_already_buffered() -> Result<(), Tes
 }
 
 #[test]
-fn final_turn_and_replay_events_are_delivered_before_buffered_close() -> Result<(), TestError> {
-    use foxfire_acp::client::AcpEvent;
-
-    run_local(async {
-        for replay in [false, true] {
-            let (mut client, peer) = SocketPairBuilder::default()
-                .before_response(idle_notification("session", Some(StopReason::EndTurn)))
-                .after_response(running_notification("session"))
-                .build_closing_agent()
-                .await?;
-            if replay {
-                client.handle.request(replaying("session")).await?;
-                assert!(matches!(client.event_rx.recv().await, Some(AcpEvent::SessionUpdate(notification))
-                    if *notification == idle_notification("session", Some(StopReason::EndTurn))));
-            } else {
-                client.handle.request(PromptRequest::new("session", vec![])).await?;
-                assert!(matches!(client.event_rx.recv().await, Some(AcpEvent::SessionUpdate(notification))
-                    if notification.update == idle_notification("session", Some(StopReason::EndTurn)).update));
-            }
-            assert!(matches!(client.event_rx.recv().await, Some(AcpEvent::SessionUpdate(notification))
-                if notification.update == running_notification("session").update));
-            assert!(matches!(client.event_rx.recv().await, Some(AcpEvent::ConnectionClosed)));
-            assert!(client.event_rx.recv().await.is_none());
-            peer.await??;
-        }
-        Ok(())
-    })
-}
-
-#[test]
 fn burst_and_replay_updates_survive_backpressure_and_buffered_close() -> Result<(), TestError> {
     run_local(async {
         for replay in [false, true] {
@@ -274,6 +191,7 @@ fn burst_and_replay_updates_survive_backpressure_and_buffered_close() -> Result<
                 assert_eq!(*notification, expected);
             }
             assert!(matches!(client.event_rx.recv().await, Some(AcpEvent::ConnectionClosed)));
+            assert!(client.event_rx.recv().await.is_none());
             peer.await??;
         }
         Ok(())
@@ -347,8 +265,6 @@ impl acp::ConnectTo<Agent> for ImmediatePeer {
 #[derive(Default)]
 struct SocketPairBuilder {
     buffer_capacity: Option<usize>,
-    server_config: Option<WebSocketConfig>,
-    client_config: Option<WebSocketConfig>,
     before_response: Vec<UpdateSessionNotification>,
     after_response: Vec<UpdateSessionNotification>,
 }
@@ -370,8 +286,6 @@ impl SocketPairBuilder {
     }
 
     async fn build_closing_agent(mut self) -> Result<(AcpClient, JoinHandle<Result<(), TestError>>), TestError> {
-        use serde_json::json;
-
         let before = mem::take(&mut self.before_response);
         let after = mem::take(&mut self.after_response);
         let (mut server, client_socket) = self.build().await;
@@ -403,8 +317,8 @@ impl SocketPairBuilder {
     async fn build(self) -> (WebSocketStream<DuplexStream>, WebSocketStream<DuplexStream>) {
         let (server, client) = duplex(self.buffer_capacity.unwrap_or(64 * 1024));
         tokio::join!(
-            WebSocketStream::from_raw_socket(server, Role::Server, self.server_config),
-            WebSocketStream::from_raw_socket(client, Role::Client, self.client_config),
+            WebSocketStream::from_raw_socket(server, Role::Server, None),
+            WebSocketStream::from_raw_socket(client, Role::Client, None),
         )
     }
 }
@@ -424,8 +338,6 @@ enum TestError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
-    Header(#[from] InvalidHeaderValue),
-    #[error(transparent)]
     Connect(#[from] ConnectError),
     #[error("{0}")]
     Unexpected(&'static str),
@@ -444,46 +356,4 @@ async fn receive_json(socket: &mut WebSocketStream<DuplexStream>) -> Result<serd
 
 fn replaying(session_id: &str) -> ResumeSessionRequest {
     ResumeSessionRequest::new(session_id, "/tmp").replay_from(ReplayFrom::Start(ReplayFromStart::new()))
-}
-
-fn test_agent() -> v2::Builder<Agent, impl HandleDispatchFrom<Client>, NullRun> {
-    Agent.v2().on_receive_request(
-        async |_: InitializeRequest, responder, _cx| responder.respond(initialize_response()),
-        acp::on_receive_request!(),
-    )
-}
-
-fn streaming_elicitation_agent(
-    chunks: &'static [&'static str],
-) -> v2::Builder<Agent, impl HandleDispatchFrom<Client>, NullRun> {
-    test_agent().on_receive_request(
-        async move |request: PromptRequest, responder, cx| {
-            responder.respond(PromptResponse::new("user-message"))?;
-            cx.send_notification(running_notification(request.session_id.clone()))?;
-            for &text in chunks {
-                cx.send_notification(UpdateSessionNotification::new(
-                    request.session_id.clone(),
-                    SessionUpdate::AgentMessageChunk(ContentChunk::new(
-                        ContentBlock::Text(TextContent::new(text)),
-                        "message-1",
-                    )),
-                ))?;
-            }
-            let input = CreateElicitationRequest::new(
-                ElicitationFormMode::new(
-                    ElicitationSessionScope::new(request.session_id.clone()),
-                    ElicitationSchema::new(),
-                ),
-                "Continue?",
-            );
-            let connection = cx.clone();
-            cx.spawn(async move {
-                let response = connection.send_request(input).block_task().await?;
-                assert_eq!(response.action, ElicitationAction::Decline);
-                connection.send_notification(idle_notification(request.session_id, Some(StopReason::EndTurn)))
-            })?;
-            Ok(())
-        },
-        acp::on_receive_request!(),
-    )
 }

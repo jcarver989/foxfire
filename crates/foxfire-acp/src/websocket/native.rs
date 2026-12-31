@@ -39,7 +39,7 @@ pub enum ConnectError {
     #[error("another client is already attached to the agent")]
     Occupied,
     #[error("failed to connect to the agent's WebSocket: {0}")]
-    Handshake(#[source] Box<HandshakeError>),
+    Handshake(#[source] Box<tungstenite::Error>),
 }
 
 impl ConnectError {
@@ -48,12 +48,16 @@ impl ConnectError {
         match self {
             Self::InvalidUrl { .. } | Self::InvalidHeader { .. } => false,
             Self::Occupied | Self::Timeout => true,
-            Self::Handshake(error) => is_retryable(error),
+            Self::Handshake(error) => matches!(
+                **error,
+                tungstenite::Error::Io(_)
+                    | tungstenite::Error::Http(_)
+                    | tungstenite::Error::Protocol(_)
+                    | tungstenite::Error::ConnectionClosed
+            ),
         }
     }
 }
-
-pub type HandshakeError = tungstenite::Error;
 
 /// WebSocket transport for ACP
 pub struct WebSocketTransport<T> {
@@ -206,14 +210,4 @@ impl Endpoint {
         }
         Ok(request)
     }
-}
-
-fn is_retryable(error: &HandshakeError) -> bool {
-    matches!(
-        error,
-        tungstenite::Error::Io(_)
-            | tungstenite::Error::Http(_)
-            | tungstenite::Error::Protocol(_)
-            | tungstenite::Error::ConnectionClosed
-    )
 }

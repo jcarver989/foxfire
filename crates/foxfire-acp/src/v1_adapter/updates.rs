@@ -1,3 +1,4 @@
+use super::translation::copy_meta;
 use agent_client_protocol::RawJsonRpcRequest;
 use serde_json::{Value, json};
 use similar::TextDiff;
@@ -83,9 +84,7 @@ pub(super) fn convert(session: &mut Session, ids: &mut Ids, mut update: Value) -
         "plan" => {
             session.messages.reset();
             let mut plan = json!({ "type": "items", "planId": "plan", "entries": update["entries"].take() });
-            if let Some(meta) = update.get("_meta") {
-                plan["_meta"] = meta.clone();
-            }
+            copy_meta(&update, &mut plan);
             Some(json!({ "sessionUpdate": "plan_update", "plan": plan }))
         }
         "current_mode_update" => {
@@ -202,9 +201,7 @@ fn diff(item: &Value) -> Value {
         "changes": [{ "operation": operation, "path": path, "fileType": "text" }],
         "patch": { "format": "git_patch", "text": git_patch(path, old, new) },
     });
-    if let Some(meta) = item.get("_meta").filter(|meta| meta.is_object()) {
-        diff["_meta"] = meta.clone();
-    }
+    copy_meta(item, &mut diff);
     diff
 }
 
@@ -219,13 +216,13 @@ fn git_patch(path: &str, old: Option<&str>, new: &str) -> String {
     text
 }
 
-fn tag(value: &mut Value, kind: &str) {
+pub(super) fn tag(value: &mut Value, kind: &str) {
     if let Some(fields) = value.as_object_mut() {
         fields.entry("type").or_insert_with(|| json!(kind));
     }
 }
 
-fn rename(value: &mut Value, from: &str, to: &str) {
+pub(super) fn rename(value: &mut Value, from: &str, to: &str) {
     if let Some(fields) = value.as_object_mut()
         && let Some(found) = fields.remove(from)
     {

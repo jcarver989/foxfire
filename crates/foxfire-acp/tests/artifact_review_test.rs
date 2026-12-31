@@ -1,14 +1,16 @@
 use foxfire_acp::artifact_review::{ArtifactReviewElicitationMeta, ArtifactReviewSubmission};
-use serde_json::{Error, Map, Value, json};
+use serde_json::{Error, Value, json};
 
 #[test]
-fn submission_fields_match_the_serialized_contract() -> Result<(), Error> {
-    for submission in [
-        ArtifactReviewSubmission::Approved,
-        ArtifactReviewSubmission::Feedback { feedback: "line one\nline two\n".into() },
+fn a_submission_round_trips_through_its_form_fields() -> Result<(), Error> {
+    let feedback = "line one\nline two\n";
+    for (submission, wire) in [
+        (ArtifactReviewSubmission::Approved, json!({ "decision": "approved" })),
+        (
+            ArtifactReviewSubmission::Feedback { feedback: feedback.into() },
+            json!({ "decision": "feedback", "feedback": feedback }),
+        ),
     ] {
-        let fields: Map<_, _> = submission.fields().map(|(name, value)| (name.to_owned(), value.into())).collect();
-        let wire = Value::Object(fields);
         assert_eq!(serde_json::to_value(&submission)?, wire);
         assert_eq!(serde_json::from_value::<ArtifactReviewSubmission>(wire)?, submission);
     }

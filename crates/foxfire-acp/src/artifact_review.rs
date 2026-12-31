@@ -2,8 +2,6 @@ use crate::meta::{from_meta, to_meta};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::fmt;
-use std::iter;
 use std::path::PathBuf;
 
 pub const ARTIFACT_REVIEW_UI_KIND: &str = "artifactReview";
@@ -15,38 +13,11 @@ pub enum ArtifactReviewDecision {
     Feedback,
 }
 
-impl ArtifactReviewDecision {
-    pub const ALL: [Self; 2] = [Self::Approved, Self::Feedback];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Approved => "approved",
-            Self::Feedback => "feedback",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 #[serde(tag = "decision", rename_all = "lowercase", try_from = "ReviewForm")]
 pub enum ArtifactReviewSubmission {
     Approved,
     Feedback { feedback: String },
-}
-
-impl ArtifactReviewSubmission {
-    pub fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
-        let (decision, feedback) = match self {
-            Self::Approved => (ArtifactReviewDecision::Approved, None),
-            Self::Feedback { feedback } => (ArtifactReviewDecision::Feedback, Some(feedback.as_str())),
-        };
-        iter::once(("decision", decision.as_str())).chain(feedback.map(|feedback| ("feedback", feedback)))
-    }
-}
-
-impl fmt::Display for ArtifactReviewDecision {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]

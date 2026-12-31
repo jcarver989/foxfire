@@ -9,8 +9,8 @@ pub use link::LinkCheck;
 
 use agent_client_protocol::RawJsonRpcId;
 use agent_client_protocol::v2::schema::{
-    CancelledPermissionOutcome, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
-    RequestPermissionOutcome, SelectedPermissionOutcome,
+    CancelledPermissionOutcome, ElicitationAcceptAction, ElicitationAction, RequestPermissionOutcome,
+    SelectedPermissionOutcome,
 };
 pub use foxfire_acp::artifact_review::{ArtifactReviewElicitationMeta, ArtifactReviewSubmission};
 use futures::future::AbortHandle;
@@ -39,12 +39,10 @@ fn into_action(answer: ElicitationAnswer, question: &Elicitation) -> Elicitation
             };
             Some(content)
         }
-        (Elicitation::ArtifactReview(_), Answer::Review(review)) => Some(
-            review
-                .fields()
-                .map(|(name, value)| (name.to_owned(), ElicitationContentValue::String(value.to_owned())))
-                .collect(),
-        ),
+        (Elicitation::ArtifactReview(_), Answer::Review(review)) => {
+            let fields = serde_json::to_value(review).and_then(serde_json::from_value);
+            Some(fields.expect("a review serializes as form fields"))
+        }
         (_, Answer::Cancel) => return ElicitationAction::Cancel,
         _ => return ElicitationAction::Decline,
     };

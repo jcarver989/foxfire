@@ -272,16 +272,11 @@ impl V1Peer {
 
 fn auth_method(method: &Value) -> Value {
     let mut method = method.clone();
-    let Some(fields) = method.as_object_mut() else {
-        return method;
-    };
-    if let Some(id) = fields.remove("id") {
-        fields.insert("methodId".to_owned(), id);
-    }
-    fields.entry("type").or_insert_with(|| json!("agent"));
-    if let Some(Value::Object(env)) = fields.get("env") {
+    updates::rename(&mut method, "id", "methodId");
+    updates::tag(&mut method, "agent");
+    if let Some(Value::Object(env)) = method.get("env") {
         let entries: Vec<Value> = env.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
-        fields.insert("env".to_owned(), Value::Array(entries));
+        method["env"] = Value::Array(entries);
     }
     method
 }
@@ -321,7 +316,7 @@ fn permission_request(fields: &mut Map<String, Value>) {
     fields.insert("subject".into(), json!({"type": "tool_call", "toolCall": updates::tool_call(tool_call)}));
 }
 
-fn copy_meta(from: &Value, to: &mut Value) {
+pub(super) fn copy_meta(from: &Value, to: &mut Value) {
     if let Some(meta) = from.get("_meta").filter(|meta| meta.is_object()) {
         to["_meta"] = meta.clone();
     }

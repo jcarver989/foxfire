@@ -2,7 +2,7 @@
 mod native;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{ConnectError, HandshakeError, WebSocketError, WebSocketTransport, connect};
+pub use native::{ConnectError, WebSocketError, WebSocketTransport, connect};
 
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;

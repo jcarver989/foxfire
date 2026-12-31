@@ -17,12 +17,11 @@ pub use agent_client_protocol::Channel;
 use agent_client_protocol::schema::{IntoOption, ProtocolVersion};
 use agent_client_protocol::v2::schema::{
     AuthStatusUpdateNotification, CompleteElicitationNotification, ContentBlock, ContentChunk,
-    CreateElicitationRequest, CreateElicitationResponse, ElicitationFormMode, ElicitationSchema,
-    ElicitationSessionScope, IdleStateUpdate, Implementation, InitializeRequest, InitializeResponse, PlanEntry, PlanId,
-    PlanUpdate, PlanUpdateContent, RunningStateUpdate, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigSelectGroup, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId, SessionReference,
-    SessionUpdate, StateUpdate, StopReason, SubagentUpdate, ToolCallContentChunk, ToolCallStatus, ToolCallUpdate,
-    UpdateSessionNotification, UserMessage,
+    CreateElicitationRequest, CreateElicitationResponse, IdleStateUpdate, Implementation, InitializeRequest,
+    InitializeResponse, PlanEntry, PlanId, PlanUpdate, PlanUpdateContent, RunningStateUpdate, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigSelectGroup, SessionConfigSelectOption, SessionConfigSelectOptions,
+    SessionId, SessionReference, SessionUpdate, StateUpdate, StopReason, SubagentUpdate, ToolCallContentChunk,
+    ToolCallStatus, ToolCallUpdate, UpdateSessionNotification, UserMessage,
 };
 use agent_client_protocol::{
     self as acp, Agent, Client, ConnectionTo, HandleConnectionClose, HandleDispatchFrom, NullRun, Responder,
@@ -132,24 +131,6 @@ impl TestPeer {
         let (sender, receiver) = oneshot::channel();
         let _ = self.elicitation_answers.send(ElicitationAnswer::Capture(sender));
         receiver
-    }
-
-    pub async fn fake_elicitation(
-        &mut self,
-        cx: &ConnectionTo<Client>,
-    ) -> (Responder<CreateElicitationResponse>, oneshot::Receiver<CreateElicitationResponse>) {
-        let responder_rx = self.capture_next_elicitation();
-
-        let (response_tx, response_rx) = oneshot::channel::<CreateElicitationResponse>();
-        let cx = cx.clone();
-        spawn_local(async move {
-            if let Ok(resp) = cx.send_request(placeholder_params()).block_task().await {
-                let _ = response_tx.send(resp);
-            }
-        });
-
-        let responder = responder_rx.await.expect("client handler must capture responder");
-        (responder, response_rx)
     }
 }
 
@@ -456,11 +437,4 @@ pub fn plan_notification(
 fn forward<T>(tx: &mpsc::UnboundedSender<T>, value: T) -> Result<(), acp::Error> {
     let _ = tx.send(value);
     Ok(())
-}
-
-fn placeholder_params() -> CreateElicitationRequest {
-    CreateElicitationRequest::new(
-        ElicitationFormMode::new(ElicitationSessionScope::new("test-session"), ElicitationSchema::new()),
-        String::new(),
-    )
 }
