@@ -23,7 +23,7 @@ cargo run -p foxfire-desktop -- --agent "my-agent"
 
 The terminal binary is `foxfire`; the desktop binary is `foxfire-desktop`. The default terminal agent command is `aether acp`, which requires Aether on `PATH`. Foxfire is an ACP client, not an agent server.
 
-Local stdio agents run in an embedded workspace, without a relay or a listening socket. Open the repository root to review and submit Git changes from **Files** on desktop or **Ctrl+G** in the terminal. Each conversation owns its agent, and each open review has its own file selection and comparison base. Remote clients use one `/blocks/v1` connection for the conversation and private review views. Upgrade the apps, relay, and Docker image together; ACP WebSocket relay endpoints are not supported.
+Local stdio agents run in an embedded workspace, without a relay or a listening socket. Open the repository root to review and submit Git changes from **Files** on desktop. Each conversation owns its agent, and each open review has its own file selection and comparison base. Remote clients use one `/blocks/v1` connection for the conversation and private review views. Upgrade the apps, relay, and Docker image together; ACP WebSocket relay endpoints are not supported.
 
 To measure desktop Cloud thread startup, run `RUST_LOG=warn,foxfire_startup=debug cargo run -p foxfire-desktop` and open a new thread. The logs split out launch, endpoint resolution, WebSocket upgrade, ACP initialization, session opening, and composer readiness. The endpoint timing includes any waits inside the configured command, such as a CLI readiness probe.
 
@@ -87,6 +87,11 @@ This is also an internal preview. On a real device, verify keyboard composition,
 - `foxfire-runtime`: portable block contracts and typed clients, with an embedded Tokio host and JSON-RPC transport. See the [authoring and remote client examples](crates/foxfire-runtime/README.md).
 - `foxfire-runtime-macros`: `#[block]`, `#[block_impl]`, and `BlockEvent`, re-exported by `foxfire_runtime::prelude`.
 - `foxfire-core`: UI-independent session and runtime logic.
+- `foxfire-blocks`: [workspace, agent, file tree and Git review blocks](crates/foxfire-blocks/README.md), backed by the headless ClankerDiff repository engine.
+- `foxfire-review`: portable review state and errors for embedded and remote clients.
+- `foxfire-review-ui`: shared review themes, palettes and pickers.
+- `foxfire-review-ratatui`: terminal Markdown rendering and read-only tool patch previews.
+- `foxfire-review-rouge`: graphical Git and Markdown review components.
 - `foxfire`: the terminal client binary (`cargo install foxfire`).
 - `foxfire-tui`: embeddable terminal UI.
 - `foxfire-desktop`: native desktop client.

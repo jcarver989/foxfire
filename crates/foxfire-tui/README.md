@@ -2,7 +2,7 @@
 
 The terminal UI behind the [`foxfire`](https://crates.io/crates/foxfire) binary: a terminal interface for AI coding agents, built on the Agent Client Protocol (ACP) v2.
 
-Foxfire launches an ACP-compatible agent as a subprocess, streams markdown responses and tool activity, and provides built-in session management, file attachments, plan review, git review, and settings without leaving the terminal.
+Foxfire launches an ACP-compatible agent as a subprocess, streams markdown responses and tool activity, and provides built-in session management, file attachments, and settings without leaving the terminal.
 
 ## Quick start
 
@@ -25,7 +25,6 @@ The `--agent` flag accepts any shell command that speaks ACP v2 over stdio.
 | `Shift+Tab` | Cycle mode/profile |
 | `/` | Open command picker |
 | `@` | Open file picker |
-| `Ctrl+G` | Toggle git review |
 | `Ctrl+R` | Search prompt history when supported |
 
 Global bindings can be overridden in Foxfire settings.
@@ -52,7 +51,7 @@ Choose a Clankerdiff built-in theme in `/settings`, or place versioned Clankerdi
 {
   "theme": { "source": "file", "file": "my-theme.json" },
   "keybindings": {
-    "toggleGitDiff": "ctrl+d"
+    "openPromptSearch": "ctrl+s"
   }
 }
 ```
