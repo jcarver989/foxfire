@@ -74,7 +74,6 @@ pub(crate) fn palette<'de, D: Deserializer<'de>>(deserializer: D) -> Result<UiPa
     UiPaletteDocument::deserialize(deserializer).map(UiPalette::from)
 }
 
-/// Every role of the palette, in the order `UiPalette` declares them.
 pub(crate) fn colors(ui: UiPalette) -> Vec<Rgba> {
     let mut colors = Vec::new();
     ui.map(|color| colors.push(color));

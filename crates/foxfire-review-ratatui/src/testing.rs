@@ -1,5 +1,3 @@
-//! Reusable renderer test support.
-
 mod backend;
 mod buffer;
 mod markdown;

@@ -1,5 +1,3 @@
-//! Ratatui Markdown rendering, streaming, and read-only diff previews.
-
 mod color;
 mod diff_preview;
 pub mod markdown;

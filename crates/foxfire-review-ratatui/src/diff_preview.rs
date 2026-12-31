@@ -1,5 +1,3 @@
-//! Compact, bounded rendering for replaceable in-progress diff previews.
-
 use crate::{
     color::{layered_style, page_color},
     style::diff_indicator,
@@ -21,7 +19,6 @@ use std::sync::Arc;
 
 const SPLIT_BREAKPOINT: u16 = 96;
 
-/// Controls compact preview layout and truncation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiffPreviewOptions {
     pub max_content_rows: usize,
@@ -125,10 +122,6 @@ fn preview_presentation(document: Arc<DiffDocument>, width: u16, options: DiffPr
     )
 }
 
-/// Renders one file without constructing review state or executing Git.
-///
-/// Hosts can call this for each replacement snapshot produced by
-/// `FileDiff::from_texts`; no watcher or incremental patch transport is needed.
 #[must_use]
 pub fn render_diff_preview(
     file: FileDiff,
@@ -266,7 +259,6 @@ impl PreviewRenderer<'_> {
     }
 }
 
-/// Clips a line to `width` cells and pads it with the line's base style.
 fn fit_line(line: Line<'static>, width: usize, tab_width: u16) -> Line<'static> {
     let base = line.style;
     let fitted = fit(line.spans, width, false, tab_width).next().unwrap_or_default();

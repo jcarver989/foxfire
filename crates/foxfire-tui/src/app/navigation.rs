@@ -11,7 +11,6 @@ use foxfire_core::session_core::SessionView;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 
-/// Only one overlay receives normal input at a time.
 pub enum Overlay {
     Settings(Box<SettingsOverlay>),
     Sessions(SessionPicker),

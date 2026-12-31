@@ -1,5 +1,3 @@
-//! Conversion of renderer-neutral syntax spans to Ratatui text.
-
 use crate::color::native_color;
 pub use foxfire_review_ui::Rgba;
 use ratatui::{
@@ -12,10 +10,6 @@ pub use rouge_syntax::{
 };
 use std::ops::Range;
 
-/// Converts ordered UTF-8 byte spans into a fully-owned Ratatui line.
-///
-/// Unhighlighted gaps retain `base`. Highlight styles patch `base`, so caller
-/// backgrounds and modifiers are preserved rather than replaced.
 #[must_use]
 pub fn highlighted_line(
     source: &str,

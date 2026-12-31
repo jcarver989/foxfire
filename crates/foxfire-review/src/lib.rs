@@ -1,6 +1,3 @@
-//! Review state shared by Foxfire blocks and presenters, adapted from the MIT-licensed
-//! `ClankerDiff` client (jcarver989/diff, 02a3e22). Transport belongs to the block runtime.
-
 use clankerdiff_core::capabilities;
 pub use clankerdiff_core::{
     BaseSelection, DiffDocument, DiffReviewEvent, DiffScope, Lookup, LookupAnswer, LookupReply, LookupRequest,
@@ -55,8 +52,6 @@ pub enum ConnectionState {
     Failed(ClientError),
 }
 
-/// One publication for a review. Snapshot and file-list identities are independent:
-/// a health or capability change must not reset the renderer's draft or viewport.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ClientState {
     pub snapshot: Option<Arc<DiffDocument>>,
@@ -67,8 +62,6 @@ pub struct ClientState {
 }
 
 impl ClientState {
-    /// Derive the initial review capabilities from the selected comparison. Hosts
-    /// may restrict them further according to the active session's grants.
     #[must_use]
     pub fn connected(snapshot: Arc<DiffDocument>, files: Arc<[RepoPath]>) -> Self {
         Self {

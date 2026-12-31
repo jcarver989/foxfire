@@ -2,9 +2,6 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::mem;
 use std::ops::Range;
 
-/// A text buffer addressed by byte cursor, shared by every text input in the UI
-/// (composer, workspace name, form fields).
-///
 /// The cursor is always held on a `char` boundary, so slicing `text()` at
 /// `cursor()` is infallible.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -124,10 +121,6 @@ pub(crate) fn is_composed_char(key: KeyEvent) -> bool {
 }
 
 /// Applies one editing keystroke to `buffer`, returning whether it was consumed.
-///
-/// The composer, workspace name prompt, and elicitation form fields share
-/// this key table. Callers handle their own
-/// Enter/Esc (and any vertical motion) before delegating here.
 pub(crate) fn apply_edit_key(buffer: &mut EditBuffer, key: KeyEvent) -> bool {
     match key.code {
         KeyCode::Char('a') if key.modifiers.contains(KeyModifiers::CONTROL) => buffer.move_line_start(),

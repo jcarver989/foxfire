@@ -3,7 +3,6 @@ use futures::{SinkExt, TryStreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_util::codec::{FramedRead, FramedWrite, LinesCodec};
 
-/// Stdio carries one runtime JSON frame per line.
 pub fn stdio_transport<T, U>(reader: T, writer: U) -> FrameTransport
 where
     T: AsyncRead + Send + 'static,

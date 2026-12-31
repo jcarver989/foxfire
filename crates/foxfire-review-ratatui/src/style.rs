@@ -1,5 +1,3 @@
-//! Ratatui conversions for renderer-neutral diff themes.
-
 use crate::color::{composite_color, native_color, page_color};
 use clankerdiff_core::DiffTone;
 use foxfire_review_ui::{
@@ -10,7 +8,6 @@ use ratatui::{
     text::Span,
 };
 
-/// Ratatui adapter for shared semantic component states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RatatuiUiTheme {
     palette: UiPalette,
@@ -102,23 +99,15 @@ fn semantic_style(style: SemanticStyle, canvas: Color) -> Style {
     native
 }
 
-/// Ratatui colors derived from a shared [`ReviewTheme`]. Application colors live
-/// in [`RatatuiUiTheme`]; only diff-specific colors are kept here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RatatuiTheme {
-    /// Semantic application colors.
     pub ui: RatatuiUiTheme,
     pub foreground: Color,
     pub background: Color,
-    /// Line-number and secondary text.
     pub gutter: Color,
-    /// Added-line foreground.
     pub addition: Color,
-    /// Removed-line foreground.
     pub deletion: Color,
-    /// Added-line background.
     pub addition_background: Color,
-    /// Removed-line background.
     pub deletion_background: Color,
 }
 

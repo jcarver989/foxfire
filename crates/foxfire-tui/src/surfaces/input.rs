@@ -5,8 +5,6 @@ use foxfire_core::aether::WorkspaceMoveTarget;
 use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
 use std::path::PathBuf;
 
-/// What a surface asks of the app. Every overlay and pane reports
-/// through this one enum, so the app acts on each request in one place.
 #[derive(Debug)]
 pub enum UiOutput {
     Close,

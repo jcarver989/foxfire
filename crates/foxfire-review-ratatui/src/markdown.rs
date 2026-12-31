@@ -1,5 +1,3 @@
-//! Read-only whole-document and append-stream Markdown rendering.
-
 use crate::{
     color::{layered_style, page_color},
     markdown_layout::{
@@ -28,10 +26,8 @@ use thiserror::Error;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// Deterministic work counters for incremental Markdown rendering.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MarkdownRenderStats {
-    /// Bytes actually supplied to the Markdown parser.
     pub parsed_bytes: usize,
     pub scanned_bytes: usize,
     pub source_bytes_copied: usize,
@@ -89,7 +85,6 @@ pub struct StreamingMarkdownState {
     incremental: IncrementalLayout,
     history: History,
     revision: u64,
-    /// Last revision handed out; survives `reset` so hosts never see a reuse.
     next_revision: u64,
     update: Option<MarkdownRowUpdate>,
     stats: MarkdownRenderStats,
@@ -115,7 +110,6 @@ impl StreamingMarkdownState {
         };
     }
 
-    /// Returns accumulated renderer work counters and resets them.
     pub fn take_stats(&mut self) -> MarkdownRenderStats {
         std::mem::take(&mut self.stats)
     }
@@ -202,7 +196,6 @@ impl MarkdownRenderer {
         Self
     }
 
-    /// Renders a canonical semantic document without review gutters or controls.
     #[must_use]
     pub fn render_lines(
         &self,
@@ -864,17 +857,14 @@ fn emit_unit(unit: &Unit, skip: usize, store: &mut RowStore, first_generated: &m
     }
 }
 
-/// Foreground and background for fenced code, composited over the page.
 fn fenced_code_style(theme: &ReviewTheme) -> Style {
     layered_style(theme.markdown.code, theme.markdown.code_background, theme.diff.background)
 }
 
-/// Applies the inline-code role on top of `style`.
 fn inline_code_style(style: Style, theme: &ReviewTheme) -> Style {
     style.patch(layered_style(theme.markdown.inline_code, theme.markdown.inline_code_background, theme.diff.background))
 }
 
-/// Ownership and styling a block inherits from its enclosing blocks.
 #[derive(Clone, Copy)]
 struct BlockContext<'a> {
     target: Option<MarkdownTargetId>,
@@ -882,7 +872,6 @@ struct BlockContext<'a> {
     prefix: &'a str,
 }
 
-/// Where the rows produced for one block element come from.
 #[derive(Clone, Copy)]
 struct RowOrigin<'a> {
     source: &'a SourceRange,
@@ -1088,8 +1077,6 @@ fn render_code_line(
     output.push_wrapped(rendered.spans, prefix, RowOrigin { source: &line.source, target });
 }
 
-/// Column widths for `table`, or `None` when the columns cannot fit side by
-/// side and cells must stack.
 fn table_column_widths(table: &MarkdownTable, available: usize, wrap: bool) -> Option<Vec<usize>> {
     let columns = table_columns(table);
     let mut natural = vec![1; columns];

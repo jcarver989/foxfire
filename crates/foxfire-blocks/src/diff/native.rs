@@ -166,7 +166,6 @@ async fn dispatch(engine: &mut RepositoryEngine, event: DiffReviewEvent) -> Live
         DiffReviewEvent::SetBase(base) => engine.set_base(base).await,
         DiffReviewEvent::Refresh => engine.refresh().await,
         DiffReviewEvent::RepositoryAction(action) => engine.apply(action).await,
-        // Session owns submission and cancellation, not the repository.
         DiffReviewEvent::SubmitReview(_) | DiffReviewEvent::Cancel => Ok(()),
         DiffReviewEvent::CopyFormattedReview(_) => unreachable!("clipboard events are local"),
     };
@@ -196,7 +195,6 @@ async fn run_engine(
                 if result.is_err() { break; }
             }
         }
-        // select() replaces the subscription without signaling changed().
         let state = current(&mut engine);
         updates.send_if_modified(|old| {
             if *old == state {

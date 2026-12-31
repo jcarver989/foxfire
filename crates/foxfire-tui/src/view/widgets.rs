@@ -49,9 +49,6 @@ pub fn render_vertical_scrollbar(area: Rect, buf: &mut Buffer, content_rows: usi
     StatefulWidget::render(Scrollbar::new(ScrollbarOrientation::VerticalRight), area, buf, &mut state);
 }
 
-/// A footer's key hints, each key in the accent colour ahead of its muted
-/// description.
-///
 /// A single space separates the pairs: the highlighted keys already break them
 /// up, and these footers are long enough that anything wider wraps at 80
 /// columns.

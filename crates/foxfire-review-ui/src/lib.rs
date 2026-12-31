@@ -1,4 +1,3 @@
-//! Adapted from the MIT-licensed `ClankerDiff` UI core (jcarver989/diff, 02a3e22).
 mod appearance;
 mod fuzzy;
 mod picker;
@@ -27,14 +26,12 @@ use std::{
 
 const THEME_VERSION: u32 = 3;
 
-/// Foreground and background colors resolved for one [`DiffTone`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToneColors {
     pub foreground: Rgba,
     pub background: Rgba,
 }
 
-/// Colors used by diff renderers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffPalette {
     pub background: Rgba,
@@ -100,7 +97,6 @@ impl Default for DiffPalette {
     }
 }
 
-/// Stable identifiers for embedded and host-provided themes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThemeId {
     #[default]
@@ -120,7 +116,6 @@ impl fmt::Display for ThemeId {
     }
 }
 
-/// Summary metadata for a theme offered by the built-in catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThemeDescriptor {
     pub id: String,
@@ -195,13 +190,6 @@ impl ReviewTheme {
         }
     }
 
-    /// Parses a versioned Diff theme JSON document.
-    ///
-    /// Capture lookup first tries an exact name and then progressively removes
-    /// dot-separated suffixes. The full parsed palette and map affect revision.
-    ///
-    /// # Errors
-    /// Returns an error for malformed JSON or an unsupported schema version.
     pub fn from_bytes(id: ThemeId, bytes: &[u8]) -> Result<Self, ThemeError> {
         let document: ThemeDocument =
             serde_json::from_slice(bytes).map_err(|source| ThemeError::Parse { message: source.to_string() })?;
@@ -259,7 +247,6 @@ impl ReviewTheme {
         .map_err(|error| ThemeError::Parse { message: error.to_string() })
     }
 
-    /// Returns all selectable built-in themes, with stable kebab-case identifiers.
     #[must_use]
     pub fn catalog() -> Vec<ThemeDescriptor> {
         let mut themes =
@@ -275,13 +262,6 @@ impl ReviewTheme {
         themes
     }
 
-    /// Loads a selectable built-in theme by its stable identifier.
-    ///
-    /// Aliases are matched case-insensitively and with spaces or underscores
-    /// normalized to dashes.
-    ///
-    /// # Errors
-    /// Returns an error when no built-in theme has the supplied identifier.
     pub fn builtin(name: &str) -> Result<Self, ThemeError> {
         let id = theme_slug(name);
         if id == "sage" {
@@ -322,17 +302,9 @@ impl ReviewTheme {
         Self { id, diff: palette, ui, syntax: SyntaxTheme::new(&syntax), markdown, captures: Arc::new(syntax) }
     }
 
-    /// Loads the bundled Sage theme.
-    ///
-    /// # Errors
-    /// Returns an error if the checked-in theme JSON is invalid.
     pub fn sage() -> Result<Self, ThemeError> {
         Self::from_bytes(ThemeId::Sage, include_bytes!("../assets/themes/sage.json"))
     }
-    /// Loads the bundled Ayu Dark theme.
-    ///
-    /// # Errors
-    /// Returns an error if the checked-in theme JSON is invalid.
     pub fn ayu() -> Result<Self, ThemeError> {
         Self::from_bytes(ThemeId::Ayu, include_bytes!("../assets/themes/ayu-dark.json"))
     }
@@ -478,7 +450,6 @@ fn markdown_palette(captures: &BTreeMap<String, SyntaxStyle>, palette: &DiffPale
     }
 }
 
-/// Errors produced while loading theme JSON.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ThemeError {
     #[error("unknown built-in theme `{name}`")]

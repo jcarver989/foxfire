@@ -7,7 +7,6 @@ use foxfire_review_ui::ReviewTheme;
 use ratatui::text::Line;
 use std::sync::Arc;
 
-/// A streaming Markdown item plus the host-side row mirror an embedding keeps.
 #[derive(Default)]
 pub struct MarkdownStreamFixture {
     pub stream: MarkdownStream,
@@ -39,8 +38,6 @@ impl MarkdownStreamFixture {
         MarkdownRenderer::new().render_stream_layout(&mut self.state, &self.stream, self.options, &self.theme)
     }
 
-    /// Commits every row except the last one when the host mirror exceeds
-    /// `capacity`, the way a terminal transcript keeps its live region small.
     pub fn commit_overflow(&mut self, capacity: usize) -> Result<usize, MarkdownCommitError> {
         let committed = self.state.committed_rows();
         let live = self.host.len().saturating_sub(committed);
@@ -84,7 +81,6 @@ impl MarkdownStreamFixture {
         MarkdownRenderer::new().render_layout(&MarkdownDocument::parse(self.stream.source()), self.options, &self.theme)
     }
 
-    /// Renders, then applies the row update since the host's revision to `host`.
     pub fn apply_update(&mut self) -> MarkdownRowUpdate {
         self.layout();
         let update = self.state.update_since(self.revision);
@@ -113,8 +109,6 @@ impl MarkdownStreamFixture {
         assert!(self.host.iter().zip(actual.rows().iter()).all(|(host, row)| Arc::ptr_eq(host, row)));
     }
 
-    /// Panics if the streamed snapshot, the host mirror, or a one-shot render
-    /// of the same source disagree.
     #[track_caller]
     pub fn assert_equivalent(&mut self) {
         self.apply_update();

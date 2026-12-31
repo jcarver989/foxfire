@@ -67,8 +67,6 @@ pub(super) struct KeyBindingParseError(pub String);
 impl FromStr for KeyBinding {
     type Err = KeyBindingParseError;
 
-    /// Parses `"ctrl+r"`, `"shift+backtab"`, `"esc"`, `"f5"`, `"@"`, ...:
-    /// any number of modifier tokens followed by one key token, joined by `+`.
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         let error = || KeyBindingParseError(input.to_string());
         let mut modifiers = KeyModifiers::NONE;

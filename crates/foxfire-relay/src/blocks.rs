@@ -106,7 +106,6 @@ impl BlocksRelay {
         self.accept(listener, host).await
     }
 
-    /// Serve a single workspace peer over newline-delimited JSON-RPC until EOF.
     pub async fn stdio(root: &Path) -> Result<(), BlocksError> {
         let host = Self::new(Vec::new()).start(root).await?;
         let (_authority, grants) = watch::channel(workspace_grants(host.workspace));

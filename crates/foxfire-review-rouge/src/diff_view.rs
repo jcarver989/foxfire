@@ -37,7 +37,6 @@ const GUTTER_PADDING: f32 = Space::X2.px();
 const TEXT_TOP: f32 = 0.0;
 const META_PADDING: f32 = Space::X3.px();
 const CODE_PADDING_RIGHT: f32 = Space::X2.px();
-/// Between side-by-side columns.
 const DIVIDER: f32 = HAIRLINE;
 const MAX_LINE_BYTES: usize = 16 * 1024;
 const CONTINUATION: &str = "↪";

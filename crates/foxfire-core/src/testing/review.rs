@@ -5,7 +5,6 @@ use foxfire_review::{ClientState, DiffReviewEvent, LookupReply, RemoteError, Rev
 use std::sync::Arc;
 use tokio::sync::watch;
 
-/// A private review target following a shared fake repository.
 pub struct FakeReview {
     git: FakeGit,
     changes: watch::Receiver<FakeGitState>,
@@ -23,7 +22,6 @@ impl FakeReview {
         Ok(Self { git, changes, target, state: Arc::new(state), pending: true })
     }
 
-    /// Publish the initial state and subsequent changes, preserving unchanged snapshot identities.
     pub async fn next_state(&mut self) -> Arc<ClientState> {
         while !self.pending {
             self.changes.changed().await.expect("the review owns the repository sender");
@@ -38,7 +36,6 @@ impl FakeReview {
         self.state.clone()
     }
 
-    /// Apply one request to this review or its shared repository.
     pub fn dispatch(&mut self, event: DiffReviewEvent) -> Reply {
         let result = match event {
             DiffReviewEvent::Lookup(lookup) => {

@@ -43,7 +43,6 @@ impl App {
     }
 
     fn on_ui_event(&mut self, event: &Event) {
-        // Exit handling must precede overlay dispatch so no modal can swallow it.
         if let Event::Key(key) = event
             && self.ui.keybindings.matches(KeyAction::Exit, *key)
         {
@@ -90,8 +89,6 @@ impl App {
         }
     }
 
-    /// Routes a keystroke the conversation owns. Overlays are handled by
-    /// [`Self::on_ui_event`] before this is reached.
     fn on_composer_key(&mut self, key: KeyEvent) {
         if let Some(outcome) = self.composer.on_prompt_search_key(key, self.core.prompt_search()) {
             self.apply_composer_outcome(outcome);

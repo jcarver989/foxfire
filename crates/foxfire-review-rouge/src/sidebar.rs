@@ -146,7 +146,6 @@ fn row(handle: ReviewHandle, selected: Selector<Option<usize>>, index: usize) ->
     })
 }
 
-/// A row's staging checkbox: shows the entry's stage state, and toggling asks the repository to (un)stage it.
 #[derive(Clone, Copy)]
 struct Staging {
     state: CheckState,
