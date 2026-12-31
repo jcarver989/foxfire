@@ -1,6 +1,7 @@
 #![cfg(all(feature = "authoring", feature = "host", not(target_arch = "wasm32")))]
 #![allow(unexpected_cfgs)]
 
+use std::env::consts::EXE_SUFFIX;
 use std::io;
 use std::io::Write;
 use std::path::Path;
@@ -19,9 +20,6 @@ const CONTROL: &str = include_str!("ui/mod.rs");
 
 #[test]
 fn authoring_diagnostics() -> io::Result<()> {
-    // Share artifacts across fixtures, but not with the outer workspace build.
-    let target = tempfile::tempdir()?;
-    let check = |source: &str, expected: &str| check_fixture(target.path(), source, expected);
     check(CONTROL, "")?;
     for (method, expected) in [
         ("fn save() -> Result<(), Rejected>; fn save(value: u32) -> Result<(), Rejected>;", "save(value"),
@@ -86,14 +84,21 @@ fn authoring_diagnostics() -> io::Result<()> {
 }
 
 // Compile separately so an early macro error cannot mask a later type error.
-fn check_fixture(target: &Path, source: &str, expected: &str) -> io::Result<()> {
+fn check(source: &str, expected: &str) -> io::Result<()> {
     let mut fixture = NamedTempFile::with_suffix(".rs")?;
     fixture.write_all(source.as_bytes())?;
     let path = fixture.path();
-    let output = Command::new(env!("CARGO"))
+    // Nextest can run outside rustup's environment. A PATH lookup in a dependency's
+    // directory can then select and update the default toolchain mid-build.
+    let cargo = Path::new(env!("CARGO"));
+    let rustc = cargo.with_file_name(format!("rustc{EXE_SUFFIX}"));
+    let mut command = Command::new(cargo);
+    if rustc.is_file() {
+        command.env("RUSTC", rustc);
+    }
+    let output = command
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("FOXFIRE_UI", path)
-        .env("CARGO_TARGET_DIR", target)
         .args([
             "rustc",
             "--profile",

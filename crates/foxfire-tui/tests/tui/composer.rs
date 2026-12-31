@@ -234,7 +234,7 @@ fn selected_matches_mention_with_exact_token() {
 fn file_picker_completes_from_the_workspace() {
     let mut ui = TestUiBuilder::new().file("src/main.rs", b"fn main() {}").file("readme.md", b"# readme").build();
 
-    ui.type_text("@");
+    open_mention_picker(&mut ui);
 
     ui.assert_viewport_contains("readme.md");
     ui.assert_viewport_contains("src/main.rs");
