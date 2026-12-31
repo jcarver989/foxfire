@@ -2910,7 +2910,6 @@ dependencies = [
  "clankerdiff-git",
  "foxfire-acp",
  "foxfire-core",
- "foxfire-remote",
  "foxfire-review",
  "futures",
  "mime_guess",
