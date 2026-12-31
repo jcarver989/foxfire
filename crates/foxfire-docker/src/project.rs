@@ -1,7 +1,6 @@
 use crate::error::Error;
 use crate::process::{docker, docker_shown, git, validate_runtime};
 use serde::Serialize;
-use std::collections::BTreeMap;
 use std::env::temp_dir;
 use std::fs;
 use std::net::SocketAddr;
@@ -68,13 +67,6 @@ pub enum InstanceState {
 pub struct Instance {
     pub id: String,
     pub state: InstanceState,
-}
-
-/// Where the desktop connects to an instance's block runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Endpoint {
-    pub url: String,
-    pub headers: BTreeMap<String, String>,
 }
 
 /// A project whose instances run as containers. Its host checkout supplies
@@ -210,8 +202,8 @@ impl Project {
             .collect())
     }
 
-    /// Returns the published runtime endpoint once the runtime and agent are ready.
-    pub fn endpoint(&self, id: &str) -> Result<Endpoint, Error> {
+    /// Returns the published runtime endpoint's URL once the runtime and agent are ready.
+    pub fn endpoint(&self, id: &str) -> Result<String, Error> {
         if !self.owns(id)? {
             return Err(Error::UnknownInstance(id.to_owned()));
         }
@@ -223,7 +215,7 @@ impl Project {
             .ok_or_else(|| Error::NotRunning(id.to_owned()))?;
         let url = format!("ws://{address}/blocks/v1");
         validate_runtime(&url)?;
-        Ok(Endpoint { url, headers: BTreeMap::new() })
+        Ok(url)
     }
 
     /// Finishes an instance: exports its commits and working tree to

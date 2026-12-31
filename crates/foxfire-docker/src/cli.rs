@@ -92,7 +92,8 @@ impl Cli {
                 writeln!(stdout, "{}", json!({ "instances": target.project()?.list()? }))?;
             }
             Command::Endpoint { target, id } => {
-                writeln!(stdout, "{}", json!(target.project()?.endpoint(&id)?))?;
+                let url = target.project()?.endpoint(&id)?;
+                writeln!(stdout, "{}", json!({ "url": url, "headers": {} }))?;
             }
             Command::Stop { target, id } => target.project()?.stop(&id)?,
         }
