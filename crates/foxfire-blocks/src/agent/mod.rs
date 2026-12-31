@@ -2,16 +2,17 @@
 
 pub use foxfire_acp::config::LocalConfigOption as Setting;
 use foxfire_acp::conversation::ConversationId;
-pub use foxfire_acp::prompt::{CommandEntry, SuggestedPrompt};
+pub use foxfire_acp::prompt::{CommandEntry, ComposerControls, QueuedPromptPreview as QueuedPrompt, SuggestedPrompt};
 pub use foxfire_acp::{
     Activity, TurnOutcome,
     artifact_review::ArtifactReviewSubmission,
     elicitation::{Answer, Elicitation, FieldInput},
 };
-use foxfire_runtime::{BlockEvent, block};
+use foxfire_runtime::block;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::ops::Deref;
 use thiserror::Error;
 
 mod attachment;
@@ -31,10 +32,10 @@ pub use native::AgentHost;
 /// Control a live agent. Watch state for progress and subscribe to transcript deltas for output.
 #[block(
     name = "foxfire.agent",
-    version = 7,
+    version = 8,
     config = AgentConfig,
     state = AgentState,
-    events(TranscriptDelta, PromptSettled)
+    events(TranscriptDelta)
 )]
 pub trait Agent {
     /// Accept a text prompt if the session is idle. Does not wait for the response.
@@ -42,9 +43,7 @@ pub trait Agent {
     /// Queue a prompt with ordered attachments. Text may be empty when attachments are present.
     ///
     /// `meta` of up to 64 KiB is passed to the agent as ACP `_meta`, on the first content block that
-    /// takes it. To retry a submission whose outcome is unknown, repeat its `idempotency_key` of 1 to
-    /// 255 characters: this instance never sends a key it remembers to the agent again. Every
-    /// submission settles later with a `PromptSettled` event.
+    /// takes it. Check `delivery` before retrying after an uncertain outcome.
     fn submit(
         text: String,
         attachments: Vec<Attachment>,
@@ -57,6 +56,9 @@ pub trait Agent {
         meta: Option<Map<String, Value>>,
         idempotency_key: Option<String>,
     ) -> Result<Delivery, AgentError>;
+    /// Look up a queued or recent submission without sending it. Unknown or expired keys return
+    /// `None`; a known rejection returns `Rejected`.
+    fn delivery(idempotency_key: String) -> Result<Option<Delivery>, AgentError>;
     /// Cancel the current turn and dismiss outstanding questions.
     fn cancel() -> Result<(), AgentError>;
     /// Answer one outstanding request by its block-local ID, exactly once.
@@ -87,11 +89,8 @@ pub struct AgentState {
     pub name: String,
     pub session_id: String,
     pub activity: Activity,
-    /// The session's slash commands and skills.
-    pub commands: Vec<CommandEntry>,
-    pub suggestions: Vec<SuggestedPrompt>,
-    /// Prompts the agent has not taken yet, oldest first.
-    pub queued: Vec<QueuedPrompt>,
+    #[serde(flatten)]
+    pub controls: ComposerControls,
     /// The latest prompt to reach this session. Absent until one does, whatever its history holds.
     pub prompt: Option<PromptSource>,
     /// The latest turn to end, however it ended. Excludes turns replayed from history.
@@ -106,14 +105,12 @@ pub struct AgentState {
     pub sessions: Vec<SavedSession>,
 }
 
-/// A prompt waiting for the agent. Attachments and the rest of a long text stay with the host.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct QueuedPrompt {
-    pub idempotency_key: String,
-    pub preview: String,
-    /// What the prompt was submitted with, such as its author. Absent when the host redacts transcripts.
-    pub meta: Option<Map<String, Value>>,
+impl Deref for AgentState {
+    type Target = ComposerControls;
+
+    fn deref(&self) -> &Self::Target {
+        &self.controls
+    }
 }
 
 /// Identifies a prompt in the transcript.
@@ -139,19 +136,10 @@ pub struct LastTurn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Delivery {
-    /// The host holds the prompt. A `PromptSettled` event will follow.
+    /// The host holds the prompt.
     Queued,
     /// The agent took the prompt.
     Accepted,
-}
-
-/// The agent took a queued prompt or never will. A rejected prompt needs a new key to be sent again.
-#[derive(BlockEvent, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[event(name = "foxfire.agent.prompt_settled")]
-#[serde(rename_all = "camelCase")]
-pub struct PromptSettled {
-    pub idempotency_key: String,
-    pub accepted: bool,
 }
 
 /// A question may originate from a child session rather than the active root.

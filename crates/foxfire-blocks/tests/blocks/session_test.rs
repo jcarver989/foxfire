@@ -1,13 +1,13 @@
 use super::{
-    AttachedSession, Fixture, TestError, TestResult,
-    agent_test::{AgentFixture, AgentFixtureBuilder, permission, suggestions, wait},
+    AgentFixture, AgentFixtureBuilder, AttachedSession, Fixture, TestError, TestResult,
+    agent_test::{permission, suggestions, wait},
     wait_for_review,
 };
 use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
-    AvailableCommand, AvailableCommandsUpdate, Command, ContentBlock, EmbeddedResourceResource, PromptRequest,
-    RequestPermissionOutcome, RequestPermissionResponse, ResourceLink, SessionConfigOptionCategory, SessionUpdate,
-    StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification, UsageUpdate,
+    AvailableCommand, AvailableCommandsUpdate, Command, ContentBlock, EmbeddedResourceResource, ResourceLink,
+    SessionConfigOptionCategory, SessionUpdate, StopReason, SubagentUpdate, ToolCallStatus, UpdateSessionNotification,
+    UsageUpdate,
 };
 use foxfire_acp::conversation::{ConversationContent, ConversationItem, ToolStatus};
 use foxfire_acp::testing::{plan_notification, running_state, spawned, thought_chunk, tool_call};
@@ -17,9 +17,8 @@ use foxfire_blocks::session::BlockSession;
 use foxfire_blocks::workspace::{Workspace, WorkspaceConfig};
 use foxfire_core::command::{GitReviewCommand, Reply, RequestId, ReviewSource};
 use foxfire_core::composer::{attachment::PromptAttachment, submission::Submission};
-use foxfire_core::elicitation::{ElicitationAnswer, ElicitationId};
 use foxfire_core::session_config_view::LocalConfigView;
-use foxfire_core::session_core::{Effect, Intent, SessionView, ViewInput};
+use foxfire_core::session_core::{Effect, Intent, SessionView, SubmissionSource, ViewInput};
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::testing::link;
 use foxfire_runtime::{Block, BlockId, BlockKey, Client, RuntimeError};
@@ -28,7 +27,6 @@ use futures::StreamExt;
 use serde_json::json;
 use std::future::ready;
 use std::time::Duration;
-use tokio::sync::oneshot;
 
 #[tokio::test]
 async fn setting_categories_survive_attach_and_changes() -> TestResult {
@@ -173,7 +171,7 @@ async fn remote_uploads_use_client_bytes_without_disclosing_client_paths() -> Te
         media: vec![PromptAttachment::new(image, local.root())],
         ..Submission::default()
     };
-    view.session.dispatch(Intent::Submit(None, draft));
+    view.session.dispatch(Intent::Submit(None, draft, SubmissionSource::Composer));
     let request = view.drive(fixture.prompt()).await?;
     let [ContentBlock::Resource(note), ContentBlock::Image(image)] = request.prompt.as_slice() else {
         panic!("missing uploads")
@@ -190,14 +188,13 @@ async fn shared_history_reattaches_without_replaying_a_prompt() -> TestResult {
     let (mut fixture, mut view) = AgentFixture::session().await?;
     assert_eq!(view.session.agent_error(), None);
     assert_eq!(view.core.session_id().to_string(), "root");
-    view.core.submit(None, "hello".into());
-    view.dispatch();
+    view.submit(None, "hello".into());
     view.drive(fixture.prompt()).await?;
     fixture.requests.turns.reply("response");
     view.until(|core| core.conversation().items().len() >= 2).await;
     let mut restored = AttachedSession::open(&fixture.client, Some(view.session.detach())).await?;
     assert_eq!(restored.core.conversation().items().len(), 2);
-    assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
+    fixture.assert_no_prompt();
     let answer = fixture.requests.turns.ask(permission("root"));
     restored.until(|core| core.elicitation().is_some()).await;
     let (id, _) = restored.core.elicitation().ok_or(TestError::Ended)?;
@@ -221,21 +218,28 @@ async fn every_client_sees_the_same_commands_suggestions_and_queue() -> TestResu
     first.drive(fixture.prompt()).await?;
     let mut second = fixture.view().await?;
     for view in [&mut first, &mut second] {
-        view.until(|core| core.queued_prompts().len() == 1).await;
+        view.until(|core| core.controls().queued.len() == 1).await;
         assert_eq!(view.core.available_commands()[0].name, "compact");
         assert_eq!(view.core.prompt_suggestions()[0].label, "Run the tests");
-        let queued = &view.core.queued_prompts()[0].submission;
-        assert_eq!((queued.text.as_str(), &queued.meta), ("queued", &author));
+        assert_eq!(view.core.queued_prompts(), []);
+        assert!(view.core.waiting_for_response());
+        let queued = &view.core.controls().queued[0];
+        assert_eq!((queued.preview.as_str(), &queued.meta), ("queued", &author));
     }
+    let wire = json!(fixture.attach().await?.state().await?.state);
+    assert!(wire.get("controls").is_none());
+    assert_eq!(wire["commands"][0]["name"], "compact");
+    assert_eq!(wire["suggestions"][0]["label"], "Run the tests");
+    assert_eq!(wire["queued"][0]["idempotencyKey"], first.core.controls().queued[0].idempotency_key);
     second.core.send_suggestion(None, 0);
     second.dispatch();
     let suggested = second.drive(fixture.prompt()).await?;
     assert!(matches!(&suggested.prompt[..], [ContentBlock::Text(text)] if text.text == "Run the tests"));
-    let shown = first.core.queued_prompts()[0].clone();
-    first.until(|core| core.queued_prompts().len() == 2).await;
-    assert_eq!(first.core.queued_prompts()[0], shown, "an entry keeps its identity as the queue grows");
+    let shown = first.core.controls().queued[0].clone();
+    first.until(|core| core.controls().queued.len() == 2).await;
+    assert_eq!(first.core.controls().queued[0], shown, "an entry keeps its identity as the queue grows");
     fixture.requests.turns.insert_waiting();
-    first.until(|core| core.queued_prompts().is_empty()).await;
+    first.until(|core| core.controls().queued.is_empty()).await;
     first.session.shutdown().await;
     fixture.shutdown_view(second).await
 }
@@ -256,12 +260,12 @@ async fn a_rejected_prompt_returns_whole_to_its_sender_only() -> TestResult {
     sender.core.submit(Some(origin), draft.clone());
     sender.dispatch();
     sender.drive(fixture.prompt()).await?;
-    other.until(|core| core.queued_prompts().len() == 1).await;
+    other.until(|core| core.controls().queued.len() == 1).await;
     fixture.requests.turns.reject_waiting(&Error::internal_error());
     sender
         .effect(|effect| matches!(effect, Effect::Reply(to, Reply::SubmissionRestored(restored)) if *to == Some(origin) && *restored == draft))
         .await;
-    other.until(|core| core.queued_prompts().is_empty()).await;
+    other.until(|core| core.controls().queued.is_empty()).await;
     other.list_sessions().await;
     sender.session.shutdown().await;
     fixture.shutdown_view(other).await
@@ -272,21 +276,16 @@ async fn a_submission_survives_a_dropped_connection_exactly_once() -> TestResult
     for delivered in [false, true] {
         let mut fixture = AgentFixture::open().await?;
         let mut view = fixture.view().await?;
-        view.core.submit(None, "hello".into());
-        view.dispatch();
+        view.submit(None, "hello".into());
         if delivered {
-            // Send the request without reading its reply.
-            while let Some(input) = view.session.try_next() {
-                view.core.on_input(input);
-            }
-            fixture.prompt().await?;
+            fixture.send_without_reply(&mut view).await?;
         }
         let mut restored = AttachedSession::open(&fixture.client, Some(view.session.detach())).await?;
         if !delivered {
             restored.drive(fixture.prompt()).await?;
         }
         restored.list_sessions().await;
-        assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err(), "delivered: {delivered}");
+        fixture.assert_no_prompt();
         assert!(!restored.core.take_effects().iter().any(|effect| matches!(effect, Effect::Reply(..))));
         fixture.shutdown_view(restored).await?;
     }
@@ -294,18 +293,42 @@ async fn a_submission_survives_a_dropped_connection_exactly_once() -> TestResult
 }
 
 #[tokio::test]
+async fn an_evicted_receipt_restores_an_uncertain_draft_without_resending() -> TestResult {
+    let (mut fixture, mut view) = AgentFixture::session().await?;
+    let agent = fixture.start("work").await?;
+    let mut state = agent.watch().await?;
+    let origin = RequestId::next();
+    let draft = Submission { links: vec![ResourceLink::new("bug", "cb://files/1")], ..Submission::from("hello") };
+    view.submit(Some(origin), draft.clone());
+    let key = view.drive(fixture.prompt()).await?.idempotency_key.ok_or(TestError::Ended)?.to_string();
+    view.until(|core| core.controls().queued.len() == 1).await;
+    let lease = view.session.detach();
+
+    fixture.requests.turns.insert_waiting();
+    wait(&mut state, |s| s.queued.is_empty()).await?;
+    fixture.requests.turns.end(StopReason::EndTurn);
+    wait(&mut state, |s| s.activity == Activity::Idle).await?;
+    for _ in 0..256 {
+        agent.submit("later".into(), Vec::new(), None, None).await?;
+        fixture.prompt().await?;
+        fixture.requests.turns.end(StopReason::EndTurn);
+        wait(&mut state, |s| s.queued.is_empty() && s.activity == Activity::Idle).await?;
+    }
+
+    assert_eq!(agent.delivery(key).await?, None);
+    let mut restored = AttachedSession::open(&fixture.client, Some(lease)).await?;
+    fixture.assert_restored(&mut restored, Some(origin), &draft, "Delivery unknown").await;
+    fixture.shutdown_view(restored).await
+}
+
+#[tokio::test]
 async fn a_submission_to_an_agent_that_was_replaced_goes_back_to_the_user() -> TestResult {
     let (first, mut view) = AgentFixture::session().await?;
     let mut second = AgentFixture::open().await?;
     let draft = Submission { links: vec![ResourceLink::new("bug", "cb://files/1")], ..Submission::from("hello") };
-    view.core.submit(None, draft.clone());
-    view.dispatch();
+    view.submit(None, draft.clone());
     let mut moved = AttachedSession::open(&second.client, Some(view.session.detach())).await?;
-    let restored = moved.session.next().await;
-    assert!(matches!(restored, ViewInput::Reply(None, Reply::SubmissionRestored(restored)) if restored == draft));
-    assert!(matches!(moved.session.next().await, ViewInput::Failed(message) if message.contains("restarted")));
-    moved.list_sessions().await;
-    assert!(second.requests.received::<PromptRequest>().try_recv().is_err());
+    second.assert_restored(&mut moved, None, &draft, "restarted").await;
     first.shutdown().await?;
     second.shutdown_view(moved).await
 }
@@ -317,13 +340,17 @@ async fn an_agent_that_exits_gives_back_the_prompts_it_held() -> TestResult {
     view.core.submit(None, "queued".into());
     view.dispatch();
     view.drive(fixture.prompt()).await?;
-    view.until(|core| core.queued_prompts().len() == 1).await;
+    view.until(|core| core.controls().queued.len() == 1).await;
     agent.close().await?;
     view.effect(
         |effect| matches!(effect, Effect::Reply(None, Reply::SubmissionRestored(draft)) if draft.text == "queued"),
     )
     .await;
-    assert_eq!(view.core.queued_prompts(), []);
+    // A delivery check that the exit interrupts is reported before the queue empties.
+    while !view.core.controls().queued.is_empty() {
+        let input = view.session.next().await;
+        view.core.on_input(input);
+    }
     fixture.shutdown_view(view).await
 }
 
@@ -336,7 +363,7 @@ async fn workspace_only_restores_drafts_and_rebinds_only_its_own_review() -> Tes
     let client = &fixture.client;
     let (_, mut first) = BlockSession::open(client.clone(), None).await?;
     assert!(first.agent_error().is_some());
-    first.dispatch(Intent::Submit(None, "draft".into()));
+    first.dispatch(Intent::Submit(None, "draft".into(), SubmissionSource::Composer));
     first.next().await;
     assert!(
         matches!(first.next().await,ViewInput::Reply(None, Reply::SubmissionRestored(draft)) if draft.text=="draft")
@@ -419,66 +446,6 @@ async fn concurrent_questions_keep_their_session_and_independent_answers() -> Te
     view.allow(root_id, root).await?;
     wait(&mut state, |s| s.pending.is_empty()).await?;
     fixture.shutdown_view(view).await
-}
-
-impl AttachedSession {
-    pub(super) fn dispatch(&mut self) {
-        for effect in self.core.take_effects() {
-            if let Effect::Dispatch(intent) = effect {
-                self.session.dispatch(intent);
-            }
-        }
-    }
-
-    async fn next(&mut self) {
-        let input = self.session.next().await;
-        assert!(!matches!(input, ViewInput::Failed(_)));
-        self.core.on_input(input);
-    }
-
-    pub(super) async fn list_sessions(&mut self) {
-        self.core.list_sessions();
-        self.dispatch();
-        self.effect(|effect| {
-            let Effect::Reply(None, Reply::SessionsListed(sessions)) = effect else { return false };
-            assert_eq!(sessions.len(), 1);
-            assert_eq!(sessions[0].session_id.to_string(), "saved");
-            true
-        })
-        .await;
-    }
-
-    async fn effect(&mut self, matches: impl Fn(&Effect) -> bool) {
-        self.next().await;
-        self.until(|core| core.take_effects().iter().any(&matches)).await;
-    }
-
-    pub(super) async fn until(&mut self, ready: impl Fn(&mut SessionView) -> bool) {
-        while !ready(&mut self.core) {
-            self.next().await;
-        }
-    }
-
-    async fn allow(
-        &mut self,
-        id: ElicitationId,
-        answer: oneshot::Receiver<Result<RequestPermissionResponse, agent_client_protocol::Error>>,
-    ) -> TestResult {
-        self.core.answer_elicitation(id, ElicitationAnswer::Choose("allow".into()));
-        self.dispatch();
-        assert!(matches!(self.drive(answer).await??.outcome, RequestPermissionOutcome::Selected(_)));
-        Ok(())
-    }
-
-    async fn drive<T>(&mut self, pending: impl Future<Output = T>) -> T {
-        tokio::pin!(pending);
-        loop {
-            tokio::select! {
-                () = self.next() => {},
-                result = &mut pending => return result,
-            }
-        }
-    }
 }
 
 async fn document(session: &mut BlockSession, client: &Client) -> TestResult<BlockId> {

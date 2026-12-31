@@ -4,7 +4,7 @@ use crate::workspace;
 use foxfire_core::command::RequestId;
 use foxfire_core::connection::Session;
 use foxfire_core::runtime::LiveSession;
-use foxfire_core::session_core::{AgentSession, Effect, Intent, SessionViewConfig, ViewInput};
+use foxfire_core::session_core::{AgentSession, Effect, Intent, SessionViewConfig, SubmissionSource, ViewInput};
 use foxfire_core::session_model::WorkspaceAccess;
 use foxfire_runtime::{Runtime, RuntimeError};
 use std::{io, mem};
@@ -67,7 +67,7 @@ impl BlockSession {
     pub(super) fn route(&mut self, intent: Intent) -> Option<Intent> {
         let Some(local) = &self.local else { return Some(intent) };
         let action: NativeAction = match intent {
-            Intent::Submit(origin, draft)
+            Intent::Submit(origin, draft, SubmissionSource::Composer)
                 if origin.is_some()
                     || !draft.links.is_empty()
                     || !draft.media.is_empty()
@@ -77,7 +77,7 @@ impl BlockSession {
             {
                 Box::new(move |s| s.core.submit(origin, draft))
             }
-            Intent::Suggestion(origin, id, draft) => Box::new(move |s| {
+            Intent::Submit(origin, draft, SubmissionSource::Suggestion(id)) => Box::new(move |s| {
                 s.core.send_suggestion(origin, id, draft);
             }),
             Intent::ResumeSession { session_id, cwd } => Box::new(move |s| s.core.resume_session(&session_id, &cwd)),

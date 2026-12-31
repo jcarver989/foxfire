@@ -1,5 +1,4 @@
-use super::agent_test::{AgentFixtureBuilder, wait};
-use super::{TestError, TestResult};
+use super::{AgentFixtureBuilder, TestError, TestResult, agent_test::wait};
 use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
     Implementation, NewSessionRequest, ResumeSessionRequest, SessionInfo, StopReason,
@@ -46,7 +45,8 @@ async fn the_most_recently_updated_session_is_resumed_where_it_was_started() -> 
     let links = TestWorkspace::new();
     let link = links.path("link");
     symlink(workspace.root(), &link)?;
-    let root = &*canonicalize(workspace.root())?;
+    let resolved = canonicalize(workspace.root())?;
+    let root = resolved.as_path();
     let untimed = |id: &str| SessionInfo::new(id.to_owned(), root.to_owned());
     for (sessions, expected) in [
         (vec![], None),
@@ -67,6 +67,7 @@ async fn the_most_recently_updated_session_is_resumed_where_it_was_started() -> 
         let resumed = requests.received::<ResumeSessionRequest>().try_recv().ok();
         assert_eq!(resumed.as_ref().map(|request| (request.session_id.0.as_ref(), request.cwd.0.as_path())), expected);
         assert_eq!(opened.session_id().0.as_ref(), expected.map_or("new", |(id, _)| id));
+        assert_eq!(opened.working_dir(), expected.map_or(root, |(_, cwd)| cwd));
     }
     Ok(())
 }

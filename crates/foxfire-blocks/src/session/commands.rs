@@ -17,6 +17,8 @@ use tokio::task::spawn_blocking;
 
 #[derive(Debug, Error)]
 pub(super) enum CommandError {
+    #[error("Delivery unknown. Check the conversation before sending again.")]
+    UnknownDelivery,
     #[error("Agent unavailable")]
     Unavailable,
     #[error(transparent)]

@@ -1,30 +1,23 @@
-use super::{AttachedSession, TestError, TestResult};
+use super::{AgentFixture, AgentFixtureBuilder, TestError, TestResult};
 use agent_client_protocol::Error;
 use agent_client_protocol::v2::schema::{
-    AgentCapabilities, CancelSessionNotification, ContentBlock, EmbeddedResourceResource, IdempotencyKey,
-    Implementation, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptCapabilities,
-    PromptImageCapabilities, PromptRequest, PromptSuggestion, PromptSuggestionsUpdate, ReplayFrom,
-    RequestPermissionOutcome, RequestPermissionRequest, ResumeSessionRequest, SessionCapabilities, SessionInfo,
-    SessionUpdate, SetSessionConfigOptionRequest, StopReason,
+    CancelSessionNotification, ContentBlock, EmbeddedResourceResource, IdempotencyKey, PermissionOption,
+    PermissionOptionKind, PromptSuggestion, PromptSuggestionsUpdate, ReplayFrom, RequestPermissionOutcome,
+    RequestPermissionRequest, ResumeSessionRequest, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
 };
 use foxfire_acp::conversation::ConversationContent;
-use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, model_select};
-use foxfire_artifacts::{ArtifactHost, store::InMemory};
 use foxfire_blocks::agent::Attachment;
 use foxfire_blocks::agent::{
-    Activity, Agent, AgentError, AgentExt, AgentHost, AgentState, Answer, Delivery, LastTurn, PromptSettled,
-    PromptSource, SettingValue, TranscriptDetail, TranscriptSync, TurnOutcome,
+    Activity, AgentError, AgentExt, AgentState, Answer, Delivery, LastTurn, PromptSource, SettingValue, TranscriptSync,
+    TurnOutcome,
 };
 use foxfire_blocks::artifact::{Artifact, ArtifactConfig, ArtifactError, ArtifactExt};
 use foxfire_blocks::files::RepoPath;
-use foxfire_core::{connection::Connection, session_model::WorkspaceAccess, testing::TestWorkspace};
-use foxfire_runtime::{BlockHandle, CallError, Client, Runtime, RuntimeError, Watch};
-use futures::TryStreamExt;
+use foxfire_core::{session_model::WorkspaceAccess, testing::TestWorkspace};
+use foxfire_runtime::{CallError, Watch};
 use serde_json::json;
 use std::fs::canonicalize;
 use std::os::unix::fs::symlink;
-use std::path::Path;
-use tokio::sync::mpsc;
 
 #[tokio::test]
 async fn reattachment_keeps_independent_subagent_requests_and_accepts_one_answer() -> TestResult {
@@ -118,7 +111,7 @@ async fn live_history_queue_and_workspace_scoped_resume() -> TestResult {
     assert!(matches!(agent.history(page.next, None).await, Err(CallError::Domain(AgentError::StaleCursor))));
     assert_eq!(state.current().state.sessions, []);
     assert_eq!(state.current().state.settings, []);
-    assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
+    fixture.assert_no_prompt();
     agent
         .submit(
             String::new(),
@@ -179,6 +172,8 @@ async fn submissions_preserve_attachment_order_and_queue_behind_a_live_turn() ->
     assert!(
         matches!(&note.resource, EmbeddedResourceResource::TextResourceContents(t) if t.text == "inline" && t.uri == "attachment:///note.txt")
     );
+    let key = request.idempotency_key.ok_or(TestError::Ended)?.to_string();
+    assert_eq!(agent.delivery(key).await?, Some(Delivery::Queued));
     assert_eq!(agent.state().await?.state.queued.len(), 1);
     fixture.requests.turns.end(StopReason::EndTurn);
     fixture.requests.turns.end(StopReason::EndTurn);
@@ -186,15 +181,20 @@ async fn submissions_preserve_attachment_order_and_queue_behind_a_live_turn() ->
 }
 
 #[tokio::test]
-async fn a_submission_carries_its_metadata_and_the_key_a_retry_repeats() -> TestResult {
+async fn submissions_preserve_metadata_and_retries_report_the_original_outcome() -> TestResult {
     let mut fixture = AgentFixture::open().await?;
     let agent = fixture.attach().await?;
     let meta = json!({ "example/prompt": { "authorId": "ada" } }).as_object().cloned();
-    let note = || -> Result<_, TestError> {
-        Ok(vec![Attachment::Text { name: RepoPath::parse("note.txt")?, text: "note".into() }])
-    };
+    let note = vec![Attachment::Text { name: RepoPath::parse("note.txt")?, text: "note".into() }];
 
-    for (key, attachments) in [("plain", Vec::new()), ("attached", note()?)] {
+    let mut state = agent.watch().await?;
+    for (key, attachments, rejected) in
+        [("plain", Vec::new(), false), ("attached", note.clone(), false), ("refused", Vec::new(), true)]
+    {
+        if rejected {
+            fixture.requests.turns.refuse(Error::internal_error());
+        }
+        assert_eq!(agent.delivery(key.into()).await?, None);
         let submit = || agent.submit("hello".into(), attachments.clone(), meta.clone(), Some(key.into()));
         assert_eq!(submit().await?, Delivery::Queued);
         let request = fixture.prompt().await?;
@@ -203,18 +203,28 @@ async fn a_submission_carries_its_metadata_and_the_key_a_retry_repeats() -> Test
             panic!("unexpected prompt: {:?}", request.prompt);
         };
         assert_eq!(text.meta, meta);
-        wait(&mut agent.watch().await?, |s| s.queued.is_empty()).await?;
-        assert_eq!(submit().await?, Delivery::Accepted);
-        assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err(), "a repeat is never sent");
-        fixture.requests.turns.end(StopReason::EndTurn);
+        wait(&mut state, |s| s.queued.is_empty()).await?;
+        if rejected {
+            assert!(matches!(agent.delivery(key.into()).await, Err(CallError::Domain(AgentError::Rejected))));
+            assert!(matches!(submit().await, Err(CallError::Domain(AgentError::Rejected))));
+        } else {
+            assert_eq!(agent.delivery(key.into()).await?, Some(Delivery::Accepted));
+            assert_eq!(submit().await?, Delivery::Accepted);
+            fixture.requests.turns.end(StopReason::EndTurn);
+        }
+        fixture.assert_no_prompt();
+        wait(&mut state, |s| s.activity == Activity::Idle).await?;
     }
 
-    agent.submit(String::new(), note()?, meta.clone(), None).await?;
+    agent.submit(String::new(), note, meta.clone(), None).await?;
     let request = fixture.prompt().await?;
     assert!(request.idempotency_key.is_some(), "a submission without a key is given one");
     assert!(matches!(&request.prompt[..], [ContentBlock::Resource(note)] if note.meta == meta));
     fixture.requests.turns.end(StopReason::EndTurn);
 
+    for key in [String::new(), "x".repeat(256)] {
+        assert!(matches!(agent.delivery(key).await, Err(CallError::Domain(AgentError::InvalidInput))));
+    }
     let huge = json!({ "note": "x".repeat(64 * 1024) }).as_object().cloned();
     for (meta, key) in [(None, Some(String::new())), (None, Some("x".repeat(256))), (huge, None)] {
         let refused = agent.submit("hello".into(), Vec::new(), meta, key).await;
@@ -268,7 +278,7 @@ async fn invalid_attachments_reject_the_entire_submission() -> TestResult {
         Err(CallError::Domain(AgentError::InvalidInput))
     ));
     assert_eq!(agent.state().await?.state.queued, []);
-    assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
+    fixture.assert_no_prompt();
     fixture.shutdown().await
 }
 
@@ -340,22 +350,6 @@ async fn every_turn_reports_its_outcome_and_the_prompt_it_answered() -> TestResu
     agent.new_session().await?;
     wait(&mut state, |s| s.prompt.is_none() && s.activity == Activity::Idle).await?;
     assert_eq!(state.current().state.last_turn.as_ref().map(|turn| turn.number), Some(3));
-    fixture.shutdown().await
-}
-
-#[tokio::test]
-async fn a_rejected_prompt_settles_and_its_key_is_spent() -> TestResult {
-    let mut fixture = AgentFixture::open().await?;
-    let agent = fixture.attach().await?;
-    let mut settled = agent.events::<PromptSettled>().await?;
-    fixture.requests.turns.refuse(Error::internal_error());
-    let submit = || agent.submit("hello".into(), Vec::new(), None, Some("key".into()));
-    submit().await?;
-    let event = settled.try_next().await?.ok_or(TestError::Ended)?.data;
-    assert_eq!(event, PromptSettled { idempotency_key: "key".into(), accepted: false });
-    assert!(matches!(submit().await, Err(CallError::Domain(AgentError::Rejected))));
-    fixture.prompt().await?;
-    assert!(fixture.requests.received::<PromptRequest>().try_recv().is_err());
     fixture.shutdown().await
 }
 
@@ -460,141 +454,6 @@ async fn artifact_bytes_are_loaded_separately_and_paged_by_digest() -> TestResul
     fixture.shutdown().await
 }
 
-pub(super) struct AgentFixture {
-    pub(super) host: Runtime,
-    pub(super) client: Client,
-    repo: TestWorkspace,
-    pub(super) requests: FakeAgentRequests,
-}
-
-/// An agent with two saved sessions, only one of them in its workspace.
-pub(super) struct AgentFixtureBuilder {
-    access: WorkspaceAccess,
-    detail: TranscriptDetail,
-    latest: bool,
-    agent: fn(FakeAgent, &Path) -> FakeAgent,
-}
-
-impl Default for AgentFixtureBuilder {
-    fn default() -> Self {
-        Self {
-            access: WorkspaceAccess::Local,
-            detail: TranscriptDetail::Redacted,
-            latest: false,
-            agent: |agent, _| agent,
-        }
-    }
-}
-
-impl AgentFixtureBuilder {
-    fn access(mut self, access: WorkspaceAccess) -> Self {
-        self.access = access;
-        self
-    }
-
-    /// Show clients the whole conversation.
-    pub(super) fn full(mut self) -> Self {
-        self.detail = TranscriptDetail::Full;
-        self
-    }
-
-    /// Resume the latest saved session, as a process host does.
-    pub(super) fn latest(mut self) -> Self {
-        self.latest = true;
-        self
-    }
-
-    /// Change what the agent offers, given its workspace.
-    pub(super) fn agent(mut self, agent: fn(FakeAgent, &Path) -> FakeAgent) -> Self {
-        self.agent = agent;
-        self
-    }
-
-    pub(super) async fn build(self) -> TestResult<AgentFixture> {
-        let Self { access, detail, latest, agent: customize } = self;
-        let repo = TestWorkspace::new();
-        let root = repo.root().to_owned();
-        let (send, mut receive) = mpsc::channel(1);
-        let factory = move || {
-            let send = send.clone();
-            let root = root.clone();
-            async move {
-                let model = model_select("base", &[("base", "Base"), ("fast", "Fast")]);
-                let prompt = PromptCapabilities::new().image(PromptImageCapabilities::new());
-                let capabilities = AgentCapabilities::new().session(SessionCapabilities::new().prompt(prompt));
-                let agent = FakeAgent::default()
-                    .capabilities(capabilities)
-                    .new_session_response(NewSessionResponse::new("root").config_options(vec![model]))
-                    .mcp_acp()
-                    .sessions(vec![
-                        SessionInfo::new("saved", root.clone()),
-                        SessionInfo::new("outside", root.join("other")),
-                    ])
-                    .replay_message("saved", "restored");
-                let (agent, requests) = customize(agent, &root).capture();
-                let upstream = ArtifactHost::new(agent.agent(), InMemory::default());
-                let connection = Connection::connect_to(Implementation::new("test", "1"), upstream)
-                    .await
-                    .map_err(|e| RuntimeError::Factory(e.to_string()))?;
-                let session = if latest {
-                    AgentHost::open_latest(connection, root).await?
-                } else {
-                    let opened = connection.open_with_access(None, root, access).await;
-                    opened.map_err(|e| RuntimeError::Factory(e.to_string()))?
-                };
-                send.send(requests).await.map_err(|_| RuntimeError::Closed)?;
-                Ok(session)
-            }
-        };
-        let host = AgentHost::register_with(foxfire_blocks::workspace::builder(repo.root()).await?, detail, factory)
-            .build()?;
-        AgentHost::ensure(&host).await?;
-        let requests = receive.recv().await.ok_or(TestError::Ended)?;
-        let client = crate::client(&host).await?;
-        Ok(AgentFixture { host, client, repo, requests })
-    }
-}
-
-impl AgentFixture {
-    pub(super) async fn open() -> TestResult<Self> {
-        AgentFixtureBuilder::default().build().await
-    }
-
-    pub(super) async fn session() -> TestResult<(Self, AttachedSession)> {
-        let fixture = Self::open().await?;
-        let view = fixture.view().await?;
-        Ok((fixture, view))
-    }
-
-    pub(super) async fn view(&self) -> TestResult<AttachedSession> {
-        AttachedSession::open(&self.client, None).await
-    }
-
-    pub(super) async fn shutdown_view(self, view: AttachedSession) -> TestResult {
-        view.session.shutdown().await;
-        self.shutdown().await
-    }
-
-    pub(super) async fn shutdown(self) -> TestResult {
-        Ok(self.host.shutdown().await?)
-    }
-
-    pub(super) async fn prompt(&mut self) -> TestResult<PromptRequest> {
-        self.requests.received::<PromptRequest>().recv().await.ok_or(TestError::Ended)
-    }
-
-    pub(super) async fn start(&mut self, text: &str) -> TestResult<BlockHandle<Agent>> {
-        let agent = self.attach().await?;
-        agent.prompt(text.into()).await?;
-        self.prompt().await?;
-        Ok(agent)
-    }
-
-    pub(super) async fn attach(&self) -> TestResult<BlockHandle<Agent>> {
-        let id = *AgentHost::ensure(&self.host).await?.id();
-        Ok(self.client.attach(id).await?)
-    }
-}
 pub(super) fn permission(session: &'static str) -> RequestPermissionRequest {
     RequestPermissionRequest::new(
         session,

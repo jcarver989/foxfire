@@ -1,7 +1,7 @@
 use super::{
-    Activity, Agent, AgentConfig, AgentError, AgentState, Answer, Delivery, HistoryPage, LastTurn, PageCursor,
-    PendingRequest, PromptSettled, PromptSource, QueuedPrompt, SavedSession, SettingValue, TranscriptDetail,
-    TurnOutcome, launch::launch, transcript::History,
+    Activity, Agent, AgentConfig, AgentError, AgentState, Answer, Attachment, Delivery, HistoryPage, LastTurn,
+    PageCursor, PendingRequest, PromptSource, SavedSession, SettingValue, TranscriptDetail, TurnOutcome,
+    launch::launch, transcript::History,
 };
 use crate::artifact::{Publication, Sources};
 use crate::session::{Extension, Publisher};
@@ -11,16 +11,15 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
-use foxfire_acp::conversation::{Conversation, ConversationContent};
+use foxfire_acp::conversation::{ConversationContent, encoded_len};
+use foxfire_acp::prompt::ComposerControls;
 use foxfire_core::command::{CommandResult, Reply};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::connection::Session;
 use foxfire_core::elicitation::{Elicitation, ElicitationId, form_content};
 use foxfire_core::runtime::LiveSession;
 use foxfire_core::session_config_view::LocalConfigKind;
-use foxfire_core::session_core::{
-    AgentInput, AgentSession, Effect, ForegroundOperation, QueuedPrompt as WaitingPrompt, SessionCoreConfig, ViewInput,
-};
+use foxfire_core::session_core::{AgentInput, AgentSession, Effect, ForegroundOperation, SessionCoreConfig, ViewInput};
 use foxfire_core::session_model::SessionSetting;
 use foxfire_runtime::{
     BlockHandle, BlockKey, Completion, Context, Factory, Instance, Runtime, RuntimeBuilder, RuntimeError, block_impl,
@@ -28,6 +27,7 @@ use foxfire_runtime::{
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
 /// Host-only launch settings, kept out of the catalog and instance config.
@@ -35,17 +35,47 @@ pub struct AgentHost {
     root: PathBuf,
     command: Vec<String>,
     detail: TranscriptDetail,
+    activity: Option<ActivityObserver>,
+}
+
+type ActivityReport = dyn Fn(&AgentState, Option<&PromptSource>, Option<&LastTurn>) + Send + Sync;
+
+#[derive(Clone)]
+struct ActivityObserver {
+    keys: Vec<String>,
+    report: Arc<ActivityReport>,
+    prompt: Option<PromptSource>,
+    last_turn: Option<LastTurn>,
+}
+
+impl ActivityObserver {
+    fn capture(&mut self, message_id: String, meta: Option<&Meta>) {
+        let meta = meta.and_then(|meta| {
+            let selected: Meta =
+                self.keys.iter().filter_map(|key| Some((key.clone(), meta.get(key)?.clone()))).collect();
+            (!selected.is_empty()).then_some(selected)
+        });
+        self.prompt = Some(PromptSource { message_id, meta });
+    }
+
+    fn publish(&self, state: &AgentState) {
+        (self.report)(state, self.prompt.as_ref(), self.last_turn.as_ref());
+    }
+}
+
+enum PromptContent {
+    Draft(String, Vec<Attachment>),
+    Suggestion(u64),
 }
 
 const MAX_QUEUED: usize = 64;
 const MAX_RECEIPTS: usize = 256;
 const MAX_META_BYTES: usize = 64 * 1024;
-const PREVIEW_CHARS: usize = 256;
 
 impl AgentHost {
     /// The command includes the executable as its first element.
     pub fn new(root: PathBuf, command: Vec<String>) -> Self {
-        Self { root, command, detail: TranscriptDetail::default() }
+        Self { root, command, detail: TranscriptDetail::default(), activity: None }
     }
 
     /// Choose what clients see of the conversation. Redacted unless set.
@@ -54,9 +84,21 @@ impl AgentHost {
         self
     }
 
+    /// Observe activity locally, with the current prompt and last turn holding only the requested metadata keys.
+    /// The callback runs on the agent actor and must not block. It does not change client visibility.
+    pub fn observe_activity(
+        mut self,
+        keys: Vec<String>,
+        report: impl Fn(&AgentState, Option<&PromptSource>, Option<&LastTurn>) + Send + Sync + 'static,
+    ) -> Self {
+        self.activity = Some(ActivityObserver { keys, report: Arc::new(report), prompt: None, last_turn: None });
+        self
+    }
+
     /// Install the process factory before building the runtime.
     pub fn register(self, builder: RuntimeBuilder) -> RuntimeBuilder {
-        Self::register_with(builder, self.detail, move || launch(self.root.clone(), self.command.clone()))
+        let Self { root, command, detail, activity } = self;
+        Self::register_factory(builder, detail, activity, move || launch(root.clone(), command.clone()))
     }
 
     /// Install an embedded session factory with the same resource access as a process host.
@@ -68,11 +110,28 @@ impl AgentHost {
     where
         T: Future<Output = Result<Session, RuntimeError>> + Send + 'static,
     {
+        Self::register_factory(builder, detail, None, open)
+    }
+
+    fn register_factory<T>(
+        builder: RuntimeBuilder,
+        detail: TranscriptDetail,
+        activity: Option<ActivityObserver>,
+        open: impl Fn() -> T + Send + Sync + 'static,
+    ) -> RuntimeBuilder
+    where
+        T: Future<Output = Result<Session, RuntimeError>> + Send + 'static,
+    {
         let sources = Sources::default();
         sources.register(builder).register(Agent::bind(Factory::new(move |_: AgentConfig| {
             let session = open();
             let sources = sources.clone();
-            async move { session.await.map(|session| AgentActor::start(session, sources, Some(detail)).0) }
+            let activity = activity.clone();
+            async move {
+                let mut actor = AgentActor::start(session.await?, sources, Some(detail)).0;
+                actor.observer = activity;
+                Ok(actor)
+            }
         })))
     }
 
@@ -118,6 +177,7 @@ struct AgentActor {
     history: History,
     publication: Publication,
     view: Option<Publisher>,
+    observer: Option<ActivityObserver>,
     /// Prompts the agent answered, and whether it took them.
     receipts: VecDeque<(IdempotencyKey, bool)>,
 }
@@ -125,13 +185,11 @@ struct AgentActor {
 impl Instance for AgentActor {
     type Contract = Agent;
     fn initial_state(&self) -> AgentState {
-        AgentState {
+        let state = AgentState {
             name: self.session.core.session().agent_name().into(),
             session_id: self.session.core.session_id().to_string(),
             activity: self.activity(),
-            commands: self.session.core.available_commands().to_vec(),
-            suggestions: self.session.core.prompt_suggestions().to_vec(),
-            queued: self.queued(),
+            controls: self.controls(),
             prompt: None,
             last_turn: None,
             completed_turns: 0,
@@ -141,7 +199,11 @@ impl Instance for AgentActor {
             listing_sessions: false,
             list_revision: 0,
             sessions: Vec::new(),
+        };
+        if let Some(observer) = &self.observer {
+            observer.publish(&state);
         }
+        state
     }
 
     async fn shutdown(self) {
@@ -190,7 +252,7 @@ impl AgentActor {
         let mut publication = sources.publish(conversation.id(), handle);
         publication.update(conversation);
         let history = History::new(conversation, detail);
-        (Self { session, history, publication, view: None, receipts: VecDeque::new() }, config, effects)
+        (Self { session, history, publication, view: None, observer: None, receipts: VecDeque::new() }, config, effects)
     }
 
     /// Pass an effect to the embedded view, unless the shared state already tells it.
@@ -232,13 +294,14 @@ impl AgentActor {
             .collect()
     }
 
-    fn queued(&self) -> Vec<QueuedPrompt> {
-        let show = |prompt: &WaitingPrompt| QueuedPrompt {
-            idempotency_key: prompt.idempotency_key.to_string(),
-            preview: preview(&prompt.submission),
-            meta: prompt.submission.meta.clone().filter(|_| self.history.shows_metadata()),
-        };
-        self.session.core.queued_prompts().iter().map(show).collect()
+    fn controls(&self) -> ComposerControls {
+        let mut controls = self.session.core.controls().as_ref().clone();
+        if !self.history.shows_metadata() {
+            for prompt in &mut controls.queued {
+                prompt.meta = None;
+            }
+        }
+        controls
     }
 
     fn activity(&self) -> Activity {
@@ -283,16 +346,22 @@ impl AgentActor {
     }
 
     fn publish(&mut self, cx: &mut Context<Self>, metadata: bool) {
+        let mut report = metadata;
         for effect in self.session.dispatch() {
             match &effect {
                 Effect::TurnFinished => cx.state_mut().completed_turns += 1,
-                Effect::TurnEnded(outcome) => Self::record_turn(*outcome, cx.state_mut()),
+                Effect::TurnEnded(outcome) => {
+                    report = true;
+                    let turn = Self::record_turn(*outcome, cx.state_mut());
+                    if let Some(observer) = &mut self.observer {
+                        observer.last_turn = Some(LastTurn { prompt: observer.prompt.clone(), ..turn });
+                    }
+                }
                 Effect::PromptSettled { idempotency_key, accepted } => {
                     self.receipts.push_back((idempotency_key.clone(), *accepted));
                     if self.receipts.len() > MAX_RECEIPTS {
                         self.receipts.pop_front();
                     }
-                    cx.emit(PromptSettled { idempotency_key: idempotency_key.to_string(), accepted: *accepted });
                 }
                 Effect::SessionSettingsChanged(SessionSetting::ConfigOptions) => {
                     cx.state_mut().settings = self.session.core.session().config_options().to_vec();
@@ -315,32 +384,46 @@ impl AgentActor {
             self.publish_view();
         }
         let conversation = self.session.core.conversation();
-        if let Some(delta) = self.history.update(conversation) {
-            let switched = delta.patch.id() != cx.state().transcript;
+        if let Some(patch) = self.history.update(conversation) {
+            let switched = patch.id() != cx.state().transcript;
             if switched {
+                report = true;
                 let state = cx.state_mut();
                 state.sessions.clear();
-                state.transcript = delta.patch.id();
+                state.transcript = patch.id();
                 state.prompt = None;
+                if let Some(observer) = &mut self.observer {
+                    observer.prompt = None;
+                }
             }
-            let prompted = delta.patch.items.iter().any(|item| matches!(item.content(), ConversationContent::User(_)));
-            if prompted && !matches!(self.session.core.foreground(), ForegroundOperation::ResumingSession { .. }) {
-                cx.state_mut().prompt = latest_prompt(conversation, self.history.shows_metadata());
-            }
-            if switched
-                || delta.patch.items.iter().any(|item| matches!(item.content(), ConversationContent::Artifact(_)))
+            // Read the original edit before redaction or a frame-size resync discards it.
+            if !matches!(self.session.core.foreground(), ForegroundOperation::ResumingSession { .. })
+                && let Some(item) =
+                    patch.items.iter().rev().find(|item| matches!(item.content(), ConversationContent::User(_)))
+                && let ConversationContent::User(blocks) = item.content()
+                && let Some(id) = item.message_id()
+                && (conversation.items().last().is_some_and(|last| last.id() == item.id())
+                    || cx.state().prompt.as_ref().is_some_and(|prompt| prompt.message_id == id.0.as_ref()))
             {
+                report = true;
+                let meta = blocks.iter().find_map(block_meta);
+                if let Some(observer) = &mut self.observer {
+                    observer.capture(id.to_string(), meta);
+                }
+                cx.state_mut().prompt = Some(PromptSource {
+                    message_id: id.to_string(),
+                    meta: meta.filter(|_| self.history.shows_metadata()).cloned(),
+                });
+            }
+            if switched || patch.items.iter().any(|item| matches!(item.content(), ConversationContent::Artifact(_))) {
                 self.publication.update(conversation);
             }
-            cx.emit(delta);
+            cx.emit(self.history.delta(patch));
         }
         let core = &self.session.core;
         if !core.questions().map(|(id, _, _)| id.0).eq(cx.state().pending.iter().map(|q| q.id)) {
+            report = true;
             cx.state_mut().pending = self.pending();
-        }
-        let waiting = core.queued_prompts().iter().map(|prompt| prompt.idempotency_key.as_ref());
-        if !waiting.eq(cx.state().queued.iter().map(|prompt| prompt.idempotency_key.as_str())) {
-            cx.state_mut().queued = self.queued();
         }
         let (session_id, activity) = (&*core.session_id().0, self.activity());
         let state = cx.state();
@@ -349,26 +432,31 @@ impl AgentActor {
             let state = cx.state_mut();
             state.session_id = session_id.to_string();
             state.activity = activity;
+            report = true;
+        }
+        if report && let Some(observer) = &self.observer {
+            observer.publish(cx.state());
         }
     }
 
     fn publish_metadata(&self, cx: &mut Context<Self>) {
-        let core = &self.session.core;
-        if core.available_commands() != cx.state().commands {
-            cx.state_mut().commands = core.available_commands().to_vec();
-        }
-        if core.prompt_suggestions() != cx.state().suggestions {
-            cx.state_mut().suggestions = core.prompt_suggestions().to_vec();
+        let controls = self.session.core.controls();
+        let shown = &cx.state().controls;
+        if controls.commands != shown.commands
+            || controls.suggestions != shown.suggestions
+            || !controls.queued.iter().map(|p| &p.idempotency_key).eq(shown.queued.iter().map(|p| &p.idempotency_key))
+        {
+            cx.state_mut().controls = self.controls();
         }
     }
 
-    fn record_turn(outcome: TurnOutcome, state: &mut AgentState) {
+    fn record_turn(outcome: TurnOutcome, state: &mut AgentState) -> LastTurn {
         let number = state.last_turn.as_ref().map_or(1, |turn| turn.number + 1);
-        state.last_turn = Some(LastTurn { number, outcome, prompt: state.prompt.clone() });
+        state.last_turn.insert(LastTurn { number, outcome, prompt: state.prompt.clone() }).clone()
     }
 
     /// What became of a submission this instance has already seen.
-    fn delivery(&self, key: &IdempotencyKey) -> Result<Option<Delivery>, AgentError> {
+    fn receipt(&self, key: &IdempotencyKey) -> Result<Option<Delivery>, AgentError> {
         if self.session.core.queued_prompts().iter().any(|prompt| prompt.idempotency_key == *key) {
             return Ok(Some(Delivery::Queued));
         }
@@ -379,14 +467,40 @@ impl AgentActor {
         }
     }
 
-    fn enqueue(&mut self, submission: Submission, cx: &mut Context<Self>) -> Result<(), AgentError> {
-        if submission.text.trim().is_empty() {
-            return Err(AgentError::InvalidInput);
+    async fn enqueue(
+        &mut self,
+        content: PromptContent,
+        meta: Option<Meta>,
+        key: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Result<Delivery, AgentError> {
+        let key = submission_key(key, meta.as_ref())?;
+        if let Some(delivery) = self.receipt(&key)? {
+            return Ok(delivery);
         }
         self.require_room()?;
-        self.session.core.submit(None, submission);
+        let draft = Submission { meta, idempotency_key: Some(key), ..Submission::default() };
+        match content {
+            PromptContent::Draft(text, attachments) => {
+                let draft = Submission { text, ..draft };
+                if !attachments.is_empty() {
+                    super::attachment::prepare(self.session.core.session(), draft, attachments)
+                        .await?
+                        .submit(&mut self.session.core)?;
+                } else if draft.text.trim().is_empty() {
+                    return Err(AgentError::InvalidInput);
+                } else {
+                    self.session.core.submit(None, draft);
+                }
+            }
+            PromptContent::Suggestion(id) => {
+                if !self.session.core.send_suggestion(None, id, draft) {
+                    return Err(AgentError::UnknownRequest);
+                }
+            }
+        }
         self.commit(cx);
-        Ok(())
+        Ok(Delivery::Queued)
     }
 
     fn require_room(&self) -> Result<(), AgentError> {
@@ -412,55 +526,34 @@ impl AgentActor {
 
 #[block_impl(super::Agent)]
 impl AgentActor {
-    fn prompt(&mut self, text: String, cx: &mut Context<Self>) -> Result<(), AgentError> {
+    async fn prompt(&mut self, text: String, cx: &mut Context<Self>) -> Result<(), AgentError> {
         self.require_idle()?;
-        self.enqueue(Submission { text, ..Submission::default() }, cx)
+        self.submit(text, Vec::new(), None, None, cx).await.map(|_| ())
     }
 
     async fn submit(
         &mut self,
         text: String,
-        attachments: Vec<super::Attachment>,
+        attachments: Vec<Attachment>,
         meta: Option<Map<String, Value>>,
         idempotency_key: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<Delivery, AgentError> {
-        let idempotency_key = submission_key(idempotency_key, meta.as_ref())?;
-        if let Some(delivery) = self.delivery(&idempotency_key)? {
-            return Ok(delivery);
-        }
-        let submission = Submission { text, meta, idempotency_key: Some(idempotency_key), ..Submission::default() };
-        if attachments.is_empty() {
-            self.enqueue(submission, cx)?;
-            return Ok(Delivery::Queued);
-        }
-        self.require_room()?;
-        let prepared = super::attachment::prepare(self.session.core.session(), submission, attachments).await?;
-        prepared.submit(&mut self.session.core)?;
-        self.commit(cx);
-        Ok(Delivery::Queued)
+        self.enqueue(PromptContent::Draft(text, attachments), meta, idempotency_key, cx).await
     }
 
-    fn suggest(
+    async fn suggest(
         &mut self,
         id: u64,
         meta: Option<Map<String, Value>>,
         idempotency_key: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<Delivery, AgentError> {
-        let idempotency_key = submission_key(idempotency_key, meta.as_ref())?;
-        if let Some(delivery) = self.delivery(&idempotency_key)? {
-            return Ok(delivery);
-        }
-        self.require_room()?;
-        let offered = cx.state().suggestions.iter().find(|suggestion| suggestion.id == id);
-        let text = offered.ok_or(AgentError::UnknownRequest)?.label.clone();
-        let submission = Submission { text, meta, idempotency_key: Some(idempotency_key), ..Submission::default() };
-        if !self.session.core.send_suggestion(None, id, submission) {
-            return Err(AgentError::UnknownRequest);
-        }
-        self.commit(cx);
-        Ok(Delivery::Queued)
+        self.enqueue(PromptContent::Suggestion(id), meta, idempotency_key, cx).await
+    }
+
+    fn delivery(&mut self, idempotency_key: String) -> Result<Option<Delivery>, AgentError> {
+        self.receipt(&IdempotencyKey::new(idempotency_key).map_err(|_| AgentError::InvalidInput)?)
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) -> Result<(), AgentError> {
@@ -565,34 +658,13 @@ impl AgentActor {
 }
 
 fn submission_key(key: Option<String>, meta: Option<&Meta>) -> Result<IdempotencyKey, AgentError> {
-    let meta_bytes = serde_json::to_vec(&meta).map_err(|_| AgentError::InvalidInput)?.len();
-    if meta_bytes > MAX_META_BYTES {
+    if encoded_len(&meta) > MAX_META_BYTES {
         return Err(AgentError::InvalidInput);
     }
     key.map_or_else(
         || Ok(IdempotencyKey::generate()),
         |key| IdempotencyKey::new(key).map_err(|_| AgentError::InvalidInput),
     )
-}
-
-/// The start of a prompt's text or, without any, the names of what it carries.
-fn preview(submission: &Submission) -> String {
-    let text = submission.text.trim();
-    if !text.is_empty() {
-        return text.chars().take(PREVIEW_CHARS).collect();
-    }
-    let files = submission.mentions.iter().chain(&submission.media).map(|file| file.display_name.as_str());
-    let links = submission.links.iter().map(|link| link.name.as_str());
-    let comments = submission.comments.iter().map(|comment| comment.note.as_str());
-    files.chain(links).chain(comments).collect::<Vec<_>>().join(", ").chars().take(PREVIEW_CHARS).collect()
-}
-
-fn latest_prompt(conversation: &Conversation, with_meta: bool) -> Option<PromptSource> {
-    conversation.items().iter().rev().find_map(|item| {
-        let ConversationContent::User(blocks) = item.content() else { return None };
-        let meta = blocks.iter().find_map(block_meta).filter(|_| with_meta).cloned();
-        Some(PromptSource { message_id: item.message_id()?.to_string(), meta })
-    })
 }
 
 fn block_meta(block: &ContentBlock) -> Option<&Meta> {

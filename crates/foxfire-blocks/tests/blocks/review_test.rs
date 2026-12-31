@@ -1,7 +1,4 @@
-use super::{
-    Fixture, TestError, TestResult,
-    agent_test::{AgentFixture, wait},
-};
+use super::{AgentFixture, Fixture, TestError, TestResult, agent_test::wait};
 use agent_client_protocol::v2::schema::{
     CreateElicitationRequest, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope,
 };

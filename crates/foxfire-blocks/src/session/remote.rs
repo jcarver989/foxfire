@@ -82,14 +82,18 @@ impl Default for RuntimeLease {
 
 impl BlockSession {
     /// Reattach to the host's conversation. Submissions the previous connection left unsettled are
-    /// retried only against the agent they were sent to, and otherwise given back.
+    /// reconciled only against the agent they were sent to, and otherwise given back.
     pub async fn connect(endpoint: Endpoint, lease: &RuntimeLease) -> Result<(SessionViewConfig, Self), OpenError> {
         let mut claim = lease.0.borrow().clone();
         if let Some(previous) = &mut claim
             && previous.url != endpoint.url
         {
             previous.token = None;
-            previous.view = previous.view.take().map(SessionLease::into_unsettled);
+            previous.view = previous.view.take().map(|view| SessionLease {
+                agent: view.agent,
+                unsettled: view.unsettled,
+                ..SessionLease::default()
+            });
         }
         let remote = loop {
             let handshake = async {
@@ -129,7 +133,7 @@ impl BlockSession {
         // The open session now owns these, and hands back any still unsettled when it detaches.
         lease.0.send_modify(|claim| {
             if let Some(view) = claim.as_mut().and_then(|claim| claim.view.as_mut()) {
-                view.forget_unsettled();
+                view.unsettled.clear();
             }
         });
         Ok(opened)

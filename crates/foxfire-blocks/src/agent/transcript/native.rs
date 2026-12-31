@@ -1,13 +1,14 @@
-use foxfire_acp::conversation::{Conversation, ConversationId, ConversationItem, ConversationPatch, Revision};
+use foxfire_acp::conversation::{
+    Conversation, ConversationId, ConversationItem, ConversationPatch, Revision, encoded_len,
+};
 use foxfire_runtime::MAX_FRAME_BYTES;
 use std::mem;
 
 use super::super::AgentError;
 use super::{HistoryPage, PageCursor, TranscriptDelta};
 
-/// Leave room in a transport frame for everything around the items.
+/// Reserve the other half for the RPC or event envelope.
 const PAGE_BYTES: usize = MAX_FRAME_BYTES / 2;
-const MESSAGE_BYTES: usize = MAX_FRAME_BYTES / 8 * 7;
 const TOOL_BYTES: usize = MAX_FRAME_BYTES / 4;
 
 /// How much of the conversation a shared host shows its clients.
@@ -40,26 +41,12 @@ impl History {
     fn visible(&self, patch: ConversationPatch) -> ConversationPatch {
         match self.detail {
             None => patch,
-            Some(TranscriptDetail::Redacted) => patch.for_sharing().shorten(MESSAGE_BYTES, TOOL_BYTES),
-            Some(TranscriptDetail::Full) => patch.shorten(MESSAGE_BYTES, TOOL_BYTES),
+            Some(TranscriptDetail::Redacted) => patch.for_sharing().shorten(PAGE_BYTES, TOOL_BYTES),
+            Some(TranscriptDetail::Full) => patch.shorten(PAGE_BYTES, TOOL_BYTES),
         }
     }
 
-    /// How many of these items one page takes: always the first, so that readers make progress.
-    fn page_len(&self, items: &[ConversationItem], limit: usize) -> usize {
-        let items = &items[..limit.min(items.len())];
-        if self.detail.is_none() {
-            return items.len();
-        }
-        let mut bytes = 0;
-        let fits = |item: &&ConversationItem| {
-            bytes += item.encoded_len();
-            bytes <= PAGE_BYTES
-        };
-        items.iter().take_while(fits).count().max(1).min(items.len())
-    }
-
-    pub(in crate::agent) fn update(&mut self, conversation: &Conversation) -> Option<TranscriptDelta> {
+    pub(in crate::agent) fn update(&mut self, conversation: &Conversation) -> Option<ConversationPatch> {
         let current = (conversation.id(), conversation.revision());
         let previous = mem::replace(&mut self.published, current);
         if previous == current {
@@ -72,7 +59,15 @@ impl History {
             self.pin = None;
             current
         };
-        Some(TranscriptDelta { patch: self.visible(conversation.patch_since(Some(base))) })
+        Some(conversation.patch_since(Some(base)))
+    }
+
+    pub(in crate::agent) fn delta(&self, patch: ConversationPatch) -> TranscriptDelta {
+        let mut delta = TranscriptDelta { patch: self.visible(patch) };
+        if self.detail.is_some() && encoded_len(&delta) > PAGE_BYTES {
+            delta.patch = delta.patch.into_resync();
+        }
+        delta
     }
 
     pub(in crate::agent) fn page(
@@ -97,8 +92,12 @@ impl History {
         } else {
             if self.pin.as_ref().is_none_or(|(pin, _)| pin.revision() != conversation.revision()) {
                 let mut patch = self.visible(conversation.patch_since(None));
-                if self.page_len(&patch.items, limit) == patch.items.len() {
-                    return Ok(HistoryPage { patch, next: None });
+                if patch.items.len() <= limit {
+                    let page = HistoryPage { patch, next: None };
+                    if self.detail.is_none() || encoded_len(&page) <= PAGE_BYTES {
+                        return Ok(page);
+                    }
+                    patch = page.patch;
                 }
                 let items = mem::take(&mut patch.items);
                 self.pin = Some((patch, items));
@@ -106,11 +105,35 @@ impl History {
             0
         };
         let (pin, items) = self.pin.as_ref().ok_or(AgentError::StaleCursor)?;
-        let end = start + self.page_len(&items[start..], limit);
-        let next =
-            (end < items.len()).then(|| PageCursor { transcript: pin.id(), revision: pin.revision(), offset: end });
-        let mut patch = pin.clone();
-        patch.items = items[start..end].to_vec();
-        Ok(HistoryPage { patch, next })
+        let mut page = HistoryPage { patch: pin.clone(), next: None };
+        let end = items.len().min(start + limit);
+        let cursor = |offset| PageCursor { transcript: pin.id(), revision: pin.revision(), offset };
+        if self.detail.is_none() {
+            page.patch.items = items[start..end].to_vec();
+        } else {
+            // Reserve the widest possible continuation before filling the empty JSON array.
+            page.next = Some(cursor(end));
+            let mut remaining = PAGE_BYTES.saturating_sub(encoded_len(&page));
+            for item in &items[start..end] {
+                let first = page.patch.items.is_empty();
+                let bytes = item.encoded_len().saturating_add(usize::from(!first));
+                if bytes > remaining {
+                    if first {
+                        // A large plan can leave less space than the normal per-item budget.
+                        page.patch.items.push(item.clone());
+                        page.patch = page.patch.shorten(remaining, remaining);
+                    }
+                    break;
+                }
+                page.patch.items.push(item.clone());
+                remaining -= bytes;
+            }
+        }
+        let offset = start + page.patch.items.len();
+        page.next = (offset < items.len()).then(|| cursor(offset));
+        if self.detail.is_some() && encoded_len(&page) > PAGE_BYTES {
+            return Err(AgentError::InvalidInput);
+        }
+        Ok(page)
     }
 }

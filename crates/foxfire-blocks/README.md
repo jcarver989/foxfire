@@ -60,9 +60,9 @@ creates a new one after expiry. Recover conversation state from history.
 A `BlockSession` keeps each prompt, suggestion and review it sends until the agent
 takes it. A rejected one returns whole to its sender as `Reply::SubmissionRestored`.
 The detached lease carries any still unsettled: reopening against the same agent
-repeats them under their idempotency keys, which the host sends to the agent at most
-once, and reopening against any other gives them back for the user to decide. Do not resend
-them yourself. `RuntimeLease` does this for WebSocket connections, even when the
+sends only drafts that never started, and looks up other submissions by key without
+resending them. A different agent or an expired receipt returns the draft with a
+warning to check the conversation before sending again. `RuntimeLease` does this for WebSocket connections, even when the
 endpoint's address changes. `SessionView::set_prompt_meta` sets the metadata, such as
 an author, for prompts that have none. Use `detach` only for
 handoff; `shutdown` explicitly closes the private review. Remote views apply ACP
@@ -86,10 +86,10 @@ that is not text, or is over a limit, reaches the agent as a link to open itself
 The host passes other links on without opening them, and refuses `file:` URIs.
 `submit` also takes optional `meta`, such as a prompt's author, which the agent
 receives as ACP `_meta`, and an optional `idempotencyKey`. After an uncertain outcome,
-resend a submission to the same instance with its original key: it returns `queued` or
-`accepted` without sending the prompt again, or the `rejected` error if the agent refused it.
-The instance remembers the latest 256 settled keys. A `PromptSettled` event tells
-when the agent takes or rejects a queued prompt.
+call `delivery` on the same instance with the original key. It returns `queued` or
+`accepted`, or the `rejected` error if the agent refused it. Check again when the key
+leaves the watched queue. Only the latest 256 settled keys are remembered: a null
+result means unknown, not safe to repeat.
 
 Watch state for activity and unresolved questions, including child session requests.
 It also holds the session's slash `commands`, the `suggestions` that `suggest` sends by ID,

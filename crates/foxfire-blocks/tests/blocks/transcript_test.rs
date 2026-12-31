@@ -1,10 +1,9 @@
-use super::{
-    TestError, TestResult,
-    agent_test::{AgentFixture, AgentFixtureBuilder, wait_for_items},
+use super::{AgentFixture, AgentFixtureBuilder, TestError, TestResult, agent_test::wait_for_items};
+use agent_client_protocol::v2::schema::{
+    ContentBlock, PlanEntry, PlanEntryPriority, PlanEntryStatus, SessionUpdate, ToolCallUpdate, ToolKind,
 };
-use agent_client_protocol::v2::schema::{ContentBlock, SessionUpdate, ToolCallUpdate, ToolKind};
 use foxfire_acp::conversation::ConversationContent;
-use foxfire_acp::testing::thought_chunk;
+use foxfire_acp::testing::{plan, thought_chunk};
 use foxfire_blocks::agent::{AgentError, AgentExt, Attachment, TranscriptDelta, TranscriptSync};
 use foxfire_runtime::{CallError, MAX_FRAME_BYTES};
 use futures::TryStreamExt;
@@ -54,6 +53,61 @@ async fn a_full_transcript_keeps_tool_details_authors_and_links() -> TestResult 
         assert_eq!(tool.raw_output(), Some(&json!("contents")));
         assert!(tool.raw_input().contains("private"));
     }
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn oversized_stream_suffix_resyncs_through_bounded_history() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let agent = fixture.start("work").await?;
+    let mut live = TranscriptSync::attach(&agent).await?;
+    fixture.requests.turns.reply("start");
+    wait_for_items(&mut live, 2).await?;
+    let mut edits = agent.events::<TranscriptDelta>().await?;
+    fixture.requests.turns.reply(&"\n".repeat(MAX_FRAME_BYTES / 2));
+    let delta = edits.try_next().await?.ok_or(TestError::Ended)?.data;
+    assert!(serde_json::to_vec(&delta)?.len() <= MAX_FRAME_BYTES / 2);
+    live.changed().await?;
+    assert!(live.history_reads() > 1);
+    let page = agent.history(None, None).await?;
+    assert!(serde_json::to_vec(&page)?.len() <= MAX_FRAME_BYTES / 2);
+    assert_eq!(live.conversation().items(), page.patch.items);
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn page_budget_includes_plan_and_cursor() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let agent = fixture.start("work").await?;
+    let mut live = TranscriptSync::attach(&agent).await?;
+    let text = "x".repeat(MAX_FRAME_BYTES / 5);
+    let entry = PlanEntry::new(text.clone(), PlanEntryPriority::Medium, PlanEntryStatus::Pending);
+    fixture.requests.turns.update(plan("plan", vec![entry]));
+    for id in ["one", "two"] {
+        fixture.requests.turns.update(thought_chunk(id, &text));
+    }
+    wait_for_items(&mut live, 3).await?;
+    let first = agent.history(None, None).await?;
+    assert!(serde_json::to_vec(&first)?.len() <= MAX_FRAME_BYTES / 2);
+    let second = agent.history(Some(first.next.ok_or(TestError::Ended)?), None).await?;
+    assert!(serde_json::to_vec(&second)?.len() <= MAX_FRAME_BYTES / 2);
+    assert!(second.next.is_none());
+    assert_eq!([first.patch.items, second.patch.items].concat(), live.conversation().items());
+    fixture.shutdown().await
+}
+
+#[tokio::test]
+async fn an_indivisible_id_causes_a_bounded_gap_then_a_history_error() -> TestResult {
+    let mut fixture = AgentFixture::open().await?;
+    let agent = fixture.start("work").await?;
+    let mut edits = agent.events::<TranscriptDelta>().await?;
+    fixture.requests.turns.update(thought_chunk(&"a".repeat(MAX_FRAME_BYTES / 2), "thought"));
+    let delta = edits.try_next().await?.ok_or(TestError::Ended)?.data;
+    assert_eq!(delta.patch.from, Some(delta.patch.revision()));
+    assert!(serde_json::to_vec(&delta)?.len() <= MAX_FRAME_BYTES / 2);
+    let first = agent.history(None, None).await?;
+    let cursor = first.next.ok_or(TestError::Ended)?;
+    assert!(matches!(agent.history(Some(cursor), None).await, Err(CallError::Domain(AgentError::InvalidInput))));
     fixture.shutdown().await
 }
 

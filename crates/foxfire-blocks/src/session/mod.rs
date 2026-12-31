@@ -35,7 +35,7 @@ use projection::{AgentUpdates, Connection};
 use std::collections::VecDeque;
 use std::future::pending;
 use std::path::PathBuf;
-use submission::{Sent, Source, Unsettled};
+use submission::{Sent, Unsettled};
 
 /// Opaque view state, not a resume credential. Pass it back after reconnecting
 /// to the same endpoint, including when the transport had to start a fresh lease.
@@ -71,6 +71,7 @@ pub struct BlockSession {
 enum Outcome {
     Done,
     Inputs(Vec<ViewInput>),
+    Begin,
     Sent(Sent),
     Listing(u64),
 }
@@ -177,11 +178,7 @@ impl BlockSession {
         #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
         let Some(intent) = self.route(intent) else { return };
         match intent {
-            Intent::Submit(origin, draft) => self.submit(Unsettled::new(origin, draft, Source::Composer)),
-            Intent::Suggestion(origin, id, draft) => {
-                self.submit(Unsettled::new(origin, draft, Source::Suggestion(id)));
-            }
-            Intent::Review(origin, draft) => self.submit(Unsettled::new(origin, draft, Source::Review)),
+            Intent::Submit(origin, draft, source) => self.submit(Unsettled::new(origin, draft, source)),
             Intent::GitReview(GitReviewCommand::Open(_)) if !self.embedded() => {
                 self.ready.extend(self.review.open(ReviewSource::Workspace));
             }
@@ -228,6 +225,7 @@ impl BlockSession {
                     match replies {
                         Outcome::Done => (),
                         Outcome::Inputs(inputs) => self.ready.extend(inputs),
+                        Outcome::Begin => self.begin(),
                         Outcome::Sent(sent) => self.sent(sent),
                         Outcome::Listing(revision) => if !self.embedded() && let Ok(agent) = &mut self.agent {
                             agent.listing = Some(revision);
@@ -256,7 +254,6 @@ impl BlockSession {
                         return input;
                     }
                     Err(error) if !self.embedded() => {
-                        self.settle();
                         if !error.is_transport_lost() {
                             self.restore_unsettled();
                         }
