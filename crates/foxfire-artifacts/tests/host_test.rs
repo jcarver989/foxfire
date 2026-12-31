@@ -12,7 +12,7 @@ use foxfire_acp::testing::{
     FakeAgent, FakeAgentRequests, SessionTools, initialize_request, pricing_comment, run_local, v1_agent,
 };
 use foxfire_artifacts::ArtifactHost;
-use foxfire_artifacts::store::InMemory;
+use foxfire_artifacts::store::StoreError;
 use serde_json::{Value, json};
 use std::fs;
 use std::io;
@@ -23,7 +23,7 @@ use thiserror::Error as ThisError;
 #[test]
 fn a_v1_agent_opens_its_session_through_the_artifact_proxy() -> Result<(), TestError> {
     run_local(async {
-        let host = ArtifactHost::new(v1_agent(SESSION), InMemory::default());
+        let host = ArtifactHost::temporary(v1_agent(SESSION))?;
         let client = connect_acp_client(host, initialize_request()).await?;
         let session = client.handle.request(NewSessionRequest::new(TempDir::new()?.path())).await?;
         assert_eq!(session.session_id, SessionId::new(SESSION));
@@ -353,6 +353,8 @@ const SESSION: &str = "session";
 #[derive(Debug, ThisError)]
 enum TestError {
     #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
     Client(#[from] AcpClientError),
@@ -374,7 +376,7 @@ struct Hosted {
 impl Hosted {
     async fn open(agent: FakeAgent) -> Result<Self, TestError> {
         let (agent, mut requests) = agent.capture();
-        let host = ArtifactHost::new(agent.serve(), InMemory::default());
+        let host = ArtifactHost::temporary(agent.serve())?;
         let client = connect_acp_client(host, initialize_request()).await?;
         let workspace = TempDir::new()?;
         client.handle.request(NewSessionRequest::new(workspace.path())).await?;

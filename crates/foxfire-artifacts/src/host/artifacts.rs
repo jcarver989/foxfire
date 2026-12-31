@@ -2,7 +2,7 @@ use super::error::ArtifactError;
 use super::file::Snapshot;
 use super::mcp::{Reply, Submitted};
 use super::session::SessionArtifacts;
-use crate::store::ArtifactStore;
+use crate::store::TmpDir;
 use agent_client_protocol::v2::ConnectionTo;
 use agent_client_protocol::v2::schema::{ContentBlock, SessionId};
 use agent_client_protocol::{Client, Conductor, Error};
@@ -10,9 +10,9 @@ use foxfire_acp::artifact::{ArtifactContent, ArtifactId, ArtifactPayload};
 use std::collections::HashMap;
 use tokio::sync::{mpsc, oneshot};
 
-pub(crate) struct Artifacts<T> {
+pub(crate) struct Artifacts {
     sessions: HashMap<SessionId, SessionArtifacts>,
-    store: T,
+    store: TmpDir,
     clients: ConnectionTo<Conductor>,
 }
 
@@ -21,16 +21,17 @@ pub(crate) struct ArtifactsHandle(mpsc::UnboundedSender<Operation>);
 
 pub(crate) struct ArtifactsInbox(mpsc::UnboundedReceiver<Operation>);
 
-enum Operation {
+pub(crate) enum Operation {
     Submit(SessionId, Vec<Snapshot>, Vec<Reply>, oneshot::Sender<Result<Submitted, Error>>),
     Fetch(SessionId, ArtifactId, oneshot::Sender<Result<ArtifactContent, Error>>),
     Replay(SessionId),
+    /// Answers with the prompt as numbered by the session.
     Comment(SessionId, Vec<ContentBlock>, oneshot::Sender<Result<Vec<ContentBlock>, Error>>),
     Resolve(SessionId, u32, bool, oneshot::Sender<Result<(), Error>>),
 }
 
-impl<T: ArtifactStore> Artifacts<T> {
-    pub(crate) fn new(cx: ConnectionTo<Conductor>, store: T) -> Self {
+impl Artifacts {
+    pub(crate) fn new(cx: ConnectionTo<Conductor>, store: TmpDir) -> Self {
         Self { sessions: HashMap::new(), store, clients: cx }
     }
 
@@ -138,37 +139,14 @@ impl ArtifactsHandle {
         (Self(ops), ArtifactsInbox(inbox))
     }
 
-    pub(crate) async fn submit(
-        &self,
-        session: SessionId,
-        snapshots: Vec<Snapshot>,
-        replies: Vec<Reply>,
-    ) -> Result<Submitted, Error> {
-        self.call(|tx| Operation::Submit(session, snapshots, replies, tx)).await
-    }
-
-    pub(crate) async fn fetch(&self, session: SessionId, id: ArtifactId) -> Result<ArtifactContent, Error> {
-        self.call(|tx| Operation::Fetch(session, id, tx)).await
-    }
-
     pub(crate) fn replay(&self, session: SessionId) -> Result<(), Error> {
         self.0.send(Operation::Replay(session)).map_err(Error::into_internal_error)
     }
 
-    /// Returns the prompt as numbered by the session.
-    pub(crate) async fn comment(
+    pub(crate) async fn call<T>(
         &self,
-        session: SessionId,
-        comments: Vec<ContentBlock>,
-    ) -> Result<Vec<ContentBlock>, Error> {
-        self.call(|tx| Operation::Comment(session, comments, tx)).await
-    }
-
-    pub(crate) async fn resolve(&self, session: SessionId, number: u32, resolved: bool) -> Result<(), Error> {
-        self.call(|tx| Operation::Resolve(session, number, resolved, tx)).await
-    }
-
-    async fn call<T>(&self, op: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Operation) -> Result<T, Error> {
+        op: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Operation,
+    ) -> Result<T, Error> {
         let (tx, rx) = oneshot::channel();
         self.0.send(op(tx)).map_err(Error::into_internal_error)?;
         rx.await.map_err(Error::into_internal_error)?

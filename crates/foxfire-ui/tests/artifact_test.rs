@@ -2,7 +2,7 @@ use agent_client_protocol::Error;
 use clankerdiff_ui_core::ReviewTheme;
 use foxfire_acp::testing::{FakeAgent, SessionTools, pricing_comment};
 use foxfire_artifacts::ArtifactHost;
-use foxfire_artifacts::store::InMemory;
+use foxfire_artifacts::store::StoreError;
 use foxfire_core::connection::ConnectionError;
 use foxfire_ui::conversation::ChatPane;
 use foxfire_ui::ui::{ActiveReviewTheme, ActivityMotion};
@@ -234,6 +234,8 @@ async fn an_artifact_is_still_shown_where_pages_cannot_be_commented_on() -> Resu
 #[derive(Debug, thiserror::Error)]
 enum TestError {
     #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
     Ui(#[from] UiError),
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -290,7 +292,7 @@ impl HostBuilder {
         set_tokio(Handle::current());
         let workspace = TempDir::new()?;
         let (agent, mut requests) = FakeAgent::new("demo").mcp_acp().prompt_reply("Done.").capture();
-        let agent = ArtifactHost::new(agent.agent(), InMemory::default());
+        let agent = ArtifactHost::temporary(agent.agent())?;
         let session = connect(agent, None, workspace.path().to_owned()).await?;
         let tools = requests.opened_tools().await.ok_or(TestError::Closed)?;
         let engine = if self.content_scripts { FakeEngine::new() } else { FakeEngine::new().without_content_scripts() };

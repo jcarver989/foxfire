@@ -1,4 +1,4 @@
-use crate::store::{ArtifactStore, StoreError};
+use crate::store::StoreError;
 use bytes::Bytes;
 use foxfire_acp::artifact::{ArtifactContent, ArtifactId, ArtifactKind};
 use std::collections::HashMap;
@@ -21,13 +21,7 @@ impl TmpDir {
         Ok(Self { dir, kinds: HashMap::new() })
     }
 
-    fn path(&self, id: &ArtifactId) -> PathBuf {
-        self.dir.path().join(id.to_string())
-    }
-}
-
-impl ArtifactStore for TmpDir {
-    async fn put(&mut self, content: ArtifactContent) -> Result<ArtifactId, StoreError> {
+    pub async fn put(&mut self, content: ArtifactContent) -> Result<ArtifactId, StoreError> {
         let id = content.id();
         if !self.kinds.contains_key(&id) {
             let path = self.path(&id);
@@ -37,14 +31,14 @@ impl ArtifactStore for TmpDir {
         Ok(id)
     }
 
-    async fn get(&self, id: &ArtifactId) -> Result<ArtifactContent, StoreError> {
+    pub async fn get(&self, id: &ArtifactId) -> Result<ArtifactContent, StoreError> {
         let kind = *self.kinds.get(id).ok_or(StoreError::Missing(*id))?;
         let path = self.path(id);
         let bytes = fs::read(&path).await.map_err(|source| StoreError::Io { path, source })?;
         Ok(ArtifactContent::decode(kind, Bytes::from(bytes))?)
     }
 
-    async fn remove(&mut self, id: &ArtifactId) -> Result<(), StoreError> {
+    pub async fn remove(&mut self, id: &ArtifactId) -> Result<(), StoreError> {
         if self.kinds.remove(id).is_none() {
             return Ok(());
         }
@@ -53,5 +47,9 @@ impl ArtifactStore for TmpDir {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
             removed => removed.map_err(|source| StoreError::Io { path, source }),
         }
+    }
+
+    fn path(&self, id: &ArtifactId) -> PathBuf {
+        self.dir.path().join(id.to_string())
     }
 }

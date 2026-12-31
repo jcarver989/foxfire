@@ -5,7 +5,7 @@ mod mcp;
 mod session;
 mod threads;
 
-use crate::store::{ArtifactStore, StoreError, TmpDir};
+use crate::store::{StoreError, TmpDir};
 use agent_client_protocol::v2::ConnectionTo;
 use agent_client_protocol::v2::schema::{
     InitializeProxyRequest, InitializeProxyResponse, NewSessionRequest, NewSessionResponse, PromptRequest,
@@ -16,7 +16,7 @@ use agent_client_protocol::{
 };
 use agent_client_protocol_conductor::{ConductorImpl, ProxiesAndAgent};
 use agent_client_protocol_polyfill::mcp_over_acp::McpOverAcpPolyfill;
-use artifacts::{Artifacts, ArtifactsHandle};
+use artifacts::{Artifacts, ArtifactsHandle, Operation};
 use foxfire_acp::artifact::comment::{ResolveCommentParams, ResolveCommentResponse, comment_number};
 use foxfire_acp::artifact::{ArtifactFetchParams, ArtifactFetchResponse};
 use foxfire_acp::v1_adapter::V1Adapter;
@@ -27,9 +27,9 @@ use std::future::pending;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-pub struct ArtifactHost<T, U> {
+pub struct ArtifactHost<T> {
     agent: T,
-    store: U,
+    store: TmpDir,
 }
 
 #[derive(Clone)]
@@ -38,20 +38,14 @@ struct ArtifactProxy {
     artifacts: ArtifactsHandle,
 }
 
-impl<T: ConnectTo<Client>, U: ArtifactStore> ArtifactHost<T, U> {
-    pub fn new(agent: T, store: U) -> Self {
-        Self { agent, store }
-    }
-}
-
-impl<T: ConnectTo<Client>> ArtifactHost<T, TmpDir> {
+impl<T: ConnectTo<Client>> ArtifactHost<T> {
     /// Keep local agent artifacts in a private directory for the lifetime of this connection.
     pub fn temporary(agent: T) -> Result<Self, StoreError> {
-        Ok(Self::new(agent, TmpDir::new()?))
+        Ok(Self { agent, store: TmpDir::new()? })
     }
 }
 
-impl<T: ConnectTo<Client>, U: ArtifactStore> ConnectTo<Client> for ArtifactHost<T, U> {
+impl<T: ConnectTo<Client>> ConnectTo<Client> for ArtifactHost<T> {
     async fn connect_to(self, client: impl ConnectTo<Agent>) -> Result<(), Error> {
         let (artifacts, inbox) = ArtifactsHandle::new();
         let p = ArtifactProxy { supported: Arc::default(), artifacts };
@@ -155,9 +149,8 @@ impl ArtifactProxy {
     ) -> Result<(), Error> {
         let artifacts = self.artifacts.clone();
         cx.spawn(async move {
-            responder.respond_with_result(
-                artifacts.fetch(req.session_id, req.id).await.map(|content| ArtifactFetchResponse { content }),
-            )
+            let content = artifacts.call(|tx| Operation::Fetch(req.session_id, req.id, tx)).await;
+            responder.respond_with_result(content.map(|content| ArtifactFetchResponse { content }))
         })
     }
 
@@ -172,7 +165,7 @@ impl ArtifactProxy {
         }
         let (artifacts, agent) = (self.artifacts.clone(), cx.clone());
         cx.spawn(async move {
-            req.prompt = artifacts.comment(req.session_id.clone(), req.prompt).await?;
+            req.prompt = artifacts.call(|tx| Operation::Comment(req.session_id.clone(), req.prompt, tx)).await?;
             agent.send_request_to(Agent, req).forward_response_to(responder)
         })
     }
@@ -185,9 +178,8 @@ impl ArtifactProxy {
     ) -> Result<(), Error> {
         let artifacts = self.artifacts.clone();
         cx.spawn(async move {
-            responder.respond_with_result(
-                artifacts.resolve(req.session_id, req.number, req.resolved).await.map(|()| ResolveCommentResponse {}),
-            )
+            let resolved = artifacts.call(|tx| Operation::Resolve(req.session_id, req.number, req.resolved, tx)).await;
+            responder.respond_with_result(resolved.map(|()| ResolveCommentResponse {}))
         })
     }
 }

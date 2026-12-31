@@ -1,6 +1,6 @@
 use foxfire_acp::artifact::{ArtifactContent, ImageFormat};
 use foxfire_acp::testing::run_local;
-use foxfire_artifacts::store::{ArtifactStore, StoreError, TmpDir};
+use foxfire_artifacts::store::{StoreError, TmpDir};
 
 #[test]
 fn content_is_read_back_as_the_kind_it_was_kept_as() -> Result<(), StoreError> {

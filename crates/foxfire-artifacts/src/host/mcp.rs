@@ -1,4 +1,4 @@
-use super::artifacts::ArtifactsHandle;
+use super::artifacts::{ArtifactsHandle, Operation};
 use super::file::ArtifactFile;
 use agent_client_protocol::mcp_server::McpServer;
 use agent_client_protocol::v2::schema::SessionId;
@@ -79,7 +79,7 @@ pub(crate) fn tool(
                 for file in input.artifacts {
                     snapshots.push(ArtifactFile::locate(&file.url).await?.read(file.title).await?);
                 }
-                artifacts.submit(id.clone(), snapshots, input.replies).await
+                artifacts.call(|tx| Operation::Submit(id.clone(), snapshots, input.replies, tx)).await
             },
             tool_fn!(),
         )
