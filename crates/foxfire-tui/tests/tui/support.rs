@@ -155,6 +155,13 @@ pub(crate) fn mode_option(current: &str, modes: &[&str]) -> acp::SessionConfigOp
     mode_select(current, &unlabelled(modes))
 }
 
+pub(crate) fn open_mention_picker(ui: &mut TestUi) {
+    ui.key(key(KeyCode::Char('@')));
+    while ui.app().core().files() == FileListing::Pending {
+        ui.settle_tasks();
+    }
+}
+
 pub(crate) fn open_file_picker(composer: &mut Composer, files: &[&str]) {
     composer.open_file_picker();
     let mut paths: Vec<_> = files.iter().map(|file| RepoPath::new(*file).expect("a repository path")).collect();

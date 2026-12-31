@@ -15,7 +15,7 @@ fn a_remote_mention_completes_from_the_agents_checkout_and_is_linked_for_it_to_r
         TestUiBuilder::new().session(SessionCoreConfigBuilder::remote_workspace).git(git).dimensions(120, 24).build();
 
     ui.type_text("draft ");
-    ui.key(key(KeyCode::Char('@')));
+    open_mention_picker(&mut ui);
     ui.assert_viewport_contains("remote.rs");
     ui.key(key(KeyCode::Enter));
     assert_eq!(ui.app().composer().text(), "draft @remote.rs ");

@@ -3,6 +3,7 @@
 
 use std::io;
 use std::io::Write;
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
@@ -18,6 +19,9 @@ const CONTROL: &str = include_str!("ui/mod.rs");
 
 #[test]
 fn authoring_diagnostics() -> io::Result<()> {
+    // Share artifacts across fixtures, but not with the outer workspace build.
+    let target = tempfile::tempdir()?;
+    let check = |source: &str, expected: &str| check_fixture(target.path(), source, expected);
     check(CONTROL, "")?;
     for (method, expected) in [
         ("fn save() -> Result<(), Rejected>; fn save(value: u32) -> Result<(), Rejected>;", "save(value"),
@@ -82,13 +86,14 @@ fn authoring_diagnostics() -> io::Result<()> {
 }
 
 // Compile separately so an early macro error cannot mask a later type error.
-fn check(source: &str, expected: &str) -> io::Result<()> {
+fn check_fixture(target: &Path, source: &str, expected: &str) -> io::Result<()> {
     let mut fixture = NamedTempFile::with_suffix(".rs")?;
     fixture.write_all(source.as_bytes())?;
     let path = fixture.path();
     let output = Command::new(env!("CARGO"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("FOXFIRE_UI", path)
+        .env("CARGO_TARGET_DIR", target)
         .args([
             "rustc",
             "--profile",
@@ -109,10 +114,13 @@ fn check(source: &str, expected: &str) -> io::Result<()> {
     for record in serde_json::Deserializer::from_slice(&output.stdout).into_iter::<Value>() {
         let record = record?;
         let error = &record["message"];
-        if record["target"]["name"] != "compile_fail" || error["level"] != "error" {
+        if error["level"] != "error" {
             continue;
         }
         report.push_str(error["rendered"].as_str().unwrap_or_default());
+        if record["target"]["name"] != "compile_fail" {
+            continue;
+        }
         matched |= match error["code"]["code"].as_str() {
             Some(code) => expected.split_whitespace().any(|e| e == code),
             None => error["spans"].as_array().is_some_and(|spans| {

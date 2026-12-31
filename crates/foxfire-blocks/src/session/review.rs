@@ -56,7 +56,7 @@ enum Phase {
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
     Connecting(BoxFuture<'static, Result<ReviewConnection, ClientError>>),
     #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-    Connected(ReviewConnection),
+    Connected(Box<ReviewConnection>),
     Failed,
 }
 
@@ -256,7 +256,7 @@ impl Review {
                 }
                 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
                 Phase::Connecting(connecting) => match connecting.await {
-                    Ok(connection) => self.phase = Phase::Connected(connection),
+                    Ok(connection) => self.phase = Phase::Connected(Box::new(connection)),
                     Err(error) => return self.fail(error),
                 },
                 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]

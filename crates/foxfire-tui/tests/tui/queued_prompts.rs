@@ -76,7 +76,7 @@ fn prompts_rejected_by_a_cancel_return_to_the_composer_in_order() {
 fn a_rejected_prompt_keeps_its_file_mentions() {
     let mut ui = TestUiBuilder::new().file("context.txt", b"attached context").build();
     ui.submit("first");
-    ui.key(key(KeyCode::Char('@')));
+    open_mention_picker(&mut ui);
     ui.key(key(KeyCode::Char('c')));
     ui.key(key(KeyCode::Enter));
     ui.key(key(KeyCode::Enter));

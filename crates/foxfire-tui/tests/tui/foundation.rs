@@ -75,7 +75,7 @@ fn file_picker_filters_and_inserts_a_mention() {
 fn selected_file_is_sent_as_an_acp_resource_attachment() {
     let mut app = TestUiBuilder::new().file("context.txt", b"attached context").dimensions(160, 15).build();
 
-    app.key(key(KeyCode::Char('@')));
+    open_mention_picker(&mut app);
     app.key(key(KeyCode::Char('c')));
     app.key(key(KeyCode::Enter));
     assert_eq!(app.app().composer().text(), "@context.txt ");
@@ -96,7 +96,7 @@ fn selected_file_is_sent_as_an_acp_resource_attachment() {
 fn file_picker_renders_in_the_live_viewport_not_scrollback() {
     let mut ui = TestUiBuilder::new().file("context.txt", b"attached context").build();
 
-    ui.key(key(KeyCode::Char('@')));
+    open_mention_picker(&mut ui);
     ui.key(key(KeyCode::Char('c')));
 
     ui.assert_viewport_contains("context.txt");
