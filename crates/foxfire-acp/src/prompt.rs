@@ -17,7 +17,6 @@ pub struct ComposerControls {
 pub struct QueuedPromptPreview {
     pub idempotency_key: String,
     pub preview: String,
-    /// Absent when the host redacts transcripts.
     pub meta: Option<Map<String, Value>>,
 }
 

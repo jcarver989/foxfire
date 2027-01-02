@@ -25,7 +25,7 @@ Utilities for the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP
 - **`AcpClientHandle`** -- Initialized, cloneable client for typed ACP v2 requests
 - **`AcpEvent`** -- Ordered notifications, including replay updates sent before the resume response; `AcpEvent::session_id` tells hosts which session an event concerns
 - **`conversation::Conversation`** -- Host-independent reduction of one session's events (`apply_event`) and prompt lifecycle into ordered items (messages, thoughts, tool calls, notices) and turn state, plans and usage
-- **`conversation::ConversationPatch`** -- `patch_since(None)` returns a snapshot. Pass the previous `(ConversationId, Revision)` for incremental edits, including ACP text chunks. `apply_patch` rejects edits for a different base; replace the replica from a fresh snapshot on a gap. Use `for_sharing()` before publishing to other viewers.
+- **`conversation::ConversationPatch`** -- `patch_since(None)` returns a snapshot. Pass the previous `(ConversationId, Revision)` for incremental edits, including ACP text chunks. `apply_patch` rejects edits for a different base; replace the replica from a fresh snapshot on a gap. Snapshots and edits include tool payloads, attachments and metadata. Share only with trusted viewers. For bounded transports, use `shorten()` and check the encoded envelope size.
 
 ## Feature Flags
 

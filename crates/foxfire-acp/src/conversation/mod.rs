@@ -89,26 +89,6 @@ impl ConversationPatch {
         self.revision
     }
 
-    /// Exclude host-only tool data and embedded files from a shared view, including child sessions.
-    pub fn for_sharing(mut self) -> Self {
-        for item in &mut self.items {
-            item.redact();
-        }
-        if let Some(plan) = &mut self.plan {
-            plan.meta = None;
-            for entry in &mut plan.entries {
-                entry.meta = None;
-            }
-        }
-        if let Some(usage) = &mut self.context_usage {
-            usage.meta = MaybeUndefined::Undefined;
-            if let MaybeUndefined::Value(cost) = &mut usage.cost {
-                cost.meta = None;
-            }
-        }
-        self
-    }
-
     /// Signal a gap without sending the state that exceeded the frame budget.
     pub fn into_resync(mut self) -> Self {
         self.from = Some(self.revision);

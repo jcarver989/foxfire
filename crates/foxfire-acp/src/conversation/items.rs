@@ -1,5 +1,5 @@
 use crate::artifact::ArtifactSet;
-use crate::content::{block_text, display_block, display_content_blocks, map_content_blocks_to_text};
+use crate::content::{display_content_blocks, map_content_blocks_to_text};
 use agent_client_protocol::v2::schema as acp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -85,32 +85,6 @@ impl ConversationItem {
         Some(acp::ContentChunk::new(last.text.get(start..)?.into(), self.message_id.clone()?))
     }
 
-    pub(super) fn redact(&mut self) {
-        match &mut self.content {
-            ConversationContent::Tool(tool) => tool.redact(),
-            ConversationContent::User(blocks)
-            | ConversationContent::Assistant(blocks)
-            | ConversationContent::Thought(blocks) => {
-                for block in blocks {
-                    match block {
-                        acp::ContentBlock::Text(text) => {
-                            text.meta = None;
-                            if let Some(annotations) = &mut text.annotations {
-                                annotations.meta = None;
-                            }
-                        }
-                        acp::ContentBlock::Resource(_) => *block = display_block(block),
-                        acp::ContentBlock::ResourceLink(link) if link.uri.starts_with("file:") => {
-                            *block = format!("[Resource: {}]", link.name).into();
-                        }
-                        _ => *block = block_text(block).into_owned().into(),
-                    }
-                }
-            }
-            ConversationContent::Notice(_) | ConversationContent::Artifact(_) => {}
-        }
-    }
-
     /// The bytes this item takes as JSON.
     pub fn encoded_len(&self) -> usize {
         encoded_len(self)
@@ -153,10 +127,7 @@ impl ConversationItem {
             return;
         }
         match &mut self.content {
-            ConversationContent::Tool(tool) => {
-                tool.sub_agents.clear();
-                tool.redact();
-            }
+            ConversationContent::Tool(tool) => tool.omit_body(),
             ConversationContent::User(blocks)
             | ConversationContent::Assistant(blocks)
             | ConversationContent::Thought(blocks) => *blocks = vec![SHORTENED.into()],

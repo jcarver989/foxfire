@@ -2,8 +2,8 @@ use agent_client_protocol::{schema::IndexMap, schema::MaybeUndefined, v2::schema
 use foxfire_acp::aether::ContextClearedParams;
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{
-    Activity, Conversation, ConversationContent, ConversationItem, ItemState, Notice, NoticeLevel, SubAgent, ToolCall,
-    ToolStatus, TurnFinished,
+    Activity, Conversation, ConversationContent, ConversationItem, ConversationPatch, ItemState, Notice, NoticeLevel,
+    SubAgent, ToolCall, ToolStatus, TurnFinished, encoded_len,
 };
 use foxfire_acp::testing::{
     self, announced, artifact_submitted, idle_notification, idle_state, message_chunk, on_session, plan_notification,
@@ -46,7 +46,7 @@ fn a_streamed_patch_only_applies_to_its_exact_base() -> serde_json::Result<()> {
 }
 
 #[test]
-fn shared_history_and_edits_hide_tool_payloads_and_attachments_recursively() -> serde_json::Result<()> {
+fn bounded_history_and_edits_preserve_nested_payloads_and_metadata() -> serde_json::Result<()> {
     let mut source = with_sub_agent(spawn().title("Explore").raw_input(json!("secret input")));
     let private =
         acp::ToolCallUpdate::new("read").title("Read").kind(acp::ToolKind::Read).raw_output(json!("secret output"));
@@ -62,22 +62,21 @@ fn shared_history_and_edits_hide_tool_payloads_and_attachments_recursively() -> 
     )));
     let cost = acp::Cost::new(0.5, "USD").meta(meta());
     source.apply_event(&update(acp::SessionUpdate::UsageUpdate(acp::UsageUpdate::new().cost(cost))));
-    let patch = source.patch_since(None).for_sharing();
-    assert!(!serde_json::to_string(&patch)?.contains("secret"));
+    let roundtrip = |patch: ConversationPatch| {
+        let budget = encoded_len(&patch);
+        from_slice::<ConversationPatch>(&to_vec(&patch.shorten(budget, budget))?)
+    };
     let mut replica = conversation();
-    assert!(replica.apply_patch(patch));
-    assert_eq!(tool(&replica, 0).raw_input(), "");
-    assert_eq!(first_tool_call(sub_agent(&replica)).kind(), &acp::ToolKind::Read);
-    assert_eq!(first_tool_call(sub_agent(&replica)).raw_output(), None);
-    assert_eq!(text(&replica, 1), "visible\n[Resource: file:///a]");
+    assert!(replica.apply_patch(roundtrip(source.patch_since(None))?));
+    assert_eq!(replica.items()[1], source.items()[1]);
+    assert!(tool(&replica, 0).raw_input().contains("secret input"));
+    assert_eq!(first_tool_call(sub_agent(&replica)).raw_output(), Some(&json!("secret output")));
+    assert_eq!(replica.context_usage(), source.context_usage());
     let previous = (source.id(), source.revision());
     source.apply_event(&sub_agent_tool_update("child", private.title("Updated")));
-    let patch = source.patch_since(Some(previous)).for_sharing();
-    assert!(!serde_json::to_string(&patch)?.contains("secret"));
-    assert!(replica.apply_patch(from_slice(&to_vec(&patch)?)?));
+    assert!(replica.apply_patch(roundtrip(source.patch_since(Some(previous)))?));
     assert_eq!(first_tool_call(sub_agent(&replica)).title(), "Updated");
-    assert_eq!(first_tool_call(sub_agent(&replica)).raw_output(), None);
-    assert!(first_tool_call(sub_agent(&source)).raw_output().is_some());
+    assert_eq!(first_tool_call(sub_agent(&replica)).raw_output(), Some(&json!("secret output")));
     Ok(())
 }
 

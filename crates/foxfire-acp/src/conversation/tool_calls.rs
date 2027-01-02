@@ -43,23 +43,13 @@ impl ToolCall {
         }
     }
 
-    pub(super) fn redact(&mut self) {
+    pub(super) fn omit_body(&mut self) {
         let mut visible = acp::ToolCallUpdate::new(self.protocol.tool_call_id.clone());
         visible.title = self.protocol.title.clone();
         visible.kind = self.protocol.kind.clone();
         visible.status = self.protocol.status.clone();
         *self.protocol = visible;
-        for child in &mut self.sub_agents {
-            let mut announcement = acp::SubagentUpdate::new(child.session_id().clone());
-            announcement.title = child.announcement.title.clone();
-            child.announcement = announcement;
-            child.conversation.unclaimed.clear();
-            child.conversation.plan = None;
-            child.conversation.context_usage = None;
-            for item in &mut child.conversation.items {
-                item.redact();
-            }
-        }
+        self.sub_agents.clear();
     }
 
     pub fn id(&self) -> &str {
