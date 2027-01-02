@@ -1,5 +1,5 @@
 use super::{
-    AgentFixture, AgentFixtureBuilder, AttachedSession, Fixture, TestError, TestResult,
+    AgentFixture, AttachedSession, Fixture, TestError, TestResult,
     agent_test::{permission, suggestions, wait},
     wait_for_review,
 };
@@ -204,7 +204,7 @@ async fn shared_history_reattaches_without_replaying_a_prompt() -> TestResult {
 
 #[tokio::test]
 async fn every_client_sees_the_same_commands_suggestions_and_queue() -> TestResult {
-    let mut fixture = AgentFixtureBuilder::default().full().build().await?;
+    let mut fixture = AgentFixture::open().await?;
     fixture.start("work").await?;
     let command = AvailableCommand::Command(Command::new("compact", "Shrink the context"));
     let commands = AvailableCommandsUpdate::new(vec![command]);

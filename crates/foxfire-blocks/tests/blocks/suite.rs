@@ -26,7 +26,7 @@ use agent_client_protocol::v2::schema::{
 };
 use foxfire_acp::testing::{FakeAgent, FakeAgentRequests, model_select};
 use foxfire_artifacts::ArtifactHost;
-use foxfire_blocks::agent::{Agent, AgentError, AgentExt, AgentHost, TranscriptDetail, TranscriptSyncError};
+use foxfire_blocks::agent::{Agent, AgentError, AgentExt, AgentHost, TranscriptSyncError};
 use foxfire_blocks::diff::{Diff, DiffConfig, DiffError, DiffView, DocumentRevision, Side};
 use foxfire_blocks::file_tree::{FileTree, TreeConfig, TreeError};
 use foxfire_blocks::files::{InvalidPath, RepoPath};
@@ -237,31 +237,19 @@ pub(super) struct AgentFixture {
 /// An agent with two saved sessions, only one of them in its workspace.
 pub(super) struct AgentFixtureBuilder {
     access: WorkspaceAccess,
-    detail: TranscriptDetail,
     latest: bool,
     agent: fn(FakeAgent, &Path) -> FakeAgent,
 }
 
 impl Default for AgentFixtureBuilder {
     fn default() -> Self {
-        Self {
-            access: WorkspaceAccess::Local,
-            detail: TranscriptDetail::Redacted,
-            latest: false,
-            agent: |agent, _| agent,
-        }
+        Self { access: WorkspaceAccess::Local, latest: false, agent: |agent, _| agent }
     }
 }
 
 impl AgentFixtureBuilder {
     fn access(mut self, access: WorkspaceAccess) -> Self {
         self.access = access;
-        self
-    }
-
-    /// Show clients the whole conversation.
-    fn full(mut self) -> Self {
-        self.detail = TranscriptDetail::Full;
         self
     }
 
@@ -278,7 +266,7 @@ impl AgentFixtureBuilder {
     }
 
     async fn build(self) -> TestResult<AgentFixture> {
-        let Self { access, detail, latest, agent: customize } = self;
+        let Self { access, latest, agent: customize } = self;
         let repo = TestWorkspace::new();
         let root = repo.root().to_owned();
         let (send, mut receive) = mpsc::channel(1);
@@ -314,8 +302,7 @@ impl AgentFixtureBuilder {
                 Ok(session)
             }
         };
-        let host = AgentHost::register_with(foxfire_blocks::workspace::builder(repo.root()).await?, detail, factory)
-            .build()?;
+        let host = AgentHost::register_with(foxfire_blocks::workspace::builder(repo.root()).await?, factory).build()?;
         AgentHost::ensure(&host).await?;
         let requests = receive.recv().await.ok_or(TestError::Ended)?;
         let client = crate::client(&host).await?;

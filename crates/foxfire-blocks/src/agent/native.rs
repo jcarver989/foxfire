@@ -1,7 +1,7 @@
 use super::{
     Activity, Agent, AgentConfig, AgentError, AgentState, Answer, Attachment, Delivery, HistoryPage, LastTurn,
-    PageCursor, PendingRequest, PromptSource, SavedSession, SettingValue, TranscriptDetail, TurnOutcome,
-    launch::launch, transcript::History,
+    PageCursor, PendingRequest, PromptSource, SavedSession, SettingValue, TurnOutcome, launch::launch,
+    transcript::History,
 };
 use crate::artifact::{Publication, Sources};
 use crate::session::{Extension, Publisher};
@@ -12,7 +12,6 @@ use agent_client_protocol::v2::schema::{
 use foxfire_acp::artifact::comment::ResolveCommentParams;
 use foxfire_acp::client::AcpEvent;
 use foxfire_acp::conversation::{ConversationContent, encoded_len};
-use foxfire_acp::prompt::ComposerControls;
 use foxfire_core::command::{CommandResult, Reply};
 use foxfire_core::composer::submission::Submission;
 use foxfire_core::connection::Session;
@@ -27,41 +26,10 @@ use foxfire_runtime::{
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
-/// Host-only launch settings, kept out of the catalog and instance config.
-pub struct AgentHost {
-    root: PathBuf,
-    command: Vec<String>,
-    detail: TranscriptDetail,
-    activity: Option<ActivityObserver>,
-}
-
-type ActivityReport = dyn Fn(&AgentState, Option<&PromptSource>, Option<&LastTurn>) + Send + Sync;
-
-#[derive(Clone)]
-struct ActivityObserver {
-    keys: Vec<String>,
-    report: Arc<ActivityReport>,
-    prompt: Option<PromptSource>,
-    last_turn: Option<LastTurn>,
-}
-
-impl ActivityObserver {
-    fn capture(&mut self, message_id: String, meta: Option<&Meta>) {
-        let meta = meta.and_then(|meta| {
-            let selected: Meta =
-                self.keys.iter().filter_map(|key| Some((key.clone(), meta.get(key)?.clone()))).collect();
-            (!selected.is_empty()).then_some(selected)
-        });
-        self.prompt = Some(PromptSource { message_id, meta });
-    }
-
-    fn publish(&self, state: &AgentState) {
-        (self.report)(state, self.prompt.as_ref(), self.last_turn.as_ref());
-    }
-}
+/// Registration and lifecycle of the shared agent block.
+pub struct AgentHost;
 
 enum PromptContent {
     Draft(String, Vec<Attachment>),
@@ -73,52 +41,13 @@ const MAX_RECEIPTS: usize = 256;
 const MAX_META_BYTES: usize = 64 * 1024;
 
 impl AgentHost {
-    /// The command includes the executable as its first element.
-    pub fn new(root: PathBuf, command: Vec<String>) -> Self {
-        Self { root, command, detail: TranscriptDetail::default(), activity: None }
-    }
-
-    /// Choose what clients see of the conversation. Redacted unless set.
-    pub fn transcripts(mut self, detail: TranscriptDetail) -> Self {
-        self.detail = detail;
-        self
-    }
-
-    /// Observe activity locally, with the current prompt and last turn holding only the requested metadata keys.
-    /// The callback runs on the agent actor and must not block. It does not change client visibility.
-    pub fn observe_activity(
-        mut self,
-        keys: Vec<String>,
-        report: impl Fn(&AgentState, Option<&PromptSource>, Option<&LastTurn>) + Send + Sync + 'static,
-    ) -> Self {
-        self.activity = Some(ActivityObserver { keys, report: Arc::new(report), prompt: None, last_turn: None });
-        self
-    }
-
-    /// Install the process factory before building the runtime.
-    pub fn register(self, builder: RuntimeBuilder) -> RuntimeBuilder {
-        let Self { root, command, detail, activity } = self;
-        Self::register_factory(builder, detail, activity, move || launch(root.clone(), command.clone()))
+    /// Register an agent process. The command starts with its executable and stays host-only.
+    pub fn register(builder: RuntimeBuilder, root: PathBuf, command: Vec<String>) -> RuntimeBuilder {
+        Self::register_with(builder, move || launch(root.clone(), command.clone()))
     }
 
     /// Install an embedded session factory with the same resource access as a process host.
-    pub fn register_with<T>(
-        builder: RuntimeBuilder,
-        detail: TranscriptDetail,
-        open: impl Fn() -> T + Send + Sync + 'static,
-    ) -> RuntimeBuilder
-    where
-        T: Future<Output = Result<Session, RuntimeError>> + Send + 'static,
-    {
-        Self::register_factory(builder, detail, None, open)
-    }
-
-    fn register_factory<T>(
-        builder: RuntimeBuilder,
-        detail: TranscriptDetail,
-        activity: Option<ActivityObserver>,
-        open: impl Fn() -> T + Send + Sync + 'static,
-    ) -> RuntimeBuilder
+    pub fn register_with<T>(builder: RuntimeBuilder, open: impl Fn() -> T + Send + Sync + 'static) -> RuntimeBuilder
     where
         T: Future<Output = Result<Session, RuntimeError>> + Send + 'static,
     {
@@ -126,12 +55,7 @@ impl AgentHost {
         sources.register(builder).register(Agent::bind(Factory::new(move |_: AgentConfig| {
             let session = open();
             let sources = sources.clone();
-            let activity = activity.clone();
-            async move {
-                let mut actor = AgentActor::start(session.await?, sources, Some(detail)).0;
-                actor.observer = activity;
-                Ok(actor)
-            }
+            async move { Ok(AgentActor::start(session.await?, sources, None).0) }
         })))
     }
 
@@ -153,8 +77,7 @@ impl AgentHost {
         let open = Self::ensure(&runtime);
         let supply = async {
             let request = requests.recv().await.ok_or(RuntimeError::Closed)?;
-            let (mut actor, config, effects) = AgentActor::start(session, sources, None);
-            actor.view = Some(view);
+            let (mut actor, config, effects) = AgentActor::start(session, sources, Some(view));
             for effect in effects {
                 actor.show(effect);
             }
@@ -177,7 +100,6 @@ struct AgentActor {
     history: History,
     publication: Publication,
     view: Option<Publisher>,
-    observer: Option<ActivityObserver>,
     /// Prompts the agent answered, and whether it took them.
     receipts: VecDeque<(IdempotencyKey, bool)>,
 }
@@ -185,11 +107,11 @@ struct AgentActor {
 impl Instance for AgentActor {
     type Contract = Agent;
     fn initial_state(&self) -> AgentState {
-        let state = AgentState {
+        AgentState {
             name: self.session.core.session().agent_name().into(),
             session_id: self.session.core.session_id().to_string(),
             activity: self.activity(),
-            controls: self.controls(),
+            controls: self.session.core.controls().as_ref().clone(),
             prompt: None,
             last_turn: None,
             completed_turns: 0,
@@ -199,11 +121,7 @@ impl Instance for AgentActor {
             listing_sessions: false,
             list_revision: 0,
             sessions: Vec::new(),
-        };
-        if let Some(observer) = &self.observer {
-            observer.publish(&state);
         }
-        state
     }
 
     async fn shutdown(self) {
@@ -236,11 +154,7 @@ impl Instance for AgentActor {
 
 impl AgentActor {
     /// Take in the history a resumed session replays, so that none of it is mistaken for news.
-    fn start(
-        session: Session,
-        sources: Sources,
-        detail: Option<TranscriptDetail>,
-    ) -> (Self, SessionCoreConfig, Vec<Effect>) {
+    fn start(session: Session, sources: Sources, view: Option<Publisher>) -> (Self, SessionCoreConfig, Vec<Effect>) {
         let handle = session.client().handle.clone();
         let (config, runtime) = session.into_core();
         let mut session = LiveSession { core: AgentSession::new(config.clone()), runtime };
@@ -251,8 +165,8 @@ impl AgentActor {
         let conversation = session.core.conversation();
         let mut publication = sources.publish(conversation.id(), handle);
         publication.update(conversation);
-        let history = History::new(conversation, detail);
-        (Self { session, history, publication, view: None, observer: None, receipts: VecDeque::new() }, config, effects)
+        let history = History::new(conversation, view.is_none());
+        (Self { session, history, publication, view, receipts: VecDeque::new() }, config, effects)
     }
 
     /// Pass an effect to the embedded view, unless the shared state already tells it.
@@ -292,16 +206,6 @@ impl AgentActor {
                 question: question.clone(),
             })
             .collect()
-    }
-
-    fn controls(&self) -> ComposerControls {
-        let mut controls = self.session.core.controls().as_ref().clone();
-        if !self.history.shows_metadata() {
-            for prompt in &mut controls.queued {
-                prompt.meta = None;
-            }
-        }
-        controls
     }
 
     fn activity(&self) -> Activity {
@@ -346,17 +250,10 @@ impl AgentActor {
     }
 
     fn publish(&mut self, cx: &mut Context<Self>, metadata: bool) {
-        let mut report = metadata;
         for effect in self.session.dispatch() {
             match &effect {
                 Effect::TurnFinished => cx.state_mut().completed_turns += 1,
-                Effect::TurnEnded(outcome) => {
-                    report = true;
-                    let turn = Self::record_turn(*outcome, cx.state_mut());
-                    if let Some(observer) = &mut self.observer {
-                        observer.last_turn = Some(LastTurn { prompt: observer.prompt.clone(), ..turn });
-                    }
-                }
+                Effect::TurnEnded(outcome) => Self::record_turn(*outcome, cx.state_mut()),
                 Effect::PromptSettled { idempotency_key, accepted } => {
                     self.receipts.push_back((idempotency_key.clone(), *accepted));
                     if self.receipts.len() > MAX_RECEIPTS {
@@ -387,16 +284,12 @@ impl AgentActor {
         if let Some(patch) = self.history.update(conversation) {
             let switched = patch.id() != cx.state().transcript;
             if switched {
-                report = true;
                 let state = cx.state_mut();
                 state.sessions.clear();
                 state.transcript = patch.id();
                 state.prompt = None;
-                if let Some(observer) = &mut self.observer {
-                    observer.prompt = None;
-                }
             }
-            // Read the original edit before redaction or a frame-size resync discards it.
+            // Read the original edit before a frame-size resync discards it.
             if !matches!(self.session.core.foreground(), ForegroundOperation::ResumingSession { .. })
                 && let Some(item) =
                     patch.items.iter().rev().find(|item| matches!(item.content(), ConversationContent::User(_)))
@@ -405,15 +298,8 @@ impl AgentActor {
                 && (conversation.items().last().is_some_and(|last| last.id() == item.id())
                     || cx.state().prompt.as_ref().is_some_and(|prompt| prompt.message_id == id.0.as_ref()))
             {
-                report = true;
                 let meta = blocks.iter().find_map(block_meta);
-                if let Some(observer) = &mut self.observer {
-                    observer.capture(id.to_string(), meta);
-                }
-                cx.state_mut().prompt = Some(PromptSource {
-                    message_id: id.to_string(),
-                    meta: meta.filter(|_| self.history.shows_metadata()).cloned(),
-                });
+                cx.state_mut().prompt = Some(PromptSource { message_id: id.to_string(), meta: meta.cloned() });
             }
             if switched || patch.items.iter().any(|item| matches!(item.content(), ConversationContent::Artifact(_))) {
                 self.publication.update(conversation);
@@ -422,7 +308,6 @@ impl AgentActor {
         }
         let core = &self.session.core;
         if !core.questions().map(|(id, _, _)| id.0).eq(cx.state().pending.iter().map(|q| q.id)) {
-            report = true;
             cx.state_mut().pending = self.pending();
         }
         let (session_id, activity) = (&*core.session_id().0, self.activity());
@@ -432,10 +317,6 @@ impl AgentActor {
             let state = cx.state_mut();
             state.session_id = session_id.to_string();
             state.activity = activity;
-            report = true;
-        }
-        if report && let Some(observer) = &self.observer {
-            observer.publish(cx.state());
         }
     }
 
@@ -446,13 +327,13 @@ impl AgentActor {
             || controls.suggestions != shown.suggestions
             || !controls.queued.iter().map(|p| &p.idempotency_key).eq(shown.queued.iter().map(|p| &p.idempotency_key))
         {
-            cx.state_mut().controls = self.controls();
+            cx.state_mut().controls = controls.as_ref().clone();
         }
     }
 
-    fn record_turn(outcome: TurnOutcome, state: &mut AgentState) -> LastTurn {
+    fn record_turn(outcome: TurnOutcome, state: &mut AgentState) {
         let number = state.last_turn.as_ref().map_or(1, |turn| turn.number + 1);
-        state.last_turn.insert(LastTurn { number, outcome, prompt: state.prompt.clone() }).clone()
+        state.last_turn = Some(LastTurn { number, outcome, prompt: state.prompt.clone() });
     }
 
     /// What became of a submission this instance has already seen.

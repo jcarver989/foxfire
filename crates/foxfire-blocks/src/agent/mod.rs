@@ -118,7 +118,7 @@ impl Deref for AgentState {
 #[serde(rename_all = "camelCase")]
 pub struct PromptSource {
     pub message_id: String,
-    /// What the prompt was submitted with, such as its author. Absent when the host redacts transcripts.
+    /// What the prompt was submitted with, such as its author.
     pub meta: Option<Map<String, Value>>,
 }
 

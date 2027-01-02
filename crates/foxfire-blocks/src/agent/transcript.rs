@@ -14,8 +14,6 @@ pub use client::*;
 mod native;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub(super) use native::History;
-#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
-pub use native::TranscriptDetail;
 
 /// Opaque continuation; pass back unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -321,15 +321,16 @@ async fn links_and_files_that_cannot_be_embedded_reach_the_agent_to_open() -> Te
     );
     let mut view = TranscriptSync::attach(&agent).await?;
     wait_for_items(&mut view, 1).await?;
-    let shown = view.conversation().items()[0].text().ok_or(TestError::Ended)?;
-    assert!(shown.contains("[Resource: photo.png]") && shown.contains("[Resource: cb://files/1]"), "{shown}");
-    assert!(!shown.contains("file:"), "a redacted transcript names no host paths");
+    let ConversationContent::User(blocks) = view.conversation().items()[0].content() else {
+        return Err(TestError::Ended);
+    };
+    assert_eq!(blocks, &request.prompt);
     fixture.shutdown().await
 }
 
 #[tokio::test]
 async fn every_turn_reports_its_outcome_and_the_prompt_it_answered() -> TestResult {
-    let mut fixture = AgentFixtureBuilder::default().full().build().await?;
+    let mut fixture = AgentFixture::open().await?;
     let agent = fixture.attach().await?;
     let mut state = agent.watch().await?;
     let outcomes = [

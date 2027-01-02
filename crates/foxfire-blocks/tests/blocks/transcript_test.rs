@@ -1,4 +1,4 @@
-use super::{AgentFixture, AgentFixtureBuilder, TestError, TestResult, agent_test::wait_for_items};
+use super::{AgentFixture, TestError, TestResult, agent_test::wait_for_items};
 use agent_client_protocol::v2::schema::{
     ContentBlock, PlanEntry, PlanEntryPriority, PlanEntryStatus, SessionUpdate, ToolCallUpdate, ToolKind,
 };
@@ -10,49 +10,32 @@ use futures::TryStreamExt;
 use serde_json::{Value, json};
 
 #[tokio::test]
-async fn a_paged_snapshot_and_live_edits_share_the_same_filtered_items() -> TestResult {
+async fn paged_history_matches_live_edits_including_tool_details_authors_and_links() -> TestResult {
     let mut fixture = AgentFixture::open().await?;
-    let agent = fixture.start("work").await?;
-    let mut live = TranscriptSync::attach(&agent).await?;
-    for index in 0..100 {
-        fixture.requests.turns.update(thought_chunk(&index.to_string(), "thinking"));
-    }
-    fixture.requests.turns.update(read_tool("read", "private"));
-    wait_for_items(&mut live, 102).await?;
-    let snapshot = TranscriptSync::attach(&agent).await?;
-    assert_eq!(snapshot.history_reads(), 2);
-    assert_eq!(snapshot.conversation().items(), live.conversation().items());
-    let ConversationContent::Tool(tool) = live.conversation().items()[101].content() else {
-        return Err(TestError::Ended);
-    };
-    assert_eq!(tool.id(), "read");
-    assert_eq!(tool.kind(), &ToolKind::Read);
-    assert_eq!(tool.raw_input(), "");
-    assert_eq!(tool.raw_output(), None);
-    fixture.shutdown().await
-}
-
-#[tokio::test]
-async fn a_full_transcript_keeps_tool_details_authors_and_links() -> TestResult {
-    let mut fixture = AgentFixtureBuilder::default().full().build().await?;
     let agent = fixture.attach().await?;
     let mut live = TranscriptSync::attach(&agent).await?;
     let meta = json!({"author":"ada"}).as_object().cloned();
     let link = Attachment::Link { name: "bug".into(), uri: "cb://files/1".into(), mime_type: None, size: None };
     agent.submit("work".into(), vec![link], meta.clone(), None).await?;
     fixture.prompt().await?;
-    fixture.requests.turns.update(read_tool("read", "contents"));
-    wait_for_items(&mut live, 2).await?;
-    let restored = TranscriptSync::attach(&agent).await?;
-    for view in [&live, &restored] {
-        let [prompt, tool] = view.conversation().items() else { return Err(TestError::Ended) };
-        let ConversationContent::User(blocks) = prompt.content() else { return Err(TestError::Ended) };
-        assert!(matches!(&blocks[..], [ContentBlock::Text(text), ContentBlock::ResourceLink(link)]
-            if text.meta == meta && link.uri == "cb://files/1"));
-        let ConversationContent::Tool(tool) = tool.content() else { return Err(TestError::Ended) };
-        assert_eq!(tool.raw_output(), Some(&json!("contents")));
-        assert!(tool.raw_input().contains("private"));
+    for index in 0..100 {
+        fixture.requests.turns.update(thought_chunk(&index.to_string(), "thinking"));
     }
+    fixture.requests.turns.update(read_tool("read", "contents"));
+    wait_for_items(&mut live, 102).await?;
+    let restored = TranscriptSync::attach(&agent).await?;
+    assert_eq!(restored.history_reads(), 2);
+    let items = live.conversation().items();
+    assert_eq!(restored.conversation().items(), items);
+    let [prompt, .., tool] = items else { return Err(TestError::Ended) };
+    let ConversationContent::User(blocks) = prompt.content() else { return Err(TestError::Ended) };
+    assert!(matches!(&blocks[..], [ContentBlock::Text(text), ContentBlock::ResourceLink(link)]
+        if text.meta == meta && link.uri == "cb://files/1"));
+    let ConversationContent::Tool(tool) = tool.content() else { return Err(TestError::Ended) };
+    assert_eq!(tool.id(), "read");
+    assert_eq!(tool.kind(), &ToolKind::Read);
+    assert!(tool.raw_input().contains("private"));
+    assert_eq!(tool.raw_output(), Some(&json!("contents")));
     fixture.shutdown().await
 }
 
@@ -113,7 +96,7 @@ async fn an_indivisible_id_causes_a_bounded_gap_then_a_history_error() -> TestRe
 
 #[tokio::test]
 async fn a_history_larger_than_a_frame_loads_in_pages() -> TestResult {
-    let mut fixture = AgentFixtureBuilder::default().full().build().await?;
+    let mut fixture = AgentFixture::open().await?;
     let agent = fixture.start("work").await?;
     let mut live = TranscriptSync::attach(&agent).await?;
     let output = "x".repeat(MAX_FRAME_BYTES / 6);

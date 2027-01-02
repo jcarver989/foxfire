@@ -35,7 +35,7 @@ Desktop and the terminal client pass an authenticated `Session` to
 returned configuration and drain `BlockSession::try_next` before accepting input.
 Forward the view's dispatched intents to the driver and process `next` on the application
 loop. The agent owns the upstream session, responders and request execution;
-embedded and remote views consume the same agent state watch and revision-pinned transcript stream. The embedded runtime is private to its view and retains native tool details. Shared hosts redact these details and embedded files unless configured otherwise. Native-only integrations
+embedded and remote views consume the same agent state watch and revision-pinned transcript stream. The embedded runtime is private to its view and retains native tool details. Shared hosts retain them within transport limits. Native-only integrations
 (such as sign-in and external review endpoints) stay inside
 the embedded host rather than becoming remotely callable operations. Call `shutdown` when
 the conversation ends. No RPC connection or separate server is needed.
@@ -77,7 +77,7 @@ without inferring turn boundaries from replayed history.
 
 ## Hosting an agent
 
-Register `agent::AgentHost::new(absolute_root, command)` with `.register(builder)`
+Call `agent::AgentHost::register(builder, absolute_root, command)`
 before building a workspace runtime. `agent::AgentHost::ensure(&runtime).await?`
 returns the runtime-owned `agent/default` handle. Other clients attach by ID.
 The host resumes the workspace's most recently updated session, or starts the first one;
@@ -109,12 +109,10 @@ Manual readers concatenate the pages' `patch.items` in order before constructing
 the conversation. Pass the returned cursor unchanged; restart on `stale_cursor`
 if another reader displaces the pinned revision.
 
-By default, shared patches include plans, usage and nested tool status, but omit raw tool
-inputs, outputs, tool content and private ACP metadata. Embedded files and media
-are represented by display text. `AgentHost::transcripts(TranscriptDetail::Full)`
-includes everything the agent sent instead, for clients trusted with the whole session.
-Either way, items too large for a transport frame are visibly shortened. These restrictions apply to typed block calls
-as well as RPC. Conversation IDs identify generations within the runtime, not
+Only grant access to clients trusted with the whole session. Shared history and
+live edits include tool inputs and outputs, embedded files, media and ACP metadata.
+Transport limits still shorten oversized items for typed block calls and RPC.
+Conversation IDs identify generations within the runtime, not
 credentials for access to artifacts.
 
 ## Resources and reviews

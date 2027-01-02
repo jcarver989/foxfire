@@ -2,10 +2,7 @@ use super::NoPlatform;
 use agent_client_protocol::v2::schema::Implementation;
 use foxfire_acp::testing::FakeAgent;
 use foxfire_acp::websocket::Endpoint;
-use foxfire_blocks::{
-    agent::{AgentHost, TranscriptDetail},
-    workspace,
-};
+use foxfire_blocks::{agent::AgentHost, workspace};
 use foxfire_core::connection::Connection;
 use foxfire_core::testing::TestWorkspace;
 use foxfire_runtime::testing::websocket;
@@ -99,7 +96,7 @@ impl BrowserBuilder {
         let Self { input, size: (width, height), scale, agent, workspace, storage } = self;
         let (listener, url) = websocket::bind().await?;
         let root = workspace.root().to_owned();
-        let host = AgentHost::register_with(workspace::builder(&root).await?, TranscriptDetail::default(), move || {
+        let host = AgentHost::register_with(workspace::builder(&root).await?, move || {
             let root = root.clone();
             async move {
                 let connection = Connection::connect_to(Implementation::new("shell-test", "1"), agent().agent())
