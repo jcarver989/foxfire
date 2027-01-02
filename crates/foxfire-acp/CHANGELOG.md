@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.2.0...foxfire-acp-v0.3.0) - 2027-01-02
+
+### Other
+
+- *(acp)* [**breaking**] remove transcript redaction from conversation patches
+
 ## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-acp-v0.1.14...foxfire-acp-v0.2.0) - 2026-12-31
 
 ### Added

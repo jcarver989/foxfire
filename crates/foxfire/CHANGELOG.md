@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/jcarver989/foxfire/compare/foxfire-v0.2.0...foxfire-v0.3.0) - 2027-01-02
+
+### Added
+
+- *(relay)* [**breaking**] unify serving modes and simplify event flags
+
+### Other
+
+- *(relay)* explain the trusted-client model and launcher changes
+- *(relay)* [**breaking**] report filtered activity from the agent state watch
+
 ### Changed
 
 - [**breaking**] Pass `--runtime URL` explicitly to `attach`, `api` and `block`. The client no longer reads the endpoint from the environment.
