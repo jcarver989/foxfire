@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] Pass `--runtime URL` explicitly to `attach`, `api` and `block`. The client no longer reads the endpoint from the environment.
+
 ## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-v0.1.15...foxfire-v0.2.0) - 2026-12-31
 
 ### Added

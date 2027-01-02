@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- [**breaking**] All clients can read full transcripts, including tool data, embedded files and prompt metadata. Restrict access to trusted clients before upgrading. Remove `--transcripts` from launchers.
+- [**breaking**] Use `serve` without an agent instead of `--blocks-only`. Pass listener and workspace settings explicitly; `FOXFIRE_RELAY_*` variables are no longer read.
+- [**breaking**] Use `--events` instead of `--events -`. Prompt metadata still requires `--events-message-meta KEY`. Activity snapshots omit `sessionId`, `queued` and `completedTurns`; `lastTurn.number` counts all ended turns, including cancellations and failures.
+
 ## [0.2.0](https://github.com/jcarver989/foxfire/compare/foxfire-relay-v0.1.15...foxfire-relay-v0.2.0) - 2026-12-31
 
 ### Added

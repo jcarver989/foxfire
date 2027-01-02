@@ -18,29 +18,29 @@ To use the TUI with an existing workspace and agent, start `foxfire-relay serve 
 foxfire attach --runtime ws://127.0.0.1:7777/blocks/v1
 ```
 
-`foxfire attach` also accepts `FOXFIRE_RUNTIME` and uses the usual UI settings and `--log-dir`. It opens a fresh view of the shared session without starting a local agent. Plain `foxfire` still launches a local agent, even when `FOXFIRE_RUNTIME` is set.
+`foxfire attach` uses the usual UI settings and `--log-dir`. It opens a fresh view of the shared session without starting a local agent. Only admit trusted clients to the relay: all can read the full transcript, including tool inputs and outputs, embedded files and prompt metadata, and respond to permission requests. Plain `foxfire` still launches a local agent.
 
 ## Remote blocks
 
-`foxfire api` and `foxfire block` connect to an existing runtime. Each invocation opens a nonresumable session, so use runtime-lifetime blocks to share state across commands. Start a workspace relay in another terminal with `foxfire-relay --blocks-only --cwd .`, then run:
+`foxfire api` and `foxfire block` connect to an existing runtime. Each invocation opens a nonresumable session, so use runtime-lifetime blocks to share state across commands. Start a workspace relay in another terminal with `foxfire-relay serve --cwd .`. Omitting the agent command serves only workspace blocks. Then run:
 
 ```bash
-export FOXFIRE_RUNTIME=ws://127.0.0.1:7777/blocks/v1
-foxfire api list --json
-foxfire api describe foxfire.file_tree.select --json
-foxfire block ensure workspace foxfire.workspace '{}' --json
-foxfire block list --json
-tree=$(foxfire block create foxfire.file_tree '{}' --json | jq -r .id)
-foxfire block call "$tree" select '{"path":"src/main.rs"}'
-foxfire block state "$tree"
-foxfire block watch "$tree" --event foxfire.files.file_selected --json
+url=ws://127.0.0.1:7777/blocks/v1
+foxfire --runtime "$url" api list --json
+foxfire --runtime "$url" api describe foxfire.file_tree.select --json
+foxfire --runtime "$url" block ensure workspace foxfire.workspace '{}' --json
+foxfire --runtime "$url" block list --json
+tree=$(foxfire --runtime "$url" block create foxfire.file_tree '{}' --json | jq -r .id)
+foxfire --runtime "$url" block call "$tree" select '{"path":"src/main.rs"}'
+foxfire --runtime "$url" block state "$tree"
+foxfire --runtime "$url" block watch "$tree" --event foxfire.files.file_selected --json
 # After stopping the watch:
-foxfire block close "$tree"
+foxfire --runtime "$url" block close "$tree"
 ```
 
-`--runtime URL` overrides `FOXFIRE_RUNTIME`. Neither setting changes the default TUI invocation. Connect over a trusted network or through an authenticated proxy; the relay does not authenticate clients.
+Connect over a trusted network or through an authenticated proxy; the relay does not authenticate clients.
 
-`api list` returns the authorized catalog. `api describe` accepts a block type, a fully qualified method, or an event name. Calls use the short method name and are validated by the host. Pass `-` instead of JSON to read configuration or arguments from stdin, for example `foxfire block call "$tree" list - < args.json`.
+`api list` returns the authorized catalog. `api describe` accepts a block type, a fully qualified method, or an event name. Calls use the short method name and are validated by the host. Pass `-` instead of JSON to read configuration or arguments from stdin, for example `foxfire --runtime "$url" block call "$tree" list - < args.json`.
 
 `create` and `ensure` look up only the requested block type and use its advertised version and runtime ownership, so other processes can use the returned ID. `ensure` reuses the instance for a key. Results go to stdout as JSON (`--json` makes them compact); failures go to stderr and return a nonzero status.
 
