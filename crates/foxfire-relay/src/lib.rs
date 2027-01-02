@@ -3,6 +3,6 @@ mod cli;
 mod events;
 mod validate;
 
-pub use blocks::{BlocksError, BlocksRelay};
-pub use cli::{Cli, Command, EventOutput, Options, Transcripts};
+pub use blocks::{BlocksError, stdio};
+pub use cli::{Cli, Serve};
 pub use validate::validate;

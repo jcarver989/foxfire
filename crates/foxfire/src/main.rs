@@ -19,7 +19,8 @@ use tokio::runtime::Runtime;
 struct App {
     #[command(flatten)]
     tui: Cli,
-    #[arg(long, global = true, env = "FOXFIRE_RUNTIME", value_name = "URL")]
+    /// WebSocket endpoint required by attach, api and block.
+    #[arg(long, global = true, value_name = "URL")]
     runtime: Option<String>,
     /// Print compact JSON instead of indented JSON.
     #[arg(long, global = true)]

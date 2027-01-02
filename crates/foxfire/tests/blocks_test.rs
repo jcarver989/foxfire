@@ -53,7 +53,6 @@ async fn attach_opens_a_remote_workspace_view() -> Result<(), TestError> {
     let server = RpcServer::new(&runtime, Duration::ZERO);
     let (listener, url) = websocket::bind().await?;
     let mut child = Command::new(env!("CARGO_BIN_EXE_foxfire"))
-        .env("FOXFIRE_RUNTIME", "not-a-url")
         .args(["--agent", "missing-agent", "attach", "--runtime", &url])
         .kill_on_drop(true)
         .spawn()?;
@@ -213,7 +212,7 @@ async fn wait_for(lines: &mut Lines<BufReader<ChildStdout>>, activity: Activity)
 
 fn cli_command(url: &str, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_foxfire"));
-    command.env("FOXFIRE_RUNTIME", url).args(args).arg("--json");
+    command.args(["--runtime", url]).args(args).arg("--json");
     command
 }
 

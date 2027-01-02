@@ -72,7 +72,7 @@ pub(super) struct Creation {
 
 #[derive(Debug, Error)]
 pub(super) enum Error {
-    #[error("set --runtime URL or FOXFIRE_RUNTIME")]
+    #[error("pass --runtime URL")]
     MissingRuntime,
     #[error("unknown or unauthorized API name: {0}")]
     UnknownName(String),

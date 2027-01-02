@@ -6,23 +6,21 @@ fn help_preserves_tui_options_and_separate_language_server_parser() -> io::Resul
     let output = foxfire().arg("--help").output()?;
     assert!(output.status.success());
     let help = String::from_utf8_lossy(&output.stdout);
-    for option in ["--agent", "aether acp", "--log-dir", "--runtime", "FOXFIRE_RUNTIME", "api", "block", "attach"] {
+    for option in ["--agent", "aether acp", "--log-dir", "--runtime", "api", "block", "attach"] {
         assert!(help.contains(option), "missing {option}: {help}");
     }
     let output = foxfire().args(["lspd", "--help"]).output()?;
     assert!(output.status.success());
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("FOXFIRE_RUNTIME"));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("--runtime"));
     Ok(())
 }
 
 #[test]
-fn runtime_commands_require_an_endpoint_and_prefer_flags_over_environment() -> io::Result<()> {
+fn runtime_commands_require_an_explicit_endpoint() -> io::Result<()> {
     let commands: [&[&str]; 3] = [&["api", "list"], &["block", "list"], &["--agent", "missing-agent", "attach"]];
     for args in commands {
-        assert_failure(&foxfire().args(args).output()?, "--runtime URL or FOXFIRE_RUNTIME");
-        let output = foxfire().env("FOXFIRE_RUNTIME", "not-a-url").args(args).output()?;
-        assert_failure(&output, "invalid runtime WebSocket URL");
-        let output = foxfire().env("FOXFIRE_RUNTIME", "").args(args).args(["--runtime", "not-a-url"]).output()?;
+        assert_failure(&foxfire().args(args).output()?, "pass --runtime URL");
+        let output = foxfire().args(args).args(["--runtime", "not-a-url"]).output()?;
         assert_failure(&output, "invalid runtime WebSocket URL");
     }
     Ok(())
@@ -33,7 +31,7 @@ fn json_arguments_and_stdin_are_parsed_before_connecting() -> io::Result<()> {
     let output = foxfire().args(["block", "create", "example.tree", "{"]).output()?;
     assert_failure(&output, "invalid value");
     let id = "00000000000000000000000000000001:00000000000000000000000000000002";
-    for (input, expected) in [("{\n  \"path\": \"src\"\n}", "FOXFIRE_RUNTIME"), ("{} {}", "trailing characters")] {
+    for (input, expected) in [("{\n  \"path\": \"src\"\n}", "pass --runtime URL"), ("{} {}", "trailing characters")] {
         let mut child = foxfire()
             .args(["block", "call", id, "select", "-", "--json"])
             .stdin(Stdio::piped())
@@ -47,9 +45,7 @@ fn json_arguments_and_stdin_are_parsed_before_connecting() -> io::Result<()> {
 }
 
 fn foxfire() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_foxfire"));
-    command.env_remove("FOXFIRE_RUNTIME");
-    command
+    Command::new(env!("CARGO_BIN_EXE_foxfire"))
 }
 
 fn assert_failure(output: &Output, expected: &str) {
