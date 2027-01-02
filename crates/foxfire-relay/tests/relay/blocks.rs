@@ -1,7 +1,7 @@
 use super::support::TestError;
 use foxfire_blocks::diff::{Diff, DiffConfig, DiffExt};
 use foxfire_blocks::workspace;
-use foxfire_relay::{BlocksError, BlocksRelay};
+use foxfire_relay::{BlocksError, Serve};
 use foxfire_runtime::{CallError, Catalog, MAX_FRAME_BYTES, Remote, RpcError, RuntimeError, connect_websocket};
 use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ use tokio_tungstenite::{accept_async, accept_hdr_async, connect_async};
 
 #[tokio::test]
 async fn local_access_is_native_only_and_path_scoped() -> Result<(), TestError> {
-    let url = serve(BlocksRelay::new(Vec::new())).await?;
+    let url = serve(Vec::new()).await?;
     connect_websocket(&url).await?;
     assert!(connect_websocket(&url.replace("/blocks/v1", "/")).await.is_err());
     assert!(connect_websocket(&format!("{url}?query=test")).await.is_err());
@@ -52,7 +52,7 @@ async fn client_forwards_deployment_headers_and_protocols_to_a_proxy() -> Result
 
 #[tokio::test]
 async fn native_connection_opens_a_workspace_runtime() -> Result<(), TestError> {
-    let url = serve(BlocksRelay::new(Vec::new())).await?;
+    let url = serve(Vec::new()).await?;
     let validate = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_foxfire-relay"));
         cmd.args(["validate", &url]);
@@ -79,7 +79,7 @@ async fn native_connection_opens_a_workspace_runtime() -> Result<(), TestError> 
 
 #[tokio::test]
 async fn diff_writes_are_forbidden_before_argument_decoding() -> Result<(), TestError> {
-    let url = serve(BlocksRelay::new(Vec::new())).await?;
+    let url = serve(Vec::new()).await?;
     let remote = Remote::connect(connect_websocket(&url).await?, None).await?;
     let diff = remote.client().create::<Diff>(DiffConfig::default()).await?;
     assert!(matches!(diff.refresh().await, Err(CallError::Domain(_))));
@@ -92,7 +92,7 @@ async fn diff_writes_are_forbidden_before_argument_decoding() -> Result<(), Test
 
 #[tokio::test]
 async fn oversized_messages_are_rejected_in_both_directions() -> Result<(), TestError> {
-    let url = serve(BlocksRelay::new(Vec::new())).await?;
+    let url = serve(Vec::new()).await?;
     let mut connection = connect_websocket(&url).await?;
     assert!(connection.outgoing.send("x".repeat(MAX_FRAME_BYTES + 1)).await.is_err());
     let (mut socket, _) = connect_async(url).await?;
@@ -107,7 +107,7 @@ async fn oversized_messages_are_rejected_in_both_directions() -> Result<(), Test
 
 #[tokio::test]
 async fn browser_requires_an_exact_allowed_origin_and_no_relay_credentials() -> Result<(), TestError> {
-    let url = serve(BlocksRelay::new(vec!["https://first.example".into(), ORIGIN_URL.into()])).await?;
+    let url = serve(vec!["https://first.example".into(), ORIGIN_URL.into()]).await?;
     let request = |origin| {
         let mut request = url.as_str().into_client_request()?;
         request.headers_mut().insert(ORIGIN, HeaderValue::from_static(origin));
@@ -132,20 +132,15 @@ async fn browser_requires_an_exact_allowed_origin_and_no_relay_credentials() -> 
 async fn an_agent_that_cannot_start_leaves_nothing_listening() -> Result<(), TestError> {
     let root = tempdir()?;
     let address = TcpListener::bind("127.0.0.1:0").await?.local_addr()?;
-    let relay = BlocksRelay::new(Vec::new()).with_agent(vec!["missing-agent".into()]);
-    assert!(matches!(relay.run(address, root.path()).await, Err(BlocksError::Runtime(RuntimeError::Factory(_)))));
+    let relay = Serve {
+        listen: address,
+        cwd: Some(root.path().into()),
+        agent: vec!["missing-agent".into()],
+        ..Serve::default()
+    };
+    assert!(matches!(relay.serve(None).await, Err(BlocksError::Runtime(RuntimeError::Factory(_)))));
     assert!(TcpStream::connect(address).await.is_err());
     Ok(())
-}
-
-const ORIGIN_URL: &str = "https://app.example";
-
-async fn serve(relay: BlocksRelay) -> Result<String, TestError> {
-    let root = tempdir()?;
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
-    tokio::spawn(async move { relay.serve(listener, root.path()).await });
-    Ok(url)
 }
 
 #[tokio::test]
@@ -170,4 +165,16 @@ async fn validator_reports_protocol_mismatch() -> Result<(), TestError> {
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(diagnostic.contains("unsupported version: expected 2, got 1"), "{diagnostic}");
     Ok(())
+}
+
+const ORIGIN_URL: &str = "https://app.example";
+
+async fn serve(allow_origin: Vec<String>) -> Result<String, TestError> {
+    let root = tempdir()?;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}/blocks/v1", listener.local_addr()?);
+    tokio::spawn(async move {
+        Serve { allow_origin, cwd: Some(root.path().into()), ..Serve::default() }.serve(Some(listener)).await
+    });
+    Ok(url)
 }

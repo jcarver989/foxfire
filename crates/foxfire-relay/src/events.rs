@@ -1,79 +1,21 @@
-use foxfire_blocks::agent::{Activity, AgentHost, LastTurn, PromptSource};
+use foxfire_blocks::agent::{Activity, AgentState, LastTurn, PromptSource};
+use foxfire_runtime::Watch;
 use serde::Serialize;
-use std::io::{self, Write};
-use std::sync::Arc;
+use serde_json::Map;
+use std::io::{self, Write, stdout};
 use std::thread;
 use tokio::runtime::Handle;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::oneshot;
 
 #[derive(PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ActivitySnapshot {
-    session_id: String,
     activity: Activity,
-    queued: usize,
     pending_requests: usize,
-    completed_turns: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<PromptSource>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_turn: Option<LastTurn>,
-}
-
-pub(super) fn attach(
-    host: AgentHost,
-    keys: Vec<String>,
-    mut sink: impl Write + Send + 'static,
-) -> io::Result<(AgentHost, Reporter)> {
-    let (send, mut snapshots) = watch::channel(None);
-    let host = host.observe_activity(keys, move |state, prompt, last_turn| {
-        let snapshot = ActivitySnapshot {
-            session_id: state.session_id.clone(),
-            activity: state.activity,
-            queued: state.queued.len(),
-            pending_requests: state.pending.len(),
-            completed_turns: state.completed_turns,
-            prompt: prompt.cloned(),
-            last_turn: last_turn.cloned(),
-        };
-        send.send_if_modified(|current| {
-            if current.as_deref() == Some(&snapshot) {
-                return false;
-            }
-            *current = Some(Arc::new(snapshot));
-            true
-        });
-    });
-    let (stop, mut stopped) = oneshot::channel();
-    let (written, finished) = oneshot::channel();
-    let runtime = Handle::current();
-    // A blocked output pipe must not stall either the actor or runtime shutdown.
-    thread::Builder::new().name("relay-events".into()).spawn(move || {
-        for seq in 1.. {
-            let changed = runtime.block_on(async {
-                tokio::select! {
-                    biased;
-                    result = snapshots.changed() => result.is_ok(),
-                    _ = &mut stopped => false,
-                }
-            });
-            if !changed {
-                break;
-            }
-            let Some(snapshot) = snapshots.borrow_and_update().clone() else { break };
-            let event = Event { seq, snapshot: &snapshot };
-            if let Err(error) = serde_json::to_writer(&mut sink, &event)
-                .map_err(io::Error::other)
-                .and_then(|()| sink.write_all(b"\n"))
-                .and_then(|()| sink.flush())
-            {
-                tracing::warn!(%error, "stopped reporting agent activity");
-                break;
-            }
-        }
-        let _ = written.send(());
-    })?;
-    Ok((host, Reporter { stop, finished }))
 }
 
 #[derive(Serialize)]
@@ -83,14 +25,56 @@ struct Event<'a> {
     snapshot: &'a ActivitySnapshot,
 }
 
-pub(super) struct Reporter {
-    stop: oneshot::Sender<()>,
-    finished: oneshot::Receiver<()>,
+impl ActivitySnapshot {
+    fn from_state(state: &AgentState, keys: &[String]) -> Self {
+        let filtered = |prompt: &PromptSource| {
+            let meta = prompt.meta.as_ref().and_then(|meta| {
+                let selected: Map<_, _> =
+                    keys.iter().filter_map(|key| Some((key.clone(), meta.get(key)?.clone()))).collect();
+                (!selected.is_empty()).then_some(selected)
+            });
+            PromptSource { message_id: prompt.message_id.clone(), meta }
+        };
+        Self {
+            activity: state.activity,
+            pending_requests: state.pending.len(),
+            prompt: state.prompt.as_ref().map(filtered),
+            last_turn: state.last_turn.as_ref().map(|turn| LastTurn {
+                number: turn.number,
+                outcome: turn.outcome,
+                prompt: turn.prompt.as_ref().map(filtered),
+            }),
+        }
+    }
 }
 
-impl Reporter {
-    pub(super) async fn finish(self) {
-        let _ = self.stop.send(());
-        let _ = self.finished.await;
-    }
+// A blocked stdout pipe must not stall agent supervision or runtime shutdown.
+pub(super) fn report(mut state: Watch<AgentState>, keys: Vec<String>) -> io::Result<oneshot::Receiver<()>> {
+    let (done, finished) = oneshot::channel();
+    let runtime = Handle::current();
+    thread::Builder::new().name("relay-events".into()).spawn(move || {
+        let mut sink = stdout();
+        let mut previous = None;
+        let mut seq = 0;
+        loop {
+            let snapshot = ActivitySnapshot::from_state(&state.current().state, &keys);
+            if previous.as_ref() != Some(&snapshot) {
+                seq += 1;
+                if let Err(error) = serde_json::to_writer(&mut sink, &Event { seq, snapshot: &snapshot })
+                    .map_err(io::Error::other)
+                    .and_then(|()| sink.write_all(b"\n"))
+                    .and_then(|()| sink.flush())
+                {
+                    tracing::warn!(%error, "stopped reporting agent activity");
+                    break;
+                }
+                previous = Some(snapshot);
+            }
+            if runtime.block_on(state.changed()).is_err() {
+                break;
+            }
+        }
+        let _ = done.send(());
+    })?;
+    Ok(finished)
 }

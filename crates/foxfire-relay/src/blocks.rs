@@ -1,16 +1,15 @@
-use crate::events;
-use foxfire_blocks::agent::{Agent, AgentHost, AgentState, TranscriptDetail};
+use crate::{Serve, events};
+use foxfire_blocks::agent::{Agent, AgentHost, AgentState};
 use foxfire_blocks::diff::{Diff, diff_api::RepositoryAction};
 use foxfire_blocks::session::stdio_transport;
 use foxfire_blocks::workspace;
 use foxfire_runtime::{
     Access, Block, BlockId, BlockKey, FrameTransport, Grants, Method, RpcServer, Runtime, RuntimeError, Watch,
 };
+use std::env::current_dir;
 use std::future::pending;
-use std::io::{self, Write};
-use std::mem::take;
-use std::net::SocketAddr;
-use std::path::Path;
+use std::io;
+use std::path::{PathBuf, absolute};
 use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{stdin, stdout};
@@ -42,115 +41,63 @@ pub enum BlocksError {
     Runtime(#[from] RuntimeError),
 }
 
-/// All connections admitted by the deployment share one workspace principal.
-pub struct BlocksRelay {
-    origins: Vec<String>,
-    agent: Option<Vec<String>>,
-    transcripts: TranscriptDetail,
-    events: Option<Box<dyn Write + Send>>,
-    events_message_meta: Vec<String>,
+async fn workspace_runtime(cwd: Option<PathBuf>, agent: Vec<String>) -> Result<(Runtime, BlockId), BlocksError> {
+    let root = cwd.map_or_else(current_dir, absolute)?;
+    let mut builder = workspace::builder(&root).await?;
+    if !agent.is_empty() {
+        builder = AgentHost::register(builder, root, agent);
+    }
+    let runtime = builder.build()?;
+    let workspace = *workspace::ensure(&runtime.client()).await?.id();
+    Ok((runtime, workspace))
 }
 
-struct Host {
-    runtime: Runtime,
-    workspace: BlockId,
-    agent: Option<(Watch<AgentState>, Option<events::Reporter>)>,
+/// Serve one workspace client over pipes until EOF.
+pub async fn stdio(cwd: Option<PathBuf>) -> Result<(), BlocksError> {
+    let (runtime, workspace) = workspace_runtime(cwd, Vec::new()).await?;
+    let (_authority, grants) = watch::channel(workspace_grants(workspace));
+    RpcServer::new(&runtime, Duration::ZERO)
+        .serve(stdio_transport(stdin(), stdout()), "workspace".into(), grants)
+        .await;
+    runtime.shutdown().await?;
+    Ok(())
 }
 
-impl BlocksRelay {
-    /// Deny browser connections except from these exact origins.
-    pub fn new(origins: Vec<String>) -> Self {
-        Self {
-            origins,
-            agent: None,
-            transcripts: TranscriptDetail::default(),
-            events: None,
-            events_message_meta: Vec::new(),
-        }
-    }
-
-    /// Host the given agent command at `agent/default` alongside the workspace blocks.
-    pub fn with_agent(mut self, command: Vec<String>) -> Self {
-        self.agent = Some(command);
-        self
-    }
-
-    /// Choose what clients see of the agent's conversation.
-    pub fn transcripts(mut self, detail: TranscriptDetail) -> Self {
-        self.transcripts = detail;
-        self
-    }
-
-    /// Report shared agent activity to a JSON Lines sink.
-    pub fn events(mut self, sink: impl Write + Send + 'static) -> Self {
-        self.events = Some(Box::new(sink));
-        self
-    }
-
-    /// Allow these exact top-level prompt metadata keys in activity events, independently of transcripts.
-    pub fn events_message_meta(mut self, keys: Vec<String>) -> Self {
-        self.events_message_meta = keys;
-        self
-    }
-
-    /// Bind the blocks endpoint once the workspace and agent are ready, so that a client which
-    /// connects can use both. Returns when the agent exits. The deployment must restrict network access.
-    pub async fn run(mut self, address: SocketAddr, root: &Path) -> Result<(), BlocksError> {
-        let host = self.start(root).await?;
-        self.accept(TcpListener::bind(address).await?, host).await
-    }
-
-    /// Serve an already-bound listener under the same policy as [`Self::run`].
-    pub async fn serve(mut self, listener: TcpListener, root: &Path) -> Result<(), BlocksError> {
-        let host = self.start(root).await?;
-        self.accept(listener, host).await
-    }
-
-    pub async fn stdio(root: &Path) -> Result<(), BlocksError> {
-        let host = Self::new(Vec::new()).start(root).await?;
-        let (_authority, grants) = watch::channel(workspace_grants(host.workspace));
-        RpcServer::new(&host.runtime, Duration::ZERO)
-            .serve(stdio_transport(stdin(), stdout()), "workspace".into(), grants)
-            .await;
-        host.runtime.shutdown().await?;
-        Ok(())
-    }
-
-    async fn start(&mut self, root: &Path) -> Result<Host, BlocksError> {
-        let mut builder = workspace::builder(root).await?;
-        let has_agent = self.agent.is_some();
-        let mut reporter = None;
-        if let Some(command) = self.agent.take() {
-            let mut host = AgentHost::new(root.to_owned(), command).transcripts(self.transcripts);
-            if let Some(sink) = self.events.take() {
-                let (observed, output) = events::attach(host, take(&mut self.events_message_meta), sink)?;
-                host = observed;
-                reporter = Some(output);
-            }
-            builder = host.register(builder);
-        }
-        let runtime = builder.build()?;
-        let workspace = *workspace::ensure(&runtime.client()).await?.id();
-        let agent = if has_agent { Some((AgentHost::ensure(&runtime).await?.watch().await?, reporter)) } else { None };
-        Ok(Host { runtime, workspace, agent })
-    }
-
-    async fn accept(self, listener: TcpListener, host: Host) -> Result<(), BlocksError> {
+impl Serve {
+    /// Serve an existing listener, or bind the configured address once all blocks are ready.
+    pub async fn serve(self, listener: Option<TcpListener>) -> Result<(), BlocksError> {
+        let has_agent = !self.agent.is_empty();
+        let (runtime, workspace_id) = workspace_runtime(self.cwd, self.agent).await?;
+        let (lifecycle, activity) = if has_agent {
+            let agent = AgentHost::ensure(&runtime).await?;
+            (Some(agent.watch().await?), if self.events { Some(agent.watch().await?) } else { None })
+        } else {
+            (None, None)
+        };
+        let listener = match listener {
+            Some(listener) => listener,
+            None => TcpListener::bind(self.listen).await?,
+        };
         let address = listener.local_addr()?;
-        let Host { runtime, workspace: workspace_id, agent } = host;
+        let finished = activity.map(|watch| events::report(watch, self.events_message_meta)).transpose()?;
         let server = RpcServer::new(&runtime, Duration::from_secs(30));
         let (_authority, grants) = watch::channel(workspace_grants(workspace_id));
         let mut connections = JoinSet::new();
-        let exited = agent_exit(agent);
+        let exited = agent_exit(lifecycle);
         tokio::pin!(exited);
         tracing::info!("serving workspace blocks at ws://{address}/blocks/v1");
         loop {
             let (stream, _) = tokio::select! {
                 accepted = listener.accept(), if connections.len() < MAX_CONNECTIONS => accepted?,
                 _ = connections.join_next(), if !connections.is_empty() => continue,
-                () = &mut exited => return Err(BlocksError::AgentExited),
+                () = &mut exited => {
+                    if let Some(done) = finished {
+                        let _ = timeout(LAST_EVENTS_DEADLINE, done).await;
+                    }
+                    return Err(BlocksError::AgentExited);
+                }
             };
-            let origins = self.origins.clone();
+            let origins = self.allow_origin.clone();
             let server = server.clone();
             let grants = grants.clone();
             connections.spawn(async move {
@@ -183,13 +130,9 @@ fn workspace_grants(workspace_id: BlockId) -> Grants {
     })
 }
 
-/// Wait for the agent to go away and, briefly, for its last events to be written.
-async fn agent_exit(agent: Option<(Watch<AgentState>, Option<events::Reporter>)>) {
-    let Some((mut state, events)) = agent else { return pending().await };
+async fn agent_exit(state: Option<Watch<AgentState>>) {
+    let Some(mut state) = state else { return pending().await };
     while state.changed().await.is_ok() {}
-    if let Some(reporter) = events {
-        let _ = timeout(LAST_EVENTS_DEADLINE, reporter.finish()).await;
-    }
 }
 
 fn check_upgrade(request: &Request, allowed_origins: &[String]) -> Result<(), StatusCode> {

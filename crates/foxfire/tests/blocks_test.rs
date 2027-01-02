@@ -13,7 +13,7 @@ use foxfire_blocks::{
     files::FileSelected,
     workspace,
 };
-use foxfire_relay::{BlocksError, BlocksRelay};
+use foxfire_relay::{BlocksError, Serve};
 use foxfire_runtime::testing::websocket;
 use foxfire_runtime::{BlockInfo, BlockKey, FrameTransport, Lifetime, RpcServer, RuntimeError, Snapshot, StreamError};
 use futures::StreamExt;
@@ -131,7 +131,11 @@ async fn separate_cli_processes_share_a_tree_with_a_rust_subscriber() -> Result<
 async fn cli_clients_share_agent_turns_until_the_agent_exits() -> Result<(), TestError> {
     let root = tempdir()?;
     let (listener, url) = websocket::bind().await?;
-    let relay = BlocksRelay::new(Vec::new()).with_agent(vec![env::current_exe()?.display().to_string(), AGENT.into()]);
+    let relay = Serve {
+        cwd: Some(root.path().into()),
+        agent: vec![env::current_exe()?.display().to_string(), AGENT.into()],
+        ..Serve::default()
+    };
     let exercise = async {
         let blocks: Vec<BlockInfo> = cli(&url, &["block", "list"]).await?;
         let agent = blocks.iter().find(|b| b.kind == "foxfire.agent").ok_or(TestError::MissingAgent)?;
@@ -168,7 +172,7 @@ async fn cli_clients_share_agent_turns_until_the_agent_exits() -> Result<(), Tes
         wait_for(&mut states, Activity::Idle).await?;
         Ok::<_, TestError>((id, watcher, states))
     };
-    let serve = relay.serve(listener, root.path());
+    let serve = relay.serve(Some(listener));
     tokio::pin!(serve);
     let (id, _watcher, mut states) = tokio::select! {
         result = exercise => result?,
